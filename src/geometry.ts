@@ -96,6 +96,12 @@ export interface DeckGeometry {
   units: 'cells' | 'pixels';
   /** A virtual deck's canvas, in pixels; absent on a Stream Deck. */
   canvas?: { width: number; height: number };
+  /**
+   * A placed deck's (src/deck-place.ts): how many pixels one unit of its
+   * page's canvas is drawn at. What is counted in pixels on a face — its
+   * label, its outline — is drawn that much larger. Absent: 1.
+   */
+  scale?: number;
   /** Width in pixels of the keys' screens, or null if no key has one. Each key's own size is in `keys`. */
   iconSize: number | null;
   /** Height in pixels of the keys' screens, or null: differs from iconSize where they are not square. */
@@ -165,12 +171,28 @@ export function geometryOf(source: GeometrySource): DeckGeometry {
  * grid uses them until it draws positioned controls (stage 1, S4).
  */
 export interface PanelSource {
+  /** What made it (types.ts PanelDef): anything but "free" is a fixed grid, whose keys have rounded corners. */
+  preset?: string;
   size: { width: number; height: number };
   controls: ReadonlyArray<{ id: string; x: number; y: number; w: number; h: number; shape?: ControlShape; radius?: number; kind?: 'slider' | 'dial'; direction?: 'vertical' | 'horizontal'; touch?: 'drag' | 'jump' }>;
 }
 
+/**
+ * A grid key's corners on a virtual deck, as a share of its side: 16 px on a
+ * 72 px key. A Stream Deck's own keys are slightly rounded, so a grid's are
+ * too. A custom page's controls keep the shape each was given.
+ */
+export const KEY_CORNER = 2 / 9;
+
+/** A fixed grid's key with no shape of its own: a rectangle with rounded corners. */
+function gridKey(c: PanelSource['controls'][number]): PanelSource['controls'][number] {
+  const plain = (c.shape === undefined || c.shape === 'square') && c.radius === undefined && c.kind === undefined;
+  return plain ? { ...c, shape: 'rectangle', radius: Math.min(c.w, c.h) * KEY_CORNER } : c;
+}
+
 export function geometryOfPanel(panel: PanelSource | undefined, productName: string): DeckGeometry {
-  const controls = (panel?.controls ?? []).map((c, z) => ({ c, z })).sort((a, b) => a.c.y - b.c.y || a.c.x - b.c.x);
+  const custom = panel?.preset === 'free';
+  const controls = (panel?.controls ?? []).map((c, z) => ({ c: custom ? c : gridKey(c), z })).sort((a, b) => a.c.y - b.c.y || a.c.x - b.c.x);
   const tops = [...new Set(controls.map(({ c }) => c.y))].sort((a, b) => a - b);
   const lefts = [...new Set(controls.map(({ c }) => c.x))].sort((a, b) => a - b);
   const keys: KeyPosition[] = controls.map(({ c, z }, index) => ({

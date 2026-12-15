@@ -49,6 +49,8 @@ export interface DeckDevice {
    * page shown; the same background again does nothing.
    */
   setBackground?(background: PageBackgroundDef | undefined): void;
+  /** Optional, with setBackground: every control of that page has been drawn, so a device that shows a page at once can. */
+  pageDrawn?(): void;
   /** Optional: the device asks for every control to be drawn again (its screen was resized, say). */
   onRedraw?(listener: () => void): void;
   /**
@@ -59,6 +61,11 @@ export interface DeckDevice {
    * stream).
    */
   onLetGo?(listener: (reason: string) => void): void;
+  /**
+   * Optional: a placed deck clicked where no control is. It presses nothing;
+   * a sleeping deck wakes.
+   */
+  onTouchElsewhere?(listener: () => void): void;
   /** Optional: whether its touches work now, for the control socket (a virtual deck: TouchState). */
   touchState?(): TouchState;
   /** Optional: told when touchState() may have changed, so the state the editor shows follows it. */

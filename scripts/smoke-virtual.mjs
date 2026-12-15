@@ -113,6 +113,14 @@ check('controls in reading order, whatever the config order', g.keys.map((k) => 
 check('rows and columns are the distinct tops and lefts', g.rows === 2 && g.columns === 3 && g.keys[4].row === 1 && g.keys[4].column === 1);
 check('each key has a screen of its own size, in pixels of the canvas', g.units === 'pixels' && g.keys.every((k) => k.width === 216 && k.height === 216) && g.canvas.width === 1920);
 check('no panel: no keys', geometryOfPanel(undefined, 'Panel').keyCount === 0);
+check('a grid\'s keys have rounded corners, two ninths of a key', g.keys.every((k) => k.shape === 'rectangle' && Math.abs(k.radius - 48) < 1e-9), JSON.stringify(g.keys[0]));
+{
+  const own = { size: { width: 300, height: 100 }, controls: [{ id: 'a', x: 0, y: 0, w: 90, h: 90 }, { id: 'b', x: 100, y: 0, w: 90, h: 90, shape: 'round' }, { id: 'c', x: 200, y: 0, w: 90, h: 90, radius: 5 }] };
+  const custom = geometryOfPanel({ ...own, preset: 'free' }, 'Panel').keys;
+  const fixed = geometryOfPanel({ ...own, preset: 'small' }, 'Panel').keys;
+  check('a custom page\'s controls keep the shape each was given: square corners stay square', custom[0].radius === undefined && custom[0].shape === 'square' && custom[1].shape === 'round' && custom[2].radius === 5, JSON.stringify(custom));
+  check('a grid\'s key given a shape or a radius of its own keeps it', fixed[0].radius === 20 && fixed[1].shape === 'round' && fixed[1].radius === undefined && fixed[2].radius === 5, JSON.stringify(fixed));
+}
 
 console.log('sizes: Small, Medium, Large, Custom');
 const { gridFor, makePanel, plausibleSize } = await import(path.join(REPO, 'dist/panel-presets.js'));
@@ -213,10 +221,10 @@ await settle('opening', async () => {
   const firstCanvas = all.findIndex((f) => f.type === 'K');
   const images = all.filter((f) => f.type === 'I');
   check('the canvas first, at the panel\'s size', firstCanvas >= 0 && all[firstCanvas].width === 1920 && all[firstCanvas].height === 720 && all.findIndex((f) => f.type === 'I') > firstCanvas);
-  // Every key of a virtual deck carries its outline (Ryan, 2026-11-20): a square key's first pixel, its
-  // top-left corner, is the light line, never the key's own fill.
+  // A grid's keys have rounded corners, as a Stream Deck's do: a key's first pixel, its top-left corner, is clear.
+  // Its outline inside its edge is smoke-panel's to see, on the screen.
   const firsts = images.map((f) => f.first);
-  check('each key\'s outline: its corner pixel is a light line over the key colour, the same on every key', firsts.length === 6 && firsts.every((p) => p.join() === firsts[0].join()) && firsts[0][0] > 40 && firsts[0][3] === 255, JSON.stringify(firsts));
+  check('each key of a grid has rounded corners: its corner pixel is clear, on every key', firsts.length === 6 && firsts.every((p) => p[3] === 0), JSON.stringify(firsts));
   check('one image per key, at its place and size', images.length === 6 && images.some((f) => f.x === 252 && f.y === 252 && f.w === 216 && f.h === 216 && f.bytes === 216 * 216 * 4), JSON.stringify(images.map((f) => [f.x, f.y, f.w])));
 });
 

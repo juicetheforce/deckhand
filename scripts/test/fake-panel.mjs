@@ -8,7 +8,10 @@
  *   FAKE_PANEL_SIZE      "1920x720" (default): the size it reports as ready
  *   FAKE_PANEL_ACK_MS    delay before each "drawn", so a test can pile up draws
  *   FAKE_PANEL_FAIL      "no-output": exits 2 at once, as the real one does for
- *                        an output it cannot find
+ *                        an output it cannot find; "unplaceable": exits 6, as
+ *                        the real one does for --place with no layer-shell
+ *   FAKE_PANEL_SCALE_FILE  file: read at each "ready" for the scaling a placed
+ *                        deck (--place) is drawn at ("1.25"); absent or empty, 1
  *
  *   FAKE_PANEL_INPUT_DIR directory: the fake listens on <dir>/<output>.sock,
  *                        and every line a test writes there it says on
@@ -42,11 +45,26 @@ const [width, height] = (process.env.FAKE_PANEL_SIZE ?? '1920x720').split('x').m
 const ackMs = Number(process.env.FAKE_PANEL_ACK_MS ?? 0);
 const say = (event) => process.stdout.write(JSON.stringify(event) + '\n');
 
-record({ type: 'start', output, pid: process.pid });
+let place = process.argv.includes('--place') ? process.argv[process.argv.indexOf('--place') + 1] : null;
+record({ type: 'start', output, pid: process.pid, ...(place ? { place } : {}) });
 if (process.env.FAKE_PANEL_FAIL === 'no-output') {
   say({ ev: 'error', message: `no output named ${output}` });
   process.exit(2);
 }
+if (process.env.FAKE_PANEL_FAIL === 'unplaceable' && place) {
+  say({ ev: 'unplaceable' });
+  process.exit(6);
+}
+const scaling = () => {
+  const file = process.env.FAKE_PANEL_SCALE_FILE;
+  return (file && (() => { try { return Number(fs.readFileSync(file, 'utf8')); } catch { return 0; } })()) || 1;
+};
+/** A placed deck's picture: its outside and its shadow's room, in pixels, as the real helper works it out. */
+const pictureOf = (text) => {
+  const [, , , w, h, left, top, right, bottom] = text.split(',').map(Number);
+  const pixels = (units) => Math.floor((units * Math.round(scaling() * 120) + 60) / 120);
+  return [pixels(left + w + right), pixels(top + h + bottom)];
+};
 const surface = () => {
   const file = process.env.FAKE_PANEL_SURFACE_FILE;
   const said = file ? (() => { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; } })() : '';
@@ -58,8 +76,8 @@ const size = () => {
   return /^\d+x\d+$/.test(said) ? said.split('x').map(Number) : [width, height];
 };
 const ready = () => {
-  const [w, h] = size();
-  say({ ev: 'ready', output, width: w, height: h, scale: 1, transform: 0, surface: surface() });
+  const [w, h] = place ? pictureOf(place) : size();
+  say({ ev: 'ready', output, width: w, height: h, scale: place ? scaling() : 1, transform: 0, surface: surface() });
 };
 ready();
 
@@ -108,7 +126,7 @@ process.stdin.on('data', (chunk) => {
       const samples = w > 0 && h > 0
         ? Object.fromEntries([[0, 0], [w - 1, h - 1], [10, Math.floor(h / 2)], [Math.floor(w / 4), Math.floor(h / 2)], [Math.floor(w / 2), Math.floor(h / 2)], [Math.floor((3 * w) / 4), Math.floor(h / 2)], [w - 11, Math.floor(h / 2)]].map(([x, y]) => [`${x},${y}`, at(x, y)]))
         : {};
-      record({ type, color: [body[0], body[1], body[2]], alpha: body[3], w, h, bytes: pixels.length, samples });
+      record({ type, color: [body[0], body[1], body[2]], alpha: body[3], w, h, bytes: pixels.length, samples, ...(place ? { rgba: pixels.toString('base64') } : {}) });
     } else if (type === 'I') {
       const w = body.readUInt32LE(8);
       const h = body.readUInt32LE(12);
@@ -137,6 +155,14 @@ process.stdin.on('data', (chunk) => {
     } else if (type === 'M') {
       // Follow a contact: the real helper reports its moves from then on; a test says them itself.
       record({ type, contact: body.readUInt32LE(0) });
+    } else if (type === 'H') {
+      record({ type, on: body[0] === 1 });
+    } else if (type === 'P') {
+      const before = place;
+      place = body.toString('latin1');
+      record({ type, place });
+      // As the real one: a picture of another size is "ready" again; a move is not.
+      if (String(pictureOf(before)) !== String(pictureOf(place))) ready();
     } else if (type === 'C') {
       record({ type });
     } else if (type === 'Q') {
