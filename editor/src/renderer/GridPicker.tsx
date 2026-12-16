@@ -81,11 +81,6 @@ export function GridPicker({ screen, size, rows, columns, onChange, blank, templ
           </span>
         </div>
       )}
-      {grid.verySmall && !blank?.chosen && !templates?.chosen && (
-        <p className="muted small vd-warning" data-vd-warning="small">
-          These keys are very small, and may be hard to press. You can still use them.
-        </p>
-      )}
     </div>
   );
 }

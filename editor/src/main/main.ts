@@ -26,7 +26,7 @@ import { BUILTIN_FOLDER, BUILTIN_PREFIX, iconUrl, isPairIconField, type PairIcon
 import { LAYERS, type LayerName } from '../../../src/value-controls.js';
 import { cleanSettingsPatch, deckOptions, DEFAULT_SETTINGS, readSettings, type AppSettings, type DeckOption } from '../shared/settings.js';
 import { ConfigStore } from './config-store.js';
-import { DaemonClient, DaemonError, pairScreen, placeDeck } from './daemon-client.js';
+import { DaemonClient, DaemonError, pairScreen, placeDecks } from './daemon-client.js';
 import type { ScreenSize } from '../../../src/panel-presets.js';
 import type { DeckDef, LayoutDef } from '../../../src/types.js';
 import { deckBox, frameOf } from '../../../src/deck-place.js';
@@ -190,6 +190,7 @@ function virtualDecksView(): VirtualDecksView {
       output: status?.output ?? deck.virtual.output,
       connected: status?.connected === true,
       off: status?.off === true,
+      inUse: status?.inUse === true,
       touch: status?.touch ?? null,
       paired: deck.virtual.touch !== undefined,
       ...rowPlace(deck.virtual, status?.screenName),
@@ -229,7 +230,7 @@ let pairing: AbortController | null = null;
  * touchscreen tapped) or the pairing is given up (nothing written).
  */
 let access: PairingAccess | null = null;
-/** The one deck being placed, from Settings › Decks' Reposition…. */
+/** The decks being placed, from Settings › Decks' Reposition…. */
 let placing: AbortController | null = null;
 /** The only edits Settings › Decks may make. */
 const VIRTUAL_DECK_EDITS = new Set(['addVirtualDeck', 'repairVirtualDeck', 'removeVirtualDeck']);
@@ -963,20 +964,22 @@ function registerIpc(): void {
       if (pairing === mine) pairing = null;
     }
   });
-  ipcMain.handle('placeDeck', async (event, key: unknown): Promise<{ ok: true } | { ok: false; code: string; error: string }> => {
-    if (!fromSettingsWindow(event) || typeof key !== 'string' || key === '' || !store) return { ok: false, code: 'not_allowed', error: 'not allowed' };
+  ipcMain.handle('placeDecks', async (event): Promise<{ ok: true } | { ok: false; code: string; error: string }> => {
+    if (!fromSettingsWindow(event) || !store) return { ok: false, code: 'not_allowed', error: 'not allowed' };
     const path = socketPath();
     if (path === null) return { ok: false, code: 'not_connected', error: 'XDG_RUNTIME_DIR is not set, so the daemon cannot be reached.' };
-    if (placing) return { ok: false, code: 'busy', error: 'A deck is being placed already.' };
+    if (placing) return { ok: false, code: 'busy', error: 'The decks are being placed already.' };
     const mine = new AbortController();
     placing = mine;
     // Closing Settings gives it up, as quitting does: the connection closes.
     event.sender.once('destroyed', () => mine.abort());
     try {
-      const { output, place, onTop } = await placeDeck(path, key, mine.signal);
-      const result = store.apply({ kind: 'placeVirtualDeck', key, output, place, ...(onTop ? { onTop } : {}) });
+      const { decks } = await placeDecks(path, mine.signal);
+      // Done with none moved: nothing to save.
+      if (decks.length === 0) return { ok: true };
+      const result = store.apply({ kind: 'placeVirtualDecks', decks });
       if (!result.ok) return { ok: false, code: 'not_saved', error: `Not saved: ${result.error}` };
-      // At once: the daemon has it there already, and holds it only until the config says so.
+      // At once: the daemon has them there already, and holds them only until the config says so.
       await store.flush();
       return { ok: true };
     } catch (err) {

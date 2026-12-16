@@ -32,7 +32,8 @@
  *                        { screen: [x,y,w,h], room: [w,h], start: [x,y], scale,
  *                        before: […] }, or { off: true }: plugged in, and
  *                        turned off in the desktop's settings;
- *                        `before` said ahead of "ready"; it listens on
+ *                        `before` said ahead of "ready", `dimmed` as soon as
+ *                        it is dimmed; it listens on
  *                        <dir>/overlay-<output>.sock
  *
  * SIGUSR1: report a resize (ready again). SIGUSR2: the output goes away
@@ -181,17 +182,18 @@ process.stdin.on('data', (chunk) => {
       // Follow a contact: the real helper reports its moves from then on; a test says them itself.
       record({ type, contact: body.readUInt32LE(0) });
     } else if (type === 'H') {
-      record({ type, on: body[0] === 1 });
+      record({ type, on: body[0] === 1, by: process.pid });
     } else if (type === 'W') {
       // Taken down, or shown on an output: "ready" again there, as the real one.
       const where = body.toString('latin1');
-      record({ type, output: where });
+      record({ type, output: where, by: process.pid });
       if (where) {
         output = where;
         ready();
       }
     } else if (type === 'D') {
       record({ type, color: [body[0], body[1], body[2]], alpha: body[3] });
+      if (body[3] > 0) for (const event of JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output]?.dimmed ?? []) say(event);
     } else if (type === 'S') {
       record({ type, id: body[0], w: body.readUInt32LE(1), h: body.readUInt32LE(5), bytes: body.length - 9, middle: [...body.subarray(9 + (Math.floor(body.readUInt32LE(5) / 2) * body.readUInt32LE(1) + Math.floor(body.readUInt32LE(1) / 2)) * 4).subarray(0, 4)] });
       say({ ev: 'drawn' });

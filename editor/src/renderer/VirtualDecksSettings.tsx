@@ -7,9 +7,9 @@ import { Banner, Divider, Group, Row, StatusDot } from './settings-ui.js';
 
 /**
  * Settings › Decks › Virtual decks (board 34a): every one in one list, its
- * second line saying where it is. A deck placed on a screen has Reposition…,
- * which puts it somewhere by hand on the screens themselves; a
- * touchscreen used as a deck has Tap again (after its USB cable moves) and
+ * second line saying where it is. Reposition…, beside Add, puts the decks
+ * placed on screens somewhere else by hand, all of them at once, on the screens
+ * themselves. A touchscreen used as a deck has Tap again (after its USB cable moves) and
  * Remove (the pairing only — its layouts stay), and Add a virtual deck:
  * choose the screen, tap it, choose a grid size, which becomes the deck's
  * default — every page made for it automatically gets that grid. Sizes are
@@ -32,9 +32,10 @@ const TOUCH_WORDS: Record<TouchState, string> = {
 /** A deck's second line: what it is on and how large, or what keeps it from being there or being touched. */
 function whereIs(deck: VirtualDeckRow): string {
   const size = deck.size ? `${deck.size.width} × ${deck.size.height}` : null;
-  const gone = !deck.connected && !deck.off;
-  if (deck.placed) return `${deck.screen} · ${gone ? 'not connected' : size}`;
-  const wrong = gone ? 'not connected' : deck.connected && deck.touch !== 'ready' ? TOUCH_WORDS[deck.touch ?? 'unknown'] : null;
+  if (deck.inUse) return 'in use';
+  if (!deck.connected && !deck.off) return 'not connected';
+  if (deck.placed) return `${deck.screen} · ${size}`;
+  const wrong = deck.connected && deck.touch !== 'ready' ? TOUCH_WORDS[deck.touch ?? 'unknown'] : null;
   return ['Touchscreen', wrong ?? size].filter(Boolean).join(' · ');
 }
 
@@ -64,7 +65,7 @@ export function VirtualDecks() {
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [tapping, setTapping] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
-  const [placing, setPlacing] = useState<string | null>(null);
+  const [placing, setPlacing] = useState(false);
   /** Whether any touchscreen is connected: no Add without one. Null while asked. */
   const [touchFound, setTouchFound] = useState<boolean | null>(null);
 
@@ -147,11 +148,11 @@ export function VirtualDecks() {
     setNotice(result.ok ? { kind: 'ok', text: `${deck.label} is no longer a virtual deck. Its layouts are kept: set the same screen up again and they are used.` } : { kind: 'error', text: result.error });
   };
 
-  const reposition = async (deck: VirtualDeckRow) => {
+  const reposition = async () => {
     setNotice(null);
-    setPlacing(deck.key);
-    const reply = await window.deckhand.placeDeck(deck.key);
-    setPlacing(null);
+    setPlacing(true);
+    const reply = await window.deckhand.placeDecks();
+    setPlacing(false);
     if (!reply.ok && reply.code !== 'cancelled') setNotice({ kind: 'error', text: reply.code === 'unplaceable' ? 'Not on this desktop' : reply.error });
   };
 
@@ -161,7 +162,22 @@ export function VirtualDecks() {
   };
 
   return (
-    <Group heading="Virtual decks" data-settings-group="virtual-decks">
+    <Group
+      heading="Virtual decks"
+      data-settings-group="virtual-decks"
+      extra={
+        <span className="vd-actions">
+          <button className="sp-button" disabled={placing || tapping !== null || add.step !== 'closed' || !view.decks.some((d) => d.placed && !d.off)} onClick={() => void reposition()} data-vd="reposition">
+            Reposition…
+          </button>
+          {touchFound === true && (
+            <button className="sp-button" disabled={placing || tapping !== null || add.step !== 'closed'} onClick={() => void openAdd()} data-vd="add">
+              Add a virtual deck…
+            </button>
+          )}
+        </span>
+      }
+    >
       {notice && (
         <Banner kind={notice.kind} data-vd-notice={notice.kind}>
           {notice.text}
@@ -197,18 +213,13 @@ export function VirtualDecks() {
               </span>
             ) : (
               <span className="vd-actions">
-                {deck.placed && (
-                  <button className="sp-button" disabled={deck.off || placing !== null || tapping !== null} onClick={() => void reposition(deck)} data-vd="reposition">
-                    Reposition…
-                  </button>
-                )}
-                {!deck.placed && <button className="sp-button" disabled={!deck.connected || tapping !== null || add.step === 'tap'} title={deck.connected ? 'Pair it with its touchscreen again: after its USB cable moves to another port, say' : 'Its screen is not connected'} onClick={() => void tapAgain(deck)} data-vd="tap-again">
+                {!deck.placed && <button className="sp-button" disabled={!deck.connected || tapping !== null || placing || add.step === 'tap'} title={deck.connected ? 'Pair it with its touchscreen again: after its USB cable moves to another port, say' : 'Its screen is not connected'} onClick={() => void tapAgain(deck)} data-vd="tap-again">
                   Tap again
                 </button>}
                 {(deck.connected || deck.off || !deck.placed) && (
                   <button
                     className="sp-button"
-                    disabled={(!deck.connected && !deck.off) || tapping !== null || placing !== null}
+                    disabled={(!deck.connected && !deck.off) || tapping !== null || placing}
                     title={deck.placed ? undefined : deck.off ? 'Show its panel again, where it was' : 'Hide its panel and give its screen and touchscreen back to the desktop, until it is turned on'}
                     onClick={() => void power(deck, deck.off)}
                     data-vd="power"
@@ -226,18 +237,11 @@ export function VirtualDecks() {
           </Row>
         </div>
       ))}
-      {view.decks.length > 0 && <Divider />}
+      {view.decks.length > 0 && (add.step !== 'closed' || touchFound === false) && <Divider />}
       {add.step === 'closed' && touchFound === false && (
         <Row title="No touchscreen was found" detail="A virtual deck needs a touchscreen. Plug one in (its USB cable too, for a USB touch monitor), then look again.">
           <button className="sp-button" onClick={() => void lookForTouch()} data-vd="look-again">
             Look again
-          </button>
-        </Row>
-      )}
-      {add.step === 'closed' && touchFound === true && (
-        <Row title="Add a virtual deck" detail="Use a touchscreen as a deck: choose it, tap it, choose a key size.">
-          <button className="sp-button sp-button-primary" onClick={() => void openAdd()} data-vd="add">
-            Add a virtual deck…
           </button>
         </Row>
       )}

@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { geometryOfPanel } from '../../../src/geometry.js';
-import type { ScreenSize } from '../../../src/panel-presets.js';
 import { cornerRadius, shapeName, SHAPE_NAMES, type ShapeName } from '../../../src/shapes.js';
 import type { ButtonDef, Config, PageBackgroundDef, PageDef, PanelControlDef, PanelDef } from '../../../src/types.js';
-import { bringToFront, controlNames, HANDLES, overlaps, sendToBack, setShape, typedSize, verySmallMm, withControl, type Handle } from '../shared/layout-edit.js';
+import { bringToFront, controlNames, HANDLES, overlaps, sendToBack, setShape, typedSize, withControl, type Handle } from '../shared/layout-edit.js';
 import { align, ALIGNMENTS, distribute, GRID_PITCHES, groupPosition, inMarquee, match, MAX_PITCH, MIN_PITCH, moveGroupTo, placeGroup, placeMoved, placeResized, SNAP_SCREEN_PX, snapTargets, type Alignment, type Guides, type Placing, type SnapGuide } from '../shared/layout-arrange.js';
 import { Dropdown } from './Dropdown.js';
 import { layoutScale, madeForAnother } from '../shared/templates.js';
@@ -455,7 +454,7 @@ export function ControlsPalette({ onDrop, onAdd }: { onDrop: (kind: ControlKind,
 }
 
 /**
- * The inspector in Edit layout (21a, 21c, 22e, 22f): with nothing selected it
+ * The inspector in Edit layout (21a, 21c, 22e): with nothing selected it
  * names the deck; with one control, its position, size, shape and order,
  * Duplicate and Delete. Typed values are saved on Enter or leaving the field,
  * and stop at the canvas's edge.
@@ -465,7 +464,6 @@ export function LayoutInspector({
   panel,
   page,
   selected,
-  screen,
   onChange,
   onDuplicate,
   onDelete,
@@ -475,7 +473,6 @@ export function LayoutInspector({
   page: PageDef;
   /** The selected controls, in the order they were selected. */
   selected: string[];
-  screen: ScreenSize | null;
   onChange: (panel: PanelDef) => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -493,7 +490,6 @@ export function LayoutInspector({
   }
   const names = controlNames(panel);
   const layered = overlaps(panel).get(c.id) ?? { over: [], under: [] };
-  const small = verySmallMm(screen, panel, c);
   const shape = shapeName(c.shape);
   const set = (change: Partial<PanelControlDef>) => onChange(withControl(panel, c.id, change));
   const list = (ids: string[]) => ids.map((id) => names.get(id)).join(' and ');
@@ -548,11 +544,6 @@ export function LayoutInspector({
           <NumberField label="H" value={c.h} onSave={(h) => set(typedSize(c, 'h', h, panel.size))} />
         </div>
         <Checkbox label="Lock proportions" checked={!!c.keepRatio} disabled={false} onChange={(on) => set(on ? { keepRatio: true } : { keepRatio: undefined })} />
-        {small && (
-          <p className="muted small vd-warning" data-very-small={c.id}>
-            {small.mm === null ? 'Very small. Hard to press.' : `Very small · about ${small.mm} mm. Hard to press.`}
-          </p>
-        )}
       </section>
 
       <section className="inspector-section">

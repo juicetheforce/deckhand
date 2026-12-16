@@ -1,6 +1,6 @@
 import { deckBox, type Frame } from './deck-place.js';
 import { geometryOfPanel } from './geometry.js';
-import { isCustomLayout, SMALL_KEY_MM } from './panel-presets.js';
+import { isCustomLayout } from './panel-presets.js';
 import type { PanelDef, PlaceDef } from './types.js';
 
 /**
@@ -36,10 +36,8 @@ export interface Desk {
 export const SNAP = 12;
 /** A key's side while a grid is resized. */
 export const KEY_SIDE = { min: 32, max: 160 } as const;
-/** The least a page's area may be, either way: one very small key. */
+/** The least a page's area may be, either way: one of the least keys. */
 export const MIN_AREA = 32;
-/** A key under this is "very small" where the screen's physical size is not known: 15 mm at 96 to the inch. */
-export const SMALL_KEY_UNITS = 57;
 
 /**
  * Where the room starts on its screen, from a still pointer told its place on
@@ -182,11 +180,68 @@ export interface Handle {
 }
 export const HANDLES: ReadonlyArray<Handle> = [-1, 0, 1].flatMap((y) => [-1, 0, 1].filter((x) => x !== 0 || y !== 0).map((x) => ({ x, y }) as Handle));
 
+/** Half a handle as it is drawn, and a little. */
+const HANDLE_HALF = 5;
+/** How near a handle's middle a press takes it, where it is not on the handle itself: the mouse's, in units, and a finger's, in millimetres. */
+export const HANDLE_REACH = 11;
+export const FINGER_REACH_MM = 5;
+
+/** A finger's reach on a screen: about 5 mm of it, by the desktop's usual 96 to the inch where its size is not known. Never less than the mouse's. */
+export const fingerReach = (mmPerUnit: number | null): number => Math.max(HANDLE_REACH, Math.round(FINGER_REACH_MM / (mmPerUnit ?? 25.4 / 96)));
+
+/**
+ * What a press takes of the decks on a screen, the one on top first: a deck's
+ * handle, or the deck itself (no handle). On a handle as it is drawn, that one.
+ * On a deck, its nearest handle within reach, which is never more than a
+ * quarter of the deck, so a small one can still be moved by its middle. Beside
+ * every deck, the nearest handle within reach of any.
+ */
+export function pick(boxes: ReadonlyArray<Box>, p: { x: number; y: number }, reach: number): { at: number; handle: Handle | null } | null {
+  const nearest = (b: Box, rx: number, ry: number): { handle: Handle; far: number } | null => {
+    let best: { handle: Handle; far: number } | null = null;
+    for (const handle of HANDLES) {
+      const dx = Math.abs(p.x - (b.x + ((handle.x + 1) / 2) * b.w));
+      const dy = Math.abs(p.y - (b.y + ((handle.y + 1) / 2) * b.h));
+      if (dx <= rx && dy <= ry && (!best || Math.hypot(dx, dy) < best.far)) best = { handle, far: Math.hypot(dx, dy) };
+    }
+    return best;
+  };
+  for (const [at, b] of boxes.entries()) {
+    const drawn = nearest(b, HANDLE_HALF, HANDLE_HALF);
+    if (drawn) return { at, handle: drawn.handle };
+    if (p.x >= b.x && p.y >= b.y && p.x < b.x + b.w && p.y < b.y + b.h) return { at, handle: nearest(b, Math.min(reach, b.w / 4), Math.min(reach, b.h / 4))?.handle ?? null };
+  }
+  let beside: { at: number; handle: Handle; far: number } | null = null;
+  for (const [at, b] of boxes.entries()) {
+    const near = nearest(b, reach, reach);
+    if (near && (!beside || near.far < beside.far)) beside = { at, ...near };
+  }
+  return beside && { at: beside.at, handle: beside.handle };
+}
+
+export const overlap = (a: Box, b: Box): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/**
+ * The order decks are listed in once some are put down, in the order they were:
+ * one put down over a deck listed after it goes last, so it is on top the next
+ * time too. `over` says whether a lies over b. Which went last is `last`.
+ */
+export function relisted(listed: ReadonlyArray<string>, put: ReadonlyArray<string>, over: (a: string, b: string) => boolean): { order: string[]; last: Set<string> } {
+  let order = [...listed];
+  const last = new Set<string>();
+  for (const id of put) {
+    if (!order.slice(order.indexOf(id) + 1).some((other) => over(id, other))) continue;
+    order = [...order.filter((other) => other !== id), id];
+    last.add(id);
+  }
+  return { order, last };
+}
+
 /**
  * Resized by a handle dragged to a point: the edges it does not move stay. A
  * grid page's deck takes the largest key that reaches the point, never past
  * the room; a custom page's, what the point says. The largest area either
- * can have is the room's, the least one very small key.
+ * can have is the room's, the least one key of 32.
  */
 export function resized(from: Box, handle: Handle, to: { x: number; y: number }, keeps: Keeps, padding: number, room: { w: number; h: number }): Box {
   const pad = 2 * padding;
@@ -260,11 +315,4 @@ export function remakeGrid(panel: PanelDef, size: { width: number; height: numbe
       return { ...rest, x: left + column * pitch, y: top + row * pitch, w: key, h: key, ...(radius !== undefined ? { radius: (radius * key) / was } : {}) };
     }),
   };
-}
-
-/** A key's side in millimetres when it is under the very-small size, 0 when that is not known but it is small; null when it is not small. */
-export function verySmall(key: number, mmPerUnit: number | null): number | null {
-  if (mmPerUnit === null) return key < SMALL_KEY_UNITS ? 0 : null;
-  const mm = key * mmPerUnit;
-  return mm < SMALL_KEY_MM ? Math.round(mm) : null;
 }

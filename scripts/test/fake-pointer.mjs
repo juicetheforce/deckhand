@@ -8,6 +8,7 @@
  *   const pointer = await fakePointer(path.join(XDG_RUNTIME_DIR, socket));
  *   await pointer.move(x, y); await pointer.down(); await pointer.up();
  *   await pointer.click(x, y); await pointer.tap(x, y); await pointer.wheel(15);
+ *   await pointer.touch(1, x, y); await pointer.drag(1, x, y); await pointer.lift(1);   several fingers, by id
  *   pointer.close();
  */
 import { fixed, string, u32, waylandWire } from './wayland-wire.mjs';
@@ -36,12 +37,22 @@ export async function fakePointer(socketPath) {
     },
     /** The wheel, as a touchpad's distance: 15 is a notch, down above 0. */
     wheel: (distance) => go(3, u32(0), fixed(distance)),
-    async tap(x, y) {
-      await go(4, u32(1), fixed(x), fixed(y));
+    async touch(id, x, y) {
+      await go(4, u32(id), fixed(x), fixed(y));
       await go(8);
+    },
+    async drag(id, x, y) {
+      await go(5, u32(id), fixed(x), fixed(y));
+      await go(8);
+    },
+    async lift(id) {
+      await go(6, u32(id));
+      await go(8);
+    },
+    async tap(x, y, id = 1) {
+      await pointer.touch(id, x, y);
       await pause(40);
-      await go(6, u32(1));
-      await go(8);
+      await pointer.lift(id);
       await pause(60);
     },
     close: () => wire.close(),

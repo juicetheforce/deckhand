@@ -637,22 +637,27 @@ export function applyEdit(config: Config, edit: Edit, env: EditEnvironment): Edi
       delete deck.virtual;
       return {};
     }
-    case 'placeVirtualDeck': {
-      const deck = config.decks?.[edit.key];
-      if (!deck?.virtual?.place) throw new EditError(`"${edit.key}" is not a deck placed on a screen`);
-      const { size } = edit.place;
-      const was = deck.virtual.place.size;
-      deck.virtual = { ...deck.virtual, output: edit.output, place: { ...structuredClone(edit.place), ...(deck.virtual.place.aboveFullscreen !== undefined ? { aboveFullscreen: deck.virtual.place.aboveFullscreen } : {}) } };
-      if (size.width !== was.width || size.height !== was.height) {
-        if (deck.virtual.panel) deck.virtual.panel = remakeGrid(deck.virtual.panel, size);
-        for (const profile of Object.values(config.profiles)) {
-          for (const page of Object.values(profile.layouts[edit.key]?.pages ?? {})) if (page.panel) page.panel = remakeGrid(page.panel, size);
+    case 'placeVirtualDecks': {
+      const decks = config.decks ?? {};
+      const missing = edit.decks.find((put) => !decks[put.deck]?.virtual?.place);
+      if (missing) throw new EditError(`"${missing.deck}" is not a deck placed on a screen`);
+      for (const { deck: key, output, place, onTop } of edit.decks) {
+        const deck = decks[key];
+        const virtual = deck.virtual!;
+        const { size: was, aboveFullscreen } = virtual.place!;
+        const { size } = place;
+        deck.virtual = { ...virtual, output, place: { ...structuredClone(place), ...(aboveFullscreen !== undefined ? { aboveFullscreen } : {}) } };
+        if (size.width !== was.width || size.height !== was.height) {
+          if (deck.virtual.panel) deck.virtual.panel = remakeGrid(deck.virtual.panel, size);
+          for (const profile of Object.values(config.profiles)) {
+            for (const page of Object.values(profile.layouts[key]?.pages ?? {})) if (page.panel) page.panel = remakeGrid(page.panel, size);
+          }
         }
-      }
-      if (edit.onTop && config.decks) {
-        // Listed last: decks are shown in this order, and the one shown last is on top.
-        delete config.decks[edit.key];
-        config.decks[edit.key] = deck;
+        if (onTop) {
+          // Listed last: decks are shown in this order, and the one shown last is on top.
+          delete decks[key];
+          decks[key] = deck;
+        }
       }
       return {};
     }

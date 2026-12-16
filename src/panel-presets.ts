@@ -27,9 +27,6 @@ const PITCH_MM: Record<Exclude<PanelSize, 'custom'>, number> = { small: 23, medi
 const PITCH_PX: Record<Exclude<PanelSize, 'custom'>, number> = { small: 180, medium: 240, large: 360 };
 /** The gap between keys, as a share of the pitch. */
 const GAP = 0.12;
-/** Keys smaller than this are "very small": the editor says so, and never refuses. */
-export const SMALL_KEY_MM = 15;
-export const SMALL_KEY_PX = 96;
 /** Custom's limits, along the short side and the long: past them a key on the 10.3" panel is under 5 mm. */
 export const MAX_CUSTOM_ROWS = 12;
 export const MAX_CUSTOM_COLUMNS = 24;
@@ -65,8 +62,6 @@ export interface Grid {
   /** A key's side in screen pixels, and in millimetres when the size is known. */
   keyPx: number;
   keyMm: number | null;
-  /** Below SMALL_KEY_MM (or SMALL_KEY_PX with no plausible size). */
-  verySmall: boolean;
 }
 
 /**
@@ -135,7 +130,7 @@ export function gridFor(screen: ScreenSize, size: PanelSize, custom?: { rows: nu
   }
   const keyPx = Math.round(pitch * (1 - GAP));
   const keyMm = perMm === null ? null : keyPx / perMm;
-  return { rows, columns, pitch, keyPx, keyMm, verySmall: keyMm !== null ? keyMm < SMALL_KEY_MM : keyPx < SMALL_KEY_PX };
+  return { rows, columns, pitch, keyPx, keyMm };
 }
 
 /**
@@ -285,16 +280,4 @@ export function newButtonSide(screen: ScreenSize): number {
  */
 export function mmToPx(screen: ScreenSize, mm: number): number {
   return mm * (pxPerMm(screen) ?? PITCH_PX.medium / PITCH_MM.medium);
-}
-
-/** A side in millimetres on this screen, or null when its physical size is not known. */
-export function sideMm(screen: ScreenSize, px: number): number | null {
-  const perMm = pxPerMm(screen);
-  return perMm === null ? null : px / perMm;
-}
-
-/** Whether a control this size gets the gentle very-small warning: under SMALL_KEY_MM on its shorter side, or SMALL_KEY_PX with no plausible size. Never a refusal. */
-export function isVerySmall(screen: ScreenSize, w: number, h: number): boolean {
-  const mm = sideMm(screen, Math.min(w, h));
-  return mm !== null ? mm < SMALL_KEY_MM : Math.min(w, h) < SMALL_KEY_PX;
 }

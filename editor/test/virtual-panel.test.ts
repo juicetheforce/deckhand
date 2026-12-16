@@ -194,14 +194,22 @@ check('Reposition…: the place saved as given, its fullscreen choice kept; over
   });
   let c = make();
   const to = { ...place, screen: 'B', screenName: 'Side', offset: { x: 30, y: 40 } };
-  apply(c, { kind: 'placeVirtualDeck', key: 'bar', output: 'DP-2', place: to });
+  apply(c, { kind: 'placeVirtualDecks', decks: [{ deck: 'bar', output: 'DP-2', place: to }] });
   assert.deepEqual(c.decks!.bar.virtual, { output: 'DP-2', panel: grid, place: { ...to, aboveFullscreen: false } });
   assert.deepEqual(c.profiles.p.layouts.bar.pages.one.panel, grid, 'the same size: no page touched');
   assert.deepEqual(Object.keys(c.decks!), ['bar', 'pads', 'XL'], 'nothing it lies over: where it was in the list');
   c = make();
-  apply(c, { kind: 'placeVirtualDeck', key: 'bar', output: 'DP-1', place, onTop: true });
+  apply(c, { kind: 'placeVirtualDecks', decks: [{ deck: 'bar', output: 'DP-1', place, onTop: true }] });
   assert.deepEqual(Object.keys(c.decks!), ['pads', 'XL', 'bar']);
-  assert.throws(() => apply(c, { kind: 'placeVirtualDeck', key: 'XL', output: 'DP-1', place }), /not a deck placed/);
+  // Several at once, in the order they were put down: the last of them is the last listed.
+  c = make();
+  apply(c, { kind: 'placeVirtualDecks', decks: [{ deck: 'pads', output: 'DP-1', place: to, onTop: true }, { deck: 'bar', output: 'DP-2', place: to, onTop: true }] });
+  assert.deepEqual(Object.keys(c.decks!), ['XL', 'pads', 'bar']);
+  assert.deepEqual([c.decks!.pads.virtual?.place, c.decks!.bar.virtual?.output], [to, 'DP-2']);
+  // All of them or none.
+  c = make();
+  assert.throws(() => apply(c, { kind: 'placeVirtualDecks', decks: [{ deck: 'bar', output: 'DP-2', place: to }, { deck: 'XL', output: 'DP-1', place }] }), /not a deck placed/);
+  assert.deepEqual(c, make(), 'one refused: none saved');
   validateConfig(structuredClone(c));
 });
 

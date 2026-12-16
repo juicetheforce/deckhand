@@ -26,6 +26,9 @@
  *   them, the right and middle buttons nothing; a click outside the rounded
  *   outline, on the shadow, or on a background at 0% never reaches the deck; one
  *   on a background at 5% does, and on nothing but the deck;
+ * - fingers, by the desktop's own touch: a hold, two at once, one on a slider; one
+ *   beside the deck is not the deck's, though another is down on it; a lock lets
+ *   go of what one holds, and refuses the next;
  * - a drag of a slider follows the mouse past the deck's edge; the wheel over it
  *   moves it by its step, small movements adding up to notches, and over a key
  *   does nothing;
@@ -615,6 +618,7 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
       faint: { panel: grid(6, 2), background: { opacity: 5 }, buttons: {} },
       // The red page's own background and grid, with green keys.
       alike: { panel: grid(6, 2), background: { color: '#400000' }, buttons: green },
+      fingers: { panel: grid(6, 2), buttons: { k1: { action: { type: 'hotkey', keys: 'a' } }, k2: { action: { type: 'keyHold', keys: 'b', state: 'down' }, onRelease: { type: 'keyHold', keys: 'b', state: 'up' } } } },
       slider: { panel: { size: PLACE.size, preset: 'free', controls: [{ id: 's', x: 0, y: 0, w: 60, h: 154, kind: 'slider' }] }, buttons: { s: { action: { type: 'brightness' } } } },
     };
     config.profiles.p.layouts[KEY].startPage = 'red';
@@ -666,8 +670,62 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
     got = await during(() => pointer.click(left + 12 + 77, key.y));
     check('a background at 5% stops it', got.length === 2, got);
 
+    {
+      await session.goToPage('fingers');
+      await sleep(300);
+      const hold = { x: key.x + 82, y: key.y };
+      const beside = { x: left - 60, y: top + 60 };
+      const since = async (fn) => {
+        const n = (await typed()).length;
+        await fn();
+        await sleep(150);
+        return (await typed()).slice(n).map((e) => e.split(' ')[0]).join();
+      };
+      let held;
+      const whole = await since(async () => {
+        held = await since(() => pointer.touch(1, hold.x, hold.y));
+        await sleep(300);
+        await pointer.lift(1);
+      });
+      check('a key held by a finger is held until it lifts', held === 'DOWN' && whole === 'DOWN,UP', [held, whole]);
+      const two = await since(async () => {
+        await pointer.touch(1, hold.x, hold.y);
+        await pointer.tap(key.x, key.y, 2);
+        await pointer.lift(1);
+      });
+      check('two fingers at once: one key tapped while another is held', two === 'DOWN,TAP,UP', two);
+      got = await during(() => pointer.tap(beside.x, beside.y));
+      check('a finger beside the deck is not the deck\'s', got.length === 0, got);
+      got = await during(async () => {
+        await pointer.touch(1, hold.x, hold.y);
+        await pointer.tap(beside.x, beside.y, 2);
+        await pointer.lift(1);
+      });
+      check('…nor when another is down on it', got.length === 2 && got[0].contact === got[1].contact, got);
+      const locked = await since(async () => {
+        await pointer.touch(1, hold.x, hold.y);
+        await sleep(100);
+        logind.lock(true);
+        await sleep(200);
+        await pointer.lift(1);
+        await pointer.tap(key.x, key.y);
+      });
+      check('a lock lets go of what a finger holds, and the next finger does nothing', locked === 'DOWN,UP', locked);
+      logind.lock(false);
+      await sleep(200);
+      check('…until it is unlocked', (await since(() => pointer.tap(key.x, key.y))) === 'TAP');
+    }
+
     await session.goToPage('slider');
     await sleep(300);
+    await session.setBrightness(50);
+    got = await during(async () => {
+      await pointer.touch(1, left + 12 + 30, top + 100);
+      for (let i = 1; i <= 20; i++) await pointer.drag(1, left + 12 + 30, top + 100 - i * 12);
+      await pointer.lift(1);
+      await sleep(200);
+    });
+    check('a slider follows a finger, off the deck\'s edge too', got.filter((e) => e.edge === 'move').length >= 15 && got.at(-1).edge === 'up' && session.currentBrightness() === 100, [got.length, session.currentBrightness()]);
     await session.setBrightness(50);
     got = await during(async () => {
       await pointer.move(left + 12 + 30, top + 100);

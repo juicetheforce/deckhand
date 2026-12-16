@@ -17,7 +17,7 @@
 //   deck being edited shown, zoom.
 // - In the mode: moving and resizing by dragging (stopped at the canvas's
 //   edges, saved on release), typed values, shape and corners, Lock
-//   proportions, the very-small warning, overlap and its marker and line,
+//   proportions, nothing said of a small control, overlap and its marker and line,
 //   Bring to front and Send to back, Duplicate (Ctrl+D) with its key, Delete
 //   warning for a key and not for an empty control, the palette.
 // - Leaving: Discard changes puts the page back, deleted keys included; every
@@ -329,12 +329,11 @@ await typeAndLeave('[data-layout-field=X]', '5000');
 r.typedX = await until(async () => (await controlOf('Main', 'k1'))?.x === 1920 - (before.w + 100));
 await typeAndLeave('[data-layout-field=W]', '60');
 await typeAndLeave('[data-layout-field=H]', '60');
-r.small = await until(() => exists('[data-very-small="k1"]'));
-r.smallText = await text('[data-very-small="k1"]');
+await until(async () => (await controlOf('Main', 'k1'))?.h === 60);
+r.smallSays = await text('[data-layout-inspector="k1"]');
 await typeAndLeave('[data-layout-field=W]', '300');
 await typeAndLeave('[data-layout-field=H]', '200');
 await until(async () => (await controlOf('Main', 'k1'))?.h === 200);
-r.notSmall = !(await exists('[data-very-small="k1"]'));
 await typeAndLeave('[data-layout-field=X]', '100');
 await until(async () => (await controlOf('Main', 'k1'))?.x === 100);
 await inEditor(clickIn('.form-check input'));
@@ -959,11 +958,7 @@ check('a handle resizes; Lock proportions keeps the box\'s shape', () => {
   assert.equal(r.lockedResize, true, JSON.stringify(r.lockedTo));
   assert.equal(r.lockedTo.h, 300);
 });
-check('the very-small warning under about 15 mm, with the figure, and gone above it', () => {
-  assert.equal(r.small, true);
-  assert.match(r.smallText, /Very small · about 8 mm\. Hard to press\./);
-  assert.equal(r.notSmall, true);
-});
+check('a control of about 8 mm: nothing said of its size', () => assert.doesNotMatch(r.smallSays, /small|hard to press|mm/i));
 check('shapes: round, hexagon and a rectangle\'s corners up to a full pill, drawn on their shape', () => {
   assert.equal(r.round, true);
   assert.deepEqual(r.roundDrawn, [true, '50%']);

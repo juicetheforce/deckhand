@@ -210,8 +210,8 @@ static int origin_x, origin_y;
 
 /* ---- the placing overlay's pictures ---- */
 
-#define MAX_SPRITES 16
-#define MAX_SHOWN 64
+#define MAX_SPRITES 255
+#define MAX_SHOWN 1400 /* room for every deck src/drivers/placing.ts places at once, with its handles */
 static struct sprite {
   uint32_t *px; /* premultiplied */
   unsigned w, h;

@@ -369,6 +369,8 @@ async function scan(): Promise<void> {
       if (virtualPower.isOff(serial)) {
         resumeAt.set(serial, { profile: profiles?.shownProfileFor(serial) ?? '', page: session.currentPage() });
         console.log(`[main] virtual deck ${serial} closed: it is turned off`);
+      } else if (virtualDriver.inUse(serial)) {
+        console.log(`[main] virtual deck ${serial} closed: its screen is in use by a virtual deck that fills it`);
       } else {
         console.log(`[main] deck ${serial} disconnected`);
       }

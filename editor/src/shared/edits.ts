@@ -5,7 +5,8 @@
  * Types only, importing nothing that touches Node: the renderer imports this.
  */
 import type { LayerName } from '../../../src/value-controls.js';
-import type { ActionDef, ButtonDef, PageBackgroundDef, PanelDef, PlaceDef, TouchDeviceDef } from '../../../src/types.js';
+import type { PlaceReply } from '../../../src/control/protocol.js';
+import type { ActionDef, ButtonDef, PageBackgroundDef, PanelDef, TouchDeviceDef } from '../../../src/types.js';
 import type { ButtonWrite } from './bulk.js';
 import type { PairIconField } from './icons.js';
 
@@ -111,12 +112,13 @@ export type Edit =
   /** Remove a virtual deck: only its pairing goes; its name and layouts stay, used again if the same screen is set up later. */
   | { kind: 'removeVirtualDeck'; key: string }
   /**
-   * Reposition…: a placed deck where it was put (`virtual.place`). At another
-   * size, every page that is a fixed grid is made again for it, its rows,
-   * columns and keys kept; a custom page is left as it is, and shown scaled to
-   * fit. `onTop`: it now lies over a deck listed after it, so it goes last.
+   * Reposition…: the placed decks that were moved or resized, each where it was
+   * put (`virtual.place`'s answer), all of them or none. At another size, every
+   * page that is a fixed grid is made again for it, its rows, columns and keys
+   * kept; a custom page is left as it is, and shown scaled to fit. `onTop`: it
+   * now lies over a deck listed after it, so it goes last, in the order given.
    */
-  | { kind: 'placeVirtualDeck'; key: string; output: string; place: PlaceDef; onTop?: boolean }
+  | { kind: 'placeVirtualDecks'; decks: PlaceReply['decks'] }
   /** "Change layout…": one page of a virtual deck at another fixed grid. Its keys keep their row and column (shared/panel-size.ts); the rest are dropped. */
   | { kind: 'setPagePanel'; profile: string; serial: string; page: string; panel: PanelDef }
   /**
