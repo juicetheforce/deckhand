@@ -363,6 +363,30 @@ another screen.
   its main one, over a protocol whose own text says no ordinary program may use
   it, so Deckhand does not.
 
+**A new deck is placed before it exists.** Add a virtual deck… runs the same overlays
+(`virtual.placeNew`, `src/drivers/new-deck.ts`), and what comes back is a place; the
+editor then makes the deck, with its first page, in one edit.
+
+- **Nothing is written until the end**, so giving up at any step, on the screen or in the
+  dialog, leaves nothing to undo.
+- **Drawn out, only the chosen screen is dimmed**, since a rectangle belongs to the
+  screen it is drawn on; a grid has a size already, so every screen is dimmed and it can be
+  put on any, as a deck being moved can.
+- **The decks that are there are not touched**: their surfaces stay, under the overlay, so a
+  press over one draws. Only moving them needs them taken down.
+- **A grid's picture stays on the overlay until the deck made from it is shown** there,
+  found by its place, or for two seconds when none comes: one-shot. Without it
+  the deck was gone while the config was saved and read.
+- **A drawn deck is asked for its first page after it is placed**, because the sizes offered are
+  millimetres worked out for the rectangle. The daemon says how large it is: only its
+  overlay knows the screen's own units.
+- **A grid in a placed deck's area goes edge to edge** (`ScreenSize.tight`): the deck's
+  padding is round it already. A screen that a deck fills keeps its margin.
+
+**Removing a placed deck removes its pages**, unlike a touchscreen's, whose screen would be
+known again: nothing would ever find these. So the configuration is kept first, as before
+deleting a profile, and nothing goes without that copy.
+
 **The wheel moves a slider or dial by the control's own step**, never a drag by
 it. One movement the compositor reports is at most one step: desktops multiply a
 wheel by the person's scroll speed, and a notch has to stay a notch. A
@@ -817,6 +841,9 @@ is here so the test is not "fixed" instead.
 | `src/drivers/virtual.ts`'s `drawPlaced` / `sendPlaced`, `DeckSession.renderPage()`'s `pageDrawn` | **a placed deck's page is sent whole**: nothing until its background and every key are drawn, then all of it between "hold" and "let go"; the canvas frame clears nothing. A page, a resize, a wake or a sleep that comes meanwhile starts it again, and the older one is dropped. Held by `smoke-placed`, frame by frame with the real helper |
 | `panel/panel.c`'s `update_clickable`, `dim_drawn`, `panel/wayland.c`'s pointer | **a placed deck takes clicks only where something is drawn inside its outline**, so a background at 0% lets them through and one at 1% does not; **it dims its own pixels and never its alpha**; **the pointer leaving is a lift**, as no button-up comes after a lock; only the left button is a touch, and a move is told only for a contact the daemon follows. Held by `smoke-placed` |
 | `src/drivers/placing.ts`, `PanelDevice`'s `sink` | **while decks are placed their helpers have no surface and are sent nothing**: their pictures go to the overlays, whole. Every end — Done, Esc, a lock, the one who asked gone, the screens changed, a deck out of the config — gives each its surface back or closes it, and quits every overlay; **the overlays go only once every deck's own surface has its page**. **The answer names only decks dragged or resized**: naming one whose screen is missing would take it from that screen. The daemon never writes a place. Held by `smoke-placing` and `check:placing` |
+| `src/drivers/placing.ts`'s `create`, `src/drivers/new-deck.ts`, `VirtualDriver.placeNew` | **a new deck is placed without touching one that is there, and nothing is made until Place**: every other end — Esc, Cancel, a lock, the one who asked gone, the screens changed — leaves nothing on any screen and answers `cancelled`. **The overlays of a grid that was placed go only once its deck's page is shown**, or after two seconds. Held by `smoke-placing` |
+| `editor/src/renderer/AddVirtualDeck.tsx`, the `addPlacedDeck` edit | **the dialog saves once, at its end, in one edit**, listed last so it is on top; closed while something is on its way, what comes back is dropped and the screens are given up. A layout with no controls is never saved, so Blank is a Medium grid on disk until its first control, as a new page's is. Held by `check:add-deck` |
+| `editor/src/main/profile-delete.ts`'s `removeDeckKeepingACopy`, the `removePlacedDeck` edit | **a placed deck and its pages, in every profile, go only once a copy of the configuration is kept**; refused otherwise. `removeVirtualDeck` takes a touchscreen's pairing and refuses a placed deck, whose pages it would leave behind. Held by `profile-delete.test.ts` and `check:add-deck` |
 | `src/drivers/virtual.ts`'s `filledOf` / `hidden` | **a screen is in use while the deck that fills it is on, and only then**: no placed deck is shown on it or put on it. **Nothing reads, grabs or pairs a touchscreen for a placed deck**: its fingers are the desktop's to give, or every other program on that screen would lose them. Held by `smoke-placing` and, with the real helper's fingers, `smoke-placed` |
 | `src/placing.ts` | **a deck is kept in its screen's room**, so never over a taskbar or past an edge; **a resized grid's area is one its key gives exactly**, and `remakeGrid()` gives that key back, so resizing up and down again changes nothing. It comes of the deck's size alone, never of measuring the last grid. Held by `smoke-placing-rules` |
 | `DeckSession.onWheel()`, `panel/wayland.c`'s `wheel_frame` | **the step is the wheel's alone**; never past the range, nothing while a finger has the control, nor locked or asleep; one reported movement is one step at most. Held by `smoke-placed` |

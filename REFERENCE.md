@@ -217,12 +217,15 @@ move it (the two swap), or onto another deck to copy it there, replacing
 whatever that key held. A copied Go to page key whose page isn't on the other
 deck keeps its icon and label and loses the link, and the editor says so.
 
-**Virtual decks.** A touchscreen becomes a deck in **Settings › Decks › Add
-a virtual deck** (offered only while a touchscreen is connected): choose
-the screen — each listed with its size and resolution, the laptop's own
-marked built-in — enter your password when asked, tap the screen when it
-shows "Tap this screen" (within 30 seconds; with no touch it says so, and
-you can choose another screen), and choose a grid size. **Only a touchscreen
+**Virtual decks.** **Settings › Decks › Add a virtual deck…** makes a deck of
+**a touchscreen**, which it fills, or puts one on **any screen**, as a panel you
+place and press with the mouse (below, "A deck on any screen"). Screens go by the
+monitor's name, with the connector after it when two are alike; one that is a
+touchscreen deck already is in use. Cancel or Esc, at any step, adds nothing.
+
+**A touchscreen.** Choose the screen, enter your password when asked, tap the
+screen when it shows "Tap this screen" (within 30 seconds; with no touch it says
+so, and you can choose another screen), and choose a grid size. **Only a touchscreen
 you pair is readable by Deckhand, or by any program you run**, and only from
 the moment you pair it ([SECURITY.md](SECURITY.md#device-access)): the
 password lets a small root helper grant access to that touchscreen alone,
@@ -242,6 +245,34 @@ a button in the deck's top bar beside its Page menu, or in a page tab's
 right-click menu — gives that page another grid: keys keep their row and
 column, and any with no place in the new grid are named before anything
 changes, and removed only when you confirm. Only that page changes.
+
+**A deck on any screen.** Give it a name, or keep the one filled in, a size and
+its first page's background: black, a built-in texture or one you have added. There
+are two ways to size it:
+
+- **Draw on screen.** The screen you chose dims: drag out a rectangle. Its edges go
+  to the screen's and the taskbar's when they come near. Then move it, pull its
+  handles, and click **Place**. Its first page can be Small, Medium, Large or your
+  own rows and columns, worked out for that rectangle (two sizes that come to the
+  same grid are offered once), **Blank**, or a template. Blank closes Settings and
+  opens Edit layout.
+- **Grid.** Set the columns (up to 24), rows (up to 12) and the size of a key (32 to
+  160); the deck's real size is shown. **Place** brings it up at that size at the
+  bottom right of the screen, its keys made smaller if it wouldn't fit. Drag it
+  anywhere, on any screen; its handles change the size of its keys, not how many
+  there are. **Place**, beside it, finishes.
+
+**Cancel** beside the deck, or Esc, adds nothing. **By finger, on a touchscreen**, you
+can draw, move, resize, Place and Cancel there; taking a grid to another screen needs
+the mouse. Decks you already have are left alone meanwhile. The deck goes into the
+profile in use, on top of any it overlaps, and the editor shows it. Where the desktop
+can't place one (GNOME), Any screen says "Not on this desktop".
+
+**Remove…** on a touchscreen deck takes the pairing only: its pages are kept for the
+same screen set up again. On a deck placed on a screen it takes the deck **and its
+pages, in every profile**, and says how many pages and keys that is; the configuration
+from before is kept first, in **Settings › Backups**, and if it can't be, nothing is
+removed. A key elsewhere that acted on that deck stays, and fails when it is pressed.
 
 **Custom layouts.** **Edit layout**, in a virtual deck's top bar on a custom
 page, opens it for laying out by hand. While it is open the button stays lit,
@@ -755,7 +786,8 @@ decks overlap, the one shown last is on top: they are shown in the order of
 back, comes up on top. A deck whose screen is
 not connected is not shown, and comes back with it. It needs a desktop with
 the layer-shell protocol (KDE Plasma and most others on Wayland, not GNOME);
-elsewhere it is not shown, and the log says so once.
+elsewhere it is not shown, and the log says so once. Adding one in the editor
+writes all of this for you.
 
 **`icon`** is left out for the action's built-in icon (a key with no action
 stays blank), `null` for no icon, a path to an image file, or
@@ -1353,6 +1385,7 @@ answered with the code `busy`.
 | `decks` | | connected decks: serial, model, geometry (each key's ID, place and size: grid cells on a Stream Deck, pixels of the canvas on a virtual deck), unsupported controls |
 | `screens` | | connected screens, each with its key, EDID details, native resolution, whether it is built in (`eDP`, `LVDS`, `DSI`) and the virtual deck on it if any; the touchscreens; and `canPlace`, whether this desktop can place a deck on a screen (null when it could not be asked) |
 | `virtual.place` | | Reposition…: lets the person put the placed decks that are on somewhere, on the screens themselves. Replies when Done is clicked, with `decks`: for each one moved or resized, in the order they were put down, its key (`deck`), its `output` and `place` as the config keeps them, and `onTop: true` when it now lies over a deck listed after it. The caller saves them, and the decks stay there for 10 seconds without. One left alone is not named. `cancelled` on Esc, a lock or a change of screens, and, with no reply to give, when the connection closes: they all go back. `not_found` when none is on, `busy` while they are being placed or a screen is paired, `unplaceable` where the desktop cannot |
+| `virtual.placeNew` | `output` (a connector), `name`, optional `grid` (`columns` 1–24, `rows` 1–12, `key` 32–160), optional `texture` (as a page's background has it) | Add a virtual deck…: lets the person put a deck that does not exist yet on that screen, drawn out, or as a grid, to be put on any. Replies when Place is clicked with its `output` and `place`, as the config is to have them, and its page's area in millimetres (`widthMm`, `heightMm`). Makes nothing: the caller does; a grid's picture stays up to 2 seconds for it. `cancelled` on Esc, Cancel, a lock, a change of screens or when the connection closes; `not_found` for a screen not there or in use; `busy` and `unplaceable` as `virtual.place` |
 | `virtual.pair` | `output` (a connector) | shows "Tap this screen" on that screen and waits up to 30 s for a tap — the touchscreens must already be readable, which the editor arranges; replies with the screen's key, the touchscreen tapped and the screen's size. Writes nothing. Cancelled if this connection closes |
 | `sound.preview` | `file`, optional `node`, `label`, `volume`; or `stop: true` | plays a clip once, as a Play sound key with those settings would — the editor's ▶ — replacing any clip it was playing; replies when it has started. `status` and the `state` event carry `previewingSound` while it plays |
 | `virtual.power` | `deck` (a screen key), optional `on` (true or false; absent: the other way) | turns a virtual deck on or off, as its key does; replies `{ deck, on }`. `not_found` for a screen that is not a virtual deck |
@@ -1540,7 +1573,8 @@ there (`scripts/test/fake-pointer.mjs`, KWin's fake-input protocol, which KWin
 allows with `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`); `scripts/test/fake-taskbar.mjs`
 puts a taskbar there. Placing one by hand is
 `scripts/smoke-placing-rules.mjs`, the rules alone, and `scripts/smoke-placing.mjs`,
-the driver on stand-in overlays; the editor's side is `check:placing`. `scripts/smoke-brightness-drag.mjs`
+the driver on stand-in overlays, adding one included; the editor's side is `check:placing`, and of adding and
+removing one `check:add-deck`. `scripts/smoke-brightness-drag.mjs`
 runs the real daemon session and virtual driver against the real helper
 under a headless KWin, through `scripts/test/panel-shim.mjs` (it stands in
 for the touchscreen and says a test's touches); the helper's `--present-log`
@@ -1570,7 +1604,7 @@ The checks:
 - `editor/`: `npm test`, and `npm run check:shared`, `check:bridge`,
   `check:live`, `check:hotkey`, `check:icons`, `check:panes`,
   `check:structure`, `check:navigate`, `check:bulk`, `check:forms`,
-  `check:tray`, `check:settings`, `check:virtual`, `check:repair`, `check:placing`, `check:layout`, `check:background`, `check:appearance`, `check:values`, `check:value-art`, `check:titlebar`, `check:failures`,
+  `check:tray`, `check:settings`, `check:virtual`, `check:repair`, `check:placing`, `check:add-deck`, `check:layout`, `check:background`, `check:appearance`, `check:values`, `check:value-art`, `check:titlebar`, `check:failures`,
   `check:backup`, `check:empty`, `check:one-deck`, `check:multi-deck`,
   `check:obs`, `check:vts`, `check:twitch`, `check:discord` — real
   Electron against a test harness for the control socket.

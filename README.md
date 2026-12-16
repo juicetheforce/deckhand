@@ -109,14 +109,20 @@ With one deck, the editor is just that deck:
 
 ## Virtual decks
 
-A touchscreen can be a deck too: a small touch monitor beside your keyboard,
+**On any screen**, a virtual deck is a panel you put where you like and press with the
+mouse: **Settings › Decks › Add a virtual deck…**, then draw it on the screen or set its
+rows, columns and key size. It floats over your windows without taking the keyboard from
+them. Add as many as you want, and move them with **Reposition…**. It needs a desktop that
+can place one: KDE Plasma and most others on Wayland, not GNOME yet.
+
+**A touchscreen can be a deck too**: a small touch monitor beside your keyboard,
 say. Deckhand fills the screen with a grid of keys that work like a Stream
 Deck's: the same actions, pages and profiles, press and hold, several fingers
 at once. No Elgato hardware is needed. It has been tested on my 10.3-inch USB
 touch panel.
 
 - **Set it up in the editor**, in **Settings › Decks › Add a virtual
-  deck**: choose the screen, tap it so Deckhand knows which touchscreen is
+  deck…**: choose A touchscreen and its screen, tap it so Deckhand knows which touchscreen is
   its own, and choose a grid size for its pages: Small, Medium, Large, or your
   own rows and columns. Pairing asks for your password once, to give Deckhand access to
   that one touchscreen and no other ([why](SECURITY.md#device-access)). Edit its keys like any deck's. Nothing is ever edited on the
@@ -181,8 +187,8 @@ touch panel.
   touches go: on KDE Plasma, set **System Settings › Touchscreen › Target
   display** to that screen, or they may land on another.
 
-A virtual deck is a real monitor, so it uses one of the few displays your
-graphics card can drive at once. It covers the whole screen.
+A touch monitor is a real monitor, so it uses one of the few displays your
+graphics card can drive at once, and as a deck it is covered whole.
 
 ## Soundboard
 
