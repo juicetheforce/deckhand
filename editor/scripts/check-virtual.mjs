@@ -202,7 +202,7 @@ await until(() => exists(editor, '[data-vd-step=tap]'));
 await until(async () => (await frames()).some((f) => f.type === 'T' && f.mode === 2));
 r.accessDuringTap = await panelAcl();
 await inPage(editor, 'settings', clickIn('[data-vd=cancel-tap]'));
-r.cancelled = { closed: await until(async () => !(await exists(editor, 'dialog'))), quit: await until(async () => (await frames()).some((f) => f.type === 'Q')) };
+r.cancelled = { closed: await until(async () => !(await exists(editor, 'dialog'))), quit: await until(async () => (await frames()).some((f) => f.type === 'Q'), 1500) };
 r.accessAfterCancel = (await until(async () => (await panelAcl()) === '')) && !(await fs.stat(rules).catch(() => null));
 
 // No tap on the screen chosen: said, and another can be chosen.
