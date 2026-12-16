@@ -641,6 +641,9 @@ and failed mark sit in the largest rectangle inside the shape; nothing is drawn
 outside it. Where controls overlap, the later in `controls` is on top, on the
 screen and for touch. **Only a page whose `preset` is `free` is edited in Edit
 layout**; a page's `preset` never changes between a grid and `free`.
+**A grid's keys have rounded corners**, two ninths of a key's side: a key of
+a page whose `preset` is anything but `free`, with no `shape` or `radius` of its
+own. A touch on the very corner is not the key's.
 A virtual deck's page can have a `background`:
 
 ```jsonc
@@ -664,6 +667,49 @@ its pages — are read as they were: each page shows the layout's panel, else
 the deck's default (else, before `v0.8.1`'s defaults, the first profile's).
 The daemon reads them that way without writing anything; the editor moves
 each panel onto its pages, and saves, when it opens the file.
+
+**A virtual deck can be placed on any screen**, as a panel with a frame of
+its own, pressed with the mouse. Its key under `decks` is then one of its own,
+never a screen's, so a screen can hold several, and it has no touchscreen:
+
+```jsonc
+"deck-7f3a9c": {
+  "name": "Media bar",
+  "virtual": {
+    "output": "DP-11",                         // tells identical screens apart
+    "place": {
+      "screen": "HPN-3469-CNK8231CGN",         // the screen's key, as for a virtual deck that fills it
+      "screenName": "HP E243",                 // optional: to name it by while it is not connected
+      "corner": "bottom-right",                // top-left, top-right, bottom-left or bottom-right
+      "offset": { "x": 24, "y": 24 },          // in from that corner's two edges; a taskbar moves them in
+      "size": { "width": 482, "height": 154 }, // the page's area: the frame's padding is added to it
+      "aboveFullscreen": true                  // on unless false; best effort
+    },
+    "frame": {                                 // each optional; these are what you get without it
+      "border": { "width": 1, "color": "#3a4066" }, // 1 to 8, inside the padding; null for none
+      "radius": 16,                            // 0 to 48
+      "padding": 12,                           // 0 to 48
+      "shadow": true
+    },
+    "panel": { /* the deck's default panel, its size the place's */ }
+  }
+}
+```
+
+Everything is in the screen's own units, whatever its scaling, and is drawn at
+the screen's real pixels, so it is as sharp at 125% as at 100%. A page whose
+`panel` has another size is scaled to fit the deck's area, centred. A left click
+is a touch, and a finger works too where the desktop handles the touchscreen;
+the right and middle buttons do nothing, and a click never takes the
+keyboard from the window you are in. A click between the keys does nothing and
+goes no further, **except where the page's background is at `"opacity": 0`**:
+there, and on the clear corners and the shadow, it reaches what is behind.
+Brightness dims the deck and nothing around it. Asleep, it stays as a dark
+shape, and any click on it wakes it without pressing a key. Later decks in
+`decks` are shown over earlier ones where they overlap. A deck whose screen is
+not connected is not shown, and comes back with it. It needs a desktop with
+the layer-shell protocol (KDE Plasma and most others on Wayland, not GNOME);
+elsewhere it is not shown, and the log says so once.
 
 **`icon`** is left out for the action's built-in icon (a key with no action
 stays blank), `null` for no icon, a path to an image file, or
@@ -1350,6 +1396,11 @@ touchscreen's rule afresh. The install line reports, per touchscreen,
 whether it is readable; only paired ones should be. `unknown`: Deckhand can't read whether the
 session is locked from logind, so it ignores touches.
 
+**A deck placed on a screen does not appear.** `deckhand status` says whether
+its screen is connected. On a desktop without layer-shell, such as GNOME, it
+cannot be placed, and the log has `this desktop cannot place a deck on a
+screen`.
+
 **A virtual deck shows nothing.** `deckhand status` says `turned off` if a
 Virtual deck on/off key (or Settings, or `deckhand virtual off`) turned it
 off — which lasts across restarts: turn it on again. `deckhand decks` lists it only while its
@@ -1424,14 +1475,20 @@ its contact, and a test says the moves itself, as it says the touches; with
 `FAKE_PANEL_RGBA_MAX` it logs larger images whole. The fake panel logs a background frame by its
 colour, opacity, size and a few pixels, and with `FAKE_PANEL_SURFACE_FILE`
 reports the surface that file names when it says it is ready (a full-screen
-window, as on GNOME). `scripts/test/fake-sound-player.sh`
+window, as on GNOME). Started with `--place`, it reports the picture's size
+for that place, at the scaling `FAKE_PANEL_SCALE_FILE` names, and logs holds
+(`H`) and moves (`P`). `scripts/test/fake-sound-player.sh`
 stands in for `pw-play` and `paplay` (`scripts/smoke-sounds.mjs`): it plays
 nothing, for as many milliseconds as the file's text says, and exits on
 SIGTERM as each real one does. `scripts/smoke-panel.mjs` runs the real
 helper, `panel/deckhand-panel`, under a headless KWin (`kwin_wayland
 --virtual`) on a sealed bus, feeds it recorded touches, and compares what it
 drew pixel by pixel; without `kwin_wayland` or a built helper it says
-"skipped" and passes, so read its output. `scripts/smoke-brightness-drag.mjs`
+"skipped" and passes, so read its output. `scripts/smoke-placed.mjs` is a virtual deck placed on a screen: the
+driver and session against the stand-in helper, then against the real one under
+a headless KWin at 125%, pressed with a mouse and a finger that exist only
+there (`scripts/test/fake-pointer.mjs`, KWin's fake-input protocol, which KWin
+allows with `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`). `scripts/smoke-brightness-drag.mjs`
 runs the real daemon session and virtual driver against the real helper
 under a headless KWin, through `scripts/test/panel-shim.mjs` (it stands in
 for the touchscreen and says a test's touches); the helper's `--present-log`
@@ -1637,6 +1694,9 @@ Each has been hit more than once.
   before cleaning up. **A `dbus-daemon` socket path has a length limit**: a
   `unix:dir=` deep in a scratch directory can be too long; use `mktemp -d`
   under `/tmp`.
+- **A log a test reads while it is written can end in half a line.** One
+  with pictures in it is long enough for that to happen every few runs: read up
+  to the last newline.
 - **`tsc --noEmit` builds nothing.** A test run after it drives the old
   `dist/`; run `npm run build:ts`, then the test.
 - **The editor's renderer compiles `src/control/protocol.ts`**, so that file

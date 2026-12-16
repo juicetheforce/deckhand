@@ -46,7 +46,8 @@ editor (Electron/React) — config producer only
   has to just work does not take that risk. A release carries its own Node for
   the daemon, as it carries its own Electron for the editor.
 - **The display helper** (`panel/`, C, linking only libc and
-  `libwayland-client`) shows a virtual deck: a touchscreen used as a deck.
+  `libwayland-client`) shows a virtual deck: a touchscreen used as a deck, or
+  a panel placed on any screen and pressed with the mouse (below).
   One runs per connected virtual deck's screen, started by the daemon, and
   talks to it over its own pipes, never the socket. It composes the images
   the daemon renders onto a surface on that screen, and reads the paired
@@ -136,6 +137,11 @@ The editor draws each page from the config at that page's grid, never the
 grid the deck happens to show. The deck keeps a default size, chosen when it
 is added, for every page made without a choice.
 
+- **A grid's keys have rounded corners**, two ninths of a key's side, on
+  every virtual deck: a Stream Deck's own keys are slightly rounded, and a grid
+  stands for one. They are worked out where geometry is made
+  (`src/geometry.ts`), not written to the config, so the deck and the editor
+  draw the same; a custom page's controls keep the shape each was given.
 - **The screen is drawn on a Wayland layer-shell surface on the `overlay`
   layer** that never takes keyboard focus, on the chosen output; where the
   compositor has no layer-shell (GNOME), a fullscreen window on it — a path not
@@ -232,6 +238,65 @@ is added, for every page made without a choice.
   it waits for an output of the same name to be announced, then shows the
   panel again, and the daemon quits it only when the kernel says the screen
   is gone. A helper that stops by itself closes its deck.
+
+**A virtual deck can be placed on a screen it does not fill**, pressed with
+the mouse (`virtual.place` in the config, `src/deck-place.ts`). It is the same
+driver, session, pages and hit test; what differs is below them.
+
+- **Its key under `decks` is its own, not its screen's**, so a screen can hold
+  several and a deck can move to another screen with its pages. It has no
+  touchscreen: no pairing, no udev rule, no password.
+- **The config says where it is in no desktop's terms**: a corner, an offset
+  from it, a size, whether it stays above fullscreen apps. The helper turns
+  that into a layer-shell surface of its own, anchored to the corner, on the
+  `overlay` layer or `top`; another platform's helper would make its own kind
+  of window from the same words. On a desktop without layer-shell it exits
+  saying so, and the daemon does not try again: an ordinary Wayland window cannot
+  be placed, and takes the keyboard.
+- **The stored size is the page's area.** The frame's padding, the border inside
+  it and the shadow around it are added, so changing the frame never touches a
+  page.
+- **Everything is drawn by the daemon at the screen's real pixels.** The helper
+  says how many pixels the deck's picture is at the screen's scaling
+  (`wp_fractional_scale`); controls, labels, outlines and the frame are drawn at
+  that size, and nothing is stretched. **The surface is always a whole number of
+  pixels**, a little clear room added on the side away from its corner where it
+  would not be: KWin rounds a surface to the screen's pixels, and one of 802.5
+  given 803 was resampled, every key in it blurred.
+- **The frame and the page's background are one picture** (`src/deck-frame.ts`)
+  under the controls: shadow, the background inside the rounded outline, border.
+  The shadow is only outside the outline, so a see-through page shows the desktop
+  and not a shadow.
+- **A page is shown whole, or not yet.** The page before stays until the next
+  one's background and every one of its keys are drawn; the helper is told to show
+  nothing new (`H`) while they arrive, and then shows them in one frame.
+- **The desktop's pointer is its touchscreen.** The left button is one contact,
+  each finger another, in the lines a grabbed touchscreen's contacts make, so the
+  hit test, the sliders and the lock rule are the same. The helper says nothing of
+  a pointer passing over it. The pointer being taken away is a lift: the compositor
+  does not say the button was let go when the screen locks.
+- **It takes a click where something is drawn inside its outline**; its shadow,
+  its clear corners and a background turned down to nothing let it through (an
+  input region, worked out by the helper from the pixels it shows). A
+  background that shows at all stops it, so a miss between keys never lands on
+  what is behind.
+- **Brightness scales what the deck draws, and nothing is laid over the rest**:
+  the desktop around and behind it is never darkened, unlike a deck that is the whole
+  screen. Asleep it is drawn once as a dark shape with its outline and empty keys, so
+  there is something to click, and any click on it wakes it.
+- **Its shadow is cut at the screen's edge**, or it would be drawn on the next
+  screen, and falls over a taskbar. Wayland does not say where a taskbar is, only
+  how much room is left; the helper asks that of a surface it never shows, takes it
+  to be at the deck's own edge, and cuts the shadow there if the compositor then says
+  the deck reaches another screen.
+
+- **Where decks overlap, the later under `decks` is on top**: the compositor
+  stacks them by what was shown last, so each is opened once the one before it on
+  that screen is there. Best effort after a screen goes and comes back.
+
+At rest it costs what any virtual deck does: the helper blocks in `poll()` (two
+decks shown for ten minutes under a headless KWin: no CPU time at all, and KWin's
+own no higher than without them).
 
 **Config reaches the daemon one way: `config.json` and its hot reload.** The
 daemon never writes that file, except once to create a starter config on a
@@ -462,7 +527,7 @@ solid — black at 0%, darkened between — when its buffers turned `ARGB8888`
 as one with opaque buffers (measured on KDE Plasma with a GPU: 4.3–4.4 ms of
 KWin's CPU a frame either way, a slider-sized area redrawn every frame; the
 same at rest). Brightness is black laid over the whole deck,
-so a sleeping see-through deck is black, not clear. **What it costs is the
+so a sleeping see-through deck is black, not clear (a placed deck's is not: above). **What it costs is the
 compositor's** (cgroup CPU over 600 s). **At rest, nothing**: on KDE Plasma with
 a GPU, KWin spent the same at 50% as opaque (16.3% and 16.2% of a core on a
 busy desktop); on a headless KWin, 0.023% and 0.024%. **With something moving
@@ -658,6 +723,10 @@ is here so the test is not "fixed" instead.
 | `src/deck.ts`'s `pressed`, `src/render.ts`'s `pressedLook` | **Touch feedback is drawn on the touch and on its lift, never on a clock**, a virtual deck's only, while `defaults.touchFeedback` is not false: the face lightened and drawn at 95%, inside its own shape. Every way a touch ends without a lift — a lock, a page or panel change — draws the control at rest. **A face rendered for a touch state that has since changed is never sent**: a quick tap's lift can finish before the press's face, and the pressed face landing after it would stay. A Stream Deck key is never drawn pressed. Held by `smoke-appearance` |
 | `src/label-fit.ts`, Settings' Label font (`editor/src/main/fonts.ts`) | **measured label widths are kept per font**, or a font change would cut labels by another face's widths; a font that is not installed falls back to the default in the style itself. **The installed fonts are asked of fontconfig only when Settings opens**, never kept, watched or polled. A font or key colour change is a config reload: each key drawn once. Held by `smoke-appearance`, `appearance.test.ts` and `check:settings` |
 | an action's `active()`, `DeckSession.liveFaces()`, `editor/src/renderer/model.ts`'s `faceIcon` | **the editor's grid draws a key with states as the deck draws it**: the daemon's status reports each shown key's state — its built-in's, and whether its active icon applies, two answers because they can differ (Input mode's built-in calls voice activity active; the key calls push-to-talk its active state) — and the grid draws by the deck's rules, only while it shows the page the deck is on. `active()` is the one definition: `describe()` draws by it. A redraw in another state tells the editor — no timer of its own. Before, every such key showed its default state in the grid whatever the deck showed. Held by `smoke-live-faces` and the editor's unit tests |
+| `src/deck-place.ts`, `src/deck-frame.ts`, `panel/wayland.c`'s placed surface | **the size in the config is the page's area, and lengths become pixels by one rounding in both languages** (`pixels()`), so the deck's edge is at the same pixel for both; **the surface is always a whole number of pixels** (`whole_pixels`), or KWin stretches it and every key blurs; the shadow is only outside the outline, and cut at the screen's edge. Held by `smoke-placed` |
+| `src/drivers/virtual.ts`'s `drawPlaced` / `sendPlaced`, `DeckSession.renderPage()`'s `pageDrawn` | **a placed deck's page is sent whole**: nothing until its background and every key are drawn, then all of it between "hold" and "let go"; the canvas frame clears nothing. A page, a resize, a wake or a sleep that comes meanwhile starts it again, and the older one is dropped. Held by `smoke-placed`, frame by frame with the real helper |
+| `panel/panel.c`'s `update_clickable`, `dim_drawn`, `panel/wayland.c`'s pointer | **a placed deck takes clicks only where something is drawn inside its outline**, so a background at 0% lets them through and one at 1% does not; **it dims its own pixels and never its alpha**; **the pointer leaving is a lift**, as no button-up comes after a lock; only the left button is a touch, and a move is told only for a contact the daemon follows. Held by `smoke-placed` |
+| `src/geometry.ts`'s `KEY_CORNER` / `gridKey` | **every virtual deck's grid keys have rounded corners, in geometry, never in the config**; a custom page (`preset: "free"`), and a control with a shape or radius of its own, are left alone. Held by `smoke-virtual` and the editor's `virtual-panel.test.ts` |
 | `src/drivers/panel-frames.ts`'s `imageFrameParts`, the virtual driver's `draw()` | a key's pixels go to the helper **without a copy**, its header and the cached render in two writes — the copies were ~8.5 MB of garbage on each output return; so a render handed to `draw()` must never be changed afterwards. Held by `smoke-virtual` and `smoke-panel` (the real helper, a frame in two writes) |
 | `src/actions/system.ts`'s `launch()`, or anything that starts a program from a deck | **nothing launched from a deck may be the daemon's child.** It goes through `launch()` (`systemd-run --user --scope`); a plain or detached spawn stays in `deckhand.service`'s cgroup, and every stop of the service — each update, a crash restart, logging out — kills it. Not `KillMode=process`: that leaves the helper, `pactl subscribe` and `udevadm monitor` behind |
 | `panel/idle.c`, `src/services/idle.ts`, `src/services/desktop-inhibit.ts` | **the compositor counts, never Deckhand**; the plain notification, so its inhibitors keep the decks lit; **and KDE's own inhibitions, which it doesn't count: while powerdevil lists one naming `idle` the helper doesn't run**, followed by the signal, which names the property as invalidated with no value, so each is followed by a read; `sleep` rows don't count; **the helper runs only while dimming is set and a Stream Deck is attached**; a helper that stops rides `recovery.ts`; one that says the protocol is absent is not retried until the settings change. **The re-dim deadline is one-shot, armed only by a press while idle**: cancelled by resumed, restarted by another press, overridden by a lock. Virtual decks are never idle-dimmed. Held by `smoke-sleep` and `smoke-panel` |
