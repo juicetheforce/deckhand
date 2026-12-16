@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { backgroundOf } from '../../../src/background-def.js';
+import { backgroundOf, pictureOf, type ShownBackground } from '../../../src/background-def.js';
+import { BUILTIN_TEXTURES, builtinTexture, textureRef } from '../../../src/textures.js';
 import type { PageBackgroundDef } from '../../../src/types.js';
 import type { IconFolderEntry, IconSearchMatch } from '../shared/bridge.js';
 import { iconUrl } from '../shared/icons.js';
@@ -11,8 +12,8 @@ import { Slider } from './settings-ui.js';
 /** Board 27a's colours, black first: the background starts black (Ryan, 2026-11-17). */
 export const BACKGROUND_SWATCHES = ['#000000', '#1d2a4a', '#131628', '#2b2350', '#3b1f3a', '#4a1f2b', '#4a2f17', '#3d3a16', '#17382c', '#103840', '#0b0c12', '#2a2d3e'];
 
-/** The one line below 100% (24b), as decided. */
-export const SEE_THROUGH_LINE = 'Whatever is on that screen behind the deck shows through, and can’t be touched.';
+/** The one line below 100%, for every virtual deck (35b). */
+export const SEE_THROUGH_LINE = 'Shows what’s behind it.';
 
 interface Props {
   /** Where it opens: under the header's background icon, in window coordinates. */
@@ -20,6 +21,10 @@ interface Props {
   /** The page it belongs to, named at its top right (24b). */
   pageName: string;
   background: PageBackgroundDef | undefined;
+  /** The person's own textures (Config.textures), offered after the built-in ones. */
+  textures: readonly string[];
+  /** How many pages have the texture chosen here, this one among them. */
+  pagesWithIt: number;
   iconStamps: Record<string, string>;
   /** The deck's screen is GNOME's full-screen window, not a layer-shell surface (control/protocol.ts `surface`). */
   fullscreenWindow: boolean;
@@ -28,34 +33,46 @@ interface Props {
   onPreview: (background: PageBackgroundDef | null) => void;
   /** Saved: the whole background, or null for plain black and opaque, as the page had before. */
   onChange: (background: PageBackgroundDef | null) => void;
+  /** A texture added to the list and chosen here, in one go. */
+  onAddTexture: (texture: string, background: PageBackgroundDef) => void;
+  onRemoveTexture: (texture: string) => void;
   onClose: () => void;
 }
 
 /** The background as stored: only what differs from black, Fill and 100%; null when nothing does. */
-function stored(b: { color: string; image: string | null; fit: 'fill' | 'fit'; opacity: number }): PageBackgroundDef | null {
+function stored(b: ShownBackground): PageBackgroundDef | null {
   const out: PageBackgroundDef = {};
   if (b.color.toLowerCase() !== '#000000') out.color = b.color.toLowerCase();
-  if (b.image !== null) out.image = b.image;
-  if (b.image !== null && b.fit === 'fit') out.fit = 'fit';
+  // One layer: a texture or an image, never both.
+  if (b.texture !== null) out.texture = b.texture;
+  else if (b.image !== null) {
+    out.image = b.image;
+    if (b.fit !== 'fill') out.fit = b.fit;
+  }
   if (b.opacity !== 100) out.opacity = b.opacity;
   return Object.keys(out).length === 0 ? null : out;
 }
 
 /**
- * A page's background (24a, 24b): opened from the background icon on a virtual
- * deck's header, for the page that is showing, which it names. A colour, an
- * optional image as Fill or Fit, and one opacity for the whole layer, 0–100%
- * in steps of 5. Below 100%, one line says that what is behind the deck
- * shows through and cannot be touched. Esc, or a click outside it, closes it.
- * Every change is saved at once, as every other edit is.
+ * A page's background (24a, 32d): opened from the background icon on a virtual
+ * deck's header, for the page that is showing, which it names. A colour; a
+ * texture, built in or the person's own, or an image as Fill, Fit or Tile, one
+ * layer, so choosing either clears the other; and one opacity for the whole,
+ * 0–100% in steps of 5. Below 100%, one line says what that does. Esc, or a
+ * click outside it, closes it. Every change is saved at once, as every other
+ * edit is.
  */
-export function BackgroundPanel({ anchor, pageName, background, iconStamps, fullscreenWindow, disabled, onPreview, onChange, onClose }: Props) {
+export function BackgroundPanel({ anchor, pageName, background, textures, pagesWithIt, iconStamps, fullscreenWindow, disabled, onPreview, onChange, onAddTexture, onRemoveTexture, onClose }: Props) {
   const b = backgroundOf(background);
   const panel = useRef<HTMLDivElement>(null);
-  const [choosing, setChoosing] = useState(false);
+  /** The image chooser, open over the panel: for this page's image, or for a texture to add. */
+  const [choosing, setChoosing] = useState<'image' | 'texture' | null>(null);
+  /** Remove… was clicked on a texture other pages have too: this one, waiting for a yes. */
+  const [removing, setRemoving] = useState<string | null>(null);
   const [hex, setHex] = useState(b.color);
   const [swatches, setSwatches] = useState(false);
-  const verdict = useImageCheck(b.image, b.image ? iconStamps[b.image] : undefined);
+  const picture = pictureOf(b)?.source ?? null;
+  const verdict = useImageCheck(picture, picture ? iconStamps[picture] : undefined);
   useEffect(() => setHex(b.color), [b.color]);
 
   // Esc or a click outside closes it — not while the image chooser is open over it.
@@ -91,8 +108,29 @@ export function BackgroundPanel({ anchor, pageName, background, iconStamps, full
     const top = below + height > window.innerHeight - 8 ? Math.max(8, anchor.top - height - 6) : below;
     setPlace({ left, top });
   }, [anchor.left, anchor.top, anchor.right, anchor.bottom]);
+  // Taller since — the colours opened, a texture added: moved up only as far as it takes to stay in the window.
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (el) setPlace((p) => (p.top + el.offsetHeight > window.innerHeight - 8 ? { ...p, top: Math.max(8, window.innerHeight - 8 - el.offsetHeight) } : p));
+  });
 
   const save = (patch: Partial<typeof b>) => onChange(stored({ ...b, ...patch }));
+  const ofTexture = (texture: string | null) => ({ ...b, texture, image: null, fit: 'fill' as const });
+  // One named by hand and not on the list is shown all the same, or the row would say None.
+  const own = b.texture !== null && !builtinTexture(b.texture) && !textures.includes(b.texture) ? [...textures, b.texture] : textures;
+  const addTexture = (texture: string) => {
+    const next = stored(ofTexture(texture));
+    if (next) onAddTexture(texture, next);
+  };
+  const removeTexture = (texture: string) => {
+    setRemoving(null);
+    onRemoveTexture(texture);
+  };
+  const refused = verdict?.state === 'refused' && (
+    <p className="background-refused" data-background-refused="">
+      {verdict.message} The colour is shown instead.
+    </p>
+  );
   const typedHex = (text: string) => {
     setHex(text);
     const value = text.startsWith('#') ? text : `#${text}`;
@@ -116,28 +154,30 @@ export function BackgroundPanel({ anchor, pageName, background, iconStamps, full
           </span>
         </div>
 
-        <div className="background-row">
+        <div className="background-part">
           <span className="background-label">Colour</span>
-          <button
-            className="background-swatch"
-            style={{ background: b.color }}
-            aria-label="Choose a colour"
-            aria-expanded={swatches}
-            disabled={disabled}
-            onClick={() => setSwatches((open) => !open)}
-            data-background-swatch=""
-          />
-          <input
-            className="background-hex"
-            aria-label="Hex"
-            value={hex}
-            spellCheck={false}
-            maxLength={7}
-            disabled={disabled}
-            onChange={(e) => typedHex(e.target.value.trim())}
-            onBlur={() => setHex(b.color)}
-            data-background-hex=""
-          />
+          <div className="background-field">
+            <button
+              className="background-swatch"
+              style={{ background: b.color }}
+              aria-label="Choose a colour"
+              aria-expanded={swatches}
+              disabled={disabled}
+              onClick={() => setSwatches((open) => !open)}
+              data-background-swatch=""
+            />
+            <input
+              className="background-hex"
+              aria-label="Hex"
+              value={hex}
+              spellCheck={false}
+              maxLength={7}
+              disabled={disabled}
+              onChange={(e) => typedHex(e.target.value.trim())}
+              onBlur={() => setHex(b.color)}
+              data-background-hex=""
+            />
+          </div>
         </div>
         {swatches && (
           <div className="background-swatches" role="listbox" aria-label="Colours">
@@ -157,51 +197,103 @@ export function BackgroundPanel({ anchor, pageName, background, iconStamps, full
           </div>
         )}
 
-        <div className="background-row">
+        <div className="background-part">
+          <span className="background-label">Texture</span>
+          <div className="background-textures" role="radiogroup" aria-label="Texture">
+            <button
+              role="radio"
+              aria-checked={b.texture === null}
+              className="background-texture background-texture-none"
+              aria-label="None"
+              title="None"
+              disabled={disabled}
+              // With an image chosen None is already lit: pressing it leaves the image alone.
+              onClick={() => b.texture !== null && save(ofTexture(null))}
+              data-background-texture=""
+            />
+            {BUILTIN_TEXTURES.map(({ name, label }) => (
+              <TextureTile key={name} texture={textureRef(name)} label={label} stamp={iconStamps[textureRef(name)]} chosen={b.texture === textureRef(name)} disabled={disabled} onChoose={() => save(ofTexture(textureRef(name)))} />
+            ))}
+            {own.map((texture) => (
+              <TextureTile key={texture} texture={texture} label={fileName(texture)} stamp={iconStamps[texture]} chosen={b.texture === texture} disabled={disabled} onChoose={() => save(ofTexture(texture))} />
+            ))}
+            <button className="background-texture background-texture-add" aria-label="Add a texture" title="Add a texture" disabled={disabled} onClick={() => setChoosing('texture')} data-background-add-texture="">
+              +
+            </button>
+          </div>
+          <div className="background-chosen">
+            {removing !== null && removing === b.texture ? (
+              <>
+                <span className="background-name" data-background-used="">
+                  Used on {pagesWithIt} pages.
+                </span>
+                <button className="background-small background-small-danger" disabled={disabled} onClick={() => removeTexture(removing)} data-background-confirm-remove="">
+                  Remove
+                </button>
+                <button className="background-small" onClick={() => setRemoving(null)} data-background-cancel-remove="">
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="background-name" title={b.texture && !builtinTexture(b.texture) ? b.texture : undefined} data-background-texture-name="">
+                  {b.texture === null ? 'None' : (builtinTexture(b.texture)?.label ?? fileName(b.texture))}
+                </span>
+                {b.texture !== null && !builtinTexture(b.texture) && (
+                  <button
+                    className="background-small"
+                    disabled={disabled}
+                    onClick={() => (pagesWithIt > 1 ? setRemoving(b.texture) : removeTexture(b.texture!))}
+                    data-background-remove-texture=""
+                  >
+                    Remove…
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+          {b.texture !== null && refused}
+        </div>
+
+        <div className="background-part">
           <span className="background-label">Image</span>
           {b.image === null ? (
-            <button className="background-choose" disabled={disabled} onClick={() => setChoosing(true)} data-background-choose="">
+            <button className="background-choose" disabled={disabled} onClick={() => setChoosing('image')} data-background-choose="">
               Choose image…
             </button>
           ) : (
-            <>
-              <button className="background-file" disabled={disabled} onClick={() => setChoosing(true)} title={b.image} data-background-file="">
-                {b.image.split('/').pop()}
+            <div className="background-field">
+              <button className="background-file" disabled={disabled} onClick={() => setChoosing('image')} title={b.image} data-background-file="">
+                <span className="background-thumb" style={verdict?.state === 'ok' ? { backgroundImage: `url("${iconUrl(b.image, iconStamps[b.image])}")` } : undefined} />
+                <span className="background-name">{fileName(b.image)}</span>
               </button>
               <button className="background-remove" aria-label="Remove the image" title="Remove the image" disabled={disabled} onClick={() => save({ image: null, fit: 'fill' })} data-background-remove="">
                 ✕
               </button>
-            </>
+            </div>
           )}
-        </div>
-        {b.image !== null && verdict?.state === 'refused' && (
-          <p className="background-refused" data-background-refused="">
-            {verdict.message} The colour is shown instead.
-          </p>
-        )}
-        {b.image !== null && (
-          <div className="background-row">
-            <span className="background-label" />
+          {b.image !== null && refused}
+          {b.image !== null && (
             <div className="background-fit" role="radiogroup" aria-label="Image fit">
-              {(['fill', 'fit'] as const).map((fit) => (
+              {FITS.map(({ fit, label, title }) => (
                 <button
                   key={fit}
                   role="radio"
                   aria-checked={b.fit === fit}
                   className={b.fit === fit ? 'background-fit-on' : undefined}
                   disabled={disabled}
-                  title={fit === 'fill' ? 'Covers the screen; the image is cropped' : 'The whole image; the colour fills what is left'}
+                  title={title}
                   onClick={() => save({ fit })}
                   data-background-fit={fit}
                 >
-                  {fit === 'fill' ? 'Fill' : 'Fit'}
+                  {label}
                 </button>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
-        <div className="background-row background-opacity" data-background-opacity={b.opacity}>
+        <div className="background-part background-opacity" data-background-opacity={b.opacity}>
           <span className="background-label">Opacity</span>
           <Slider
             label="Opacity"
@@ -229,13 +321,16 @@ export function BackgroundPanel({ anchor, pageName, background, iconStamps, full
       </div>
       {choosing && (
         <ImageChooser
-          current={b.image}
+          label={choosing === 'texture' ? 'Add a texture' : 'Choose a background image'}
+          // Opens beside the one chosen; a built-in has no folder of the person's to open.
+          current={choosing === 'image' ? b.image : b.texture && !builtinTexture(b.texture) ? b.texture : null}
           iconStamps={iconStamps}
-          onChoose={(image) => {
-            setChoosing(false);
-            save({ image });
+          onChoose={(path) => {
+            setChoosing(null);
+            if (choosing === 'texture') addTexture(path);
+            else save({ image: path, texture: null });
           }}
-          onCancel={() => setChoosing(false)}
+          onCancel={() => setChoosing(null)}
         />
       )}
     </>,
@@ -243,16 +338,35 @@ export function BackgroundPanel({ anchor, pageName, background, iconStamps, full
   );
 }
 
+const FITS = [
+  { fit: 'fill', label: 'Fill', title: 'Covers the screen; the image is cropped' },
+  { fit: 'fit', label: 'Fit', title: 'The whole image; the colour fills what is left' },
+  { fit: 'tile', label: 'Tile', title: 'Repeated at its own size' },
+] as const;
+
+const fileName = (path: string) => path.split('/').pop() ?? path;
+
+/** The widest a texture is shown in its tile in the row, so a large one is recognised and a small one is at its own size. */
+const TILE_SHOWN_PX = 92;
+
+/** One texture in the row, showing itself; one that cannot be shown is left blank, its name on the line under the row once chosen. */
+function TextureTile({ texture, label, stamp, chosen, disabled, onChoose }: { texture: string; label: string; stamp: string | undefined; chosen: boolean; disabled: boolean; onChoose: () => void }) {
+  const verdict = useImageCheck(texture, stamp);
+  const style: CSSProperties =
+    verdict?.state === 'ok' ? { backgroundImage: `url("${iconUrl(texture, stamp)}")`, backgroundSize: !builtinTexture(texture) && verdict.width > TILE_SHOWN_PX ? `${TILE_SHOWN_PX}px` : 'auto' } : {};
+  return <button role="radio" aria-checked={chosen} className="background-texture" aria-label={label} title={label} style={style} disabled={disabled} onClick={onChoose} data-background-texture={texture} />;
+}
+
 type Item = { kind: 'folder'; entry: IconFolderEntry } | { kind: 'image'; entry: IconFolderEntry | IconSearchMatch };
 
 /**
- * Choosing a background image, picked like an icon (24b): the icon picker's
+ * Choosing a background image, or a texture to add, picked like an icon (24b): the icon picker's
  * folder browser — path, bookmarks, filter — and a grid of images. An image
  * the limits refuse is dimmed, its reason on one line under the grid, and
  * cannot be chosen (25c); built-in icons are not offered. A path is stored as
  * an icon's is, the file never copied.
  */
-function ImageChooser({ current, iconStamps, onChoose, onCancel }: { current: string | null; iconStamps: Record<string, string>; onChoose: (path: string) => void; onCancel: () => void }) {
+function ImageChooser({ label, current, iconStamps, onChoose, onCancel }: { label: string; current: string | null; iconStamps: Record<string, string>; onChoose: (path: string) => void; onCancel: () => void }) {
   const [place, setPlace] = useState<PickerPlace>(EMPTY_PLACE);
   const browser = useFolderBrowser('icon', current, place, setPlace, () => setMessage(null));
   const { listing, search, listError, searching } = browser;
@@ -306,7 +420,7 @@ function ImageChooser({ current, iconStamps, onChoose, onCancel }: { current: st
 
   return createPortal(
     <div className="image-chooser-scrim" onPointerDown={(e) => e.target === e.currentTarget && cancel()}>
-      <div className="image-chooser glass" role="dialog" aria-label="Choose a background image" data-image-chooser="">
+      <div className="image-chooser glass" role="dialog" aria-label={label} data-image-chooser="">
         <div className="picker">
           <FolderBar browser={browser} filterLabel="Filter images" />
           <div className="picker-grid" role="listbox" aria-label="Images">

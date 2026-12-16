@@ -300,6 +300,8 @@ export class DeckSession implements DeckHandle {
       // Worked out again: the page may have changed while those were let go.
       this.relayoutFor(this.layout, this.page);
     }
+    // Its screen's scaling may be what changed, and that is in the state (pixelScale).
+    this.onStateChange();
     await this.repaint();
   }
 
@@ -815,6 +817,11 @@ export class DeckSession implements DeckHandle {
   /** What a virtual deck's screen is called (DeckDevice.screenName); undefined for a Stream Deck. */
   screenName(): string | undefined {
     return this.device.screenName?.();
+  }
+
+  /** A placed deck's screen pixels to a unit (DeckDevice.pixelScale); undefined for any other. */
+  pixelScale(): number | undefined {
+    return this.device.pixelScale?.();
   }
 
   /** Whether a virtual deck's touches work now (DeckDevice.touchState); undefined for a Stream Deck. */

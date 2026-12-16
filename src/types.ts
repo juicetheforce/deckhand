@@ -100,18 +100,24 @@ export interface PageDef {
 }
 
 /**
- * A page's background on a virtual deck: a colour, an optional image over it,
- * and one opacity for the whole layer. Controls are never faded, and the
+ * A page's background on a virtual deck: a colour, an optional texture or image
+ * over it, and one opacity for the whole layer. Controls are never faded, and the
  * background never shows through one.
  */
 export interface PageBackgroundDef {
   /** "#rrggbb". Black unless set. */
   color?: string;
+  /**
+   * A small image repeated over the whole page (src/textures.ts):
+   * `builtin:<name>`, or a path, as an icon's is (never copied). One layer with
+   * `image`, so a page has one of them at most.
+   */
+  texture?: string;
   /** An image file, a path as an icon's is (never copied); it covers the whole screen. */
   image?: string;
-  /** "fill" (the default): covers the screen, cropped. "fit": the whole image, the colour around it. */
-  fit?: 'fill' | 'fit';
-  /** 0–100, of the whole layer, colour and image together; 100 unless set. Below 100, what is behind the screen shows through. */
+  /** "fill" (the default): covers the screen, cropped. "fit": the whole image, the colour around it. "tile": repeated at its own size. */
+  fit?: 'fill' | 'fit' | 'tile';
+  /** 0–100, of the whole layer, colour and picture together; 100 unless set. Below 100, what is behind the screen shows through. */
   opacity?: number;
 }
 
@@ -338,6 +344,12 @@ export interface Config {
    * fit it. The editor's alone; the daemon never reads them.
    */
   templates?: TemplateDef[];
+  /**
+   * The person's own background textures, paths as an icon's is, oldest first:
+   * offered on every page of every virtual deck. The editor's alone: a page
+   * names its own.
+   */
+  textures?: string[];
 }
 
 /**

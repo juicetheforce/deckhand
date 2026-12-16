@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { expandPath } from '../../../src/config.js';
+import { builtinTexture } from '../../../src/textures.js';
 import { BUILTIN_PREFIX, builtinName } from '../shared/icons.js';
 
 /**
@@ -47,12 +48,15 @@ export function builtinIconDir(env: NodeJS.ProcessEnv = process.env): string {
 export const CHECKOUT_BUILTIN_ICON_DIR = path.resolve(import.meta.dirname, '../../../assets/icons');
 
 /**
- * The file an icon from the config means: a `builtin:<name>` in the built-in
- * directory, or a path with `~` expanded. Null for a built-in name this
+ * The file an icon or a background texture from the config means: a
+ * `builtin:<name>` in the built-in directory (a texture's in `textures/`
+ * beside it; no name is both), or a path with `~` expanded. Null for a built-in name this
  * editor's BUILTIN_ICONS does not list, which the editor shows as missing.
  */
 export function iconFilePath(configPath: string, builtinDir: string = builtinIconDir()): string | null {
   if (!configPath.startsWith(BUILTIN_PREFIX)) return expandPath(configPath);
+  const texture = builtinTexture(configPath);
+  if (texture) return path.join(builtinDir, '..', 'textures', `${texture.name}.png`);
   const name = builtinName(configPath);
   return name === null ? null : path.join(builtinDir, `${name}.svg`);
 }

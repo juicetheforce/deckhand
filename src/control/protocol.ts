@@ -85,6 +85,12 @@ export interface DeckStatus {
   output?: string;
   /** What that screen is called: the monitor's own name, its connector after it when another has the same. */
   screenName?: string;
+  /**
+   * A placed deck's: how many of its screen's pixels one unit of it is now
+   * (1.25 on a screen at 125%). A texture is drawn at the screen's pixels, so
+   * the editor needs it to draw one the size it looks on the deck.
+   */
+  scale?: number;
   /** A virtual deck turned off (the virtual.power action, or `virtual.power`): not connected, on purpose. Absent when on. */
   off?: true;
   /** A placed deck that is not shown because a virtual deck that is on fills its screen: not connected until that one is off. */

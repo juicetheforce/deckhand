@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { BuiltinIcon } from './default-icons.js';
+import { builtinTexture } from './textures.js';
 
 export type { BuiltinIcon } from './default-icons.js';
 
@@ -44,6 +45,15 @@ export function builtinIconDir(): string {
 
 export function builtinIconPath(name: BuiltinIcon): string {
   return path.join(builtinIconDir(), `${name}.svg`);
+}
+
+/**
+ * The file of a built-in background texture (src/textures.ts), in
+ * assets/textures/ beside the icons. Null for a name this version does not have.
+ */
+export function builtinTexturePath(texture: string): string | null {
+  const builtin = builtinTexture(texture);
+  return builtin && path.join(builtinIconDir(), '..', 'textures', `${builtin.name}.png`);
 }
 
 /** A built-in's name: lowercase letters, digits and hyphens, so a reference can never climb out of the directory. */

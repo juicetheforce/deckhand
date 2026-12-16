@@ -159,6 +159,8 @@ export function stateSnapshot(deps: ControlDeps): StateSnapshot {
       if (output !== undefined) entry.output = output;
       const screenName = session.screenName();
       if (screenName !== undefined) entry.screenName = screenName;
+      const scale = session.pixelScale();
+      if (scale !== undefined) entry.scale = scale;
     }
     return entry;
   });

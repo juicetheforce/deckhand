@@ -5,7 +5,7 @@ import path from 'node:path';
 import { strToU8, zipSync, type Zippable } from 'fflate';
 import { expandPath, validateConfig } from '../../../src/config.js';
 import { IconFileError, readIconFile } from '../../../src/icon-file.js';
-import { BUNDLE_FORMAT, BUNDLE_VERSION, CONFIG_ENTRY, holdsIcon, MANIFEST_ENTRY, type BundledIcon, type ExportManifest } from '../shared/backup.js';
+import { BUNDLE_FORMAT, BUNDLE_VERSION, CONFIG_ENTRY, holdsIcon, holdsIconList, MANIFEST_ENTRY, type BundledIcon, type ExportManifest } from '../shared/backup.js';
 import { BUILTIN_PREFIX } from '../shared/icons.js';
 
 /**
@@ -16,7 +16,7 @@ import { BUILTIN_PREFIX } from '../shared/icons.js';
 /**
  * Every icon string in a config, in the order first found, each once: the
  * values of ICON_FIELDS anywhere in it — keys, `onRelease`, multi steps —
- * so a path is bundled wherever the config keeps it. Built-ins included.
+ * and the list of added textures, so a path is bundled wherever the config keeps it. Built-ins included.
  */
 export function iconReferences(config: unknown): string[] {
   const found = new Set<string>();
@@ -27,6 +27,8 @@ export function iconReferences(config: unknown): string[] {
       for (const [key, child] of Object.entries(value)) {
         if (holdsIcon(key, parent) && typeof child === 'string') {
           if (child !== '') found.add(child);
+        } else if (holdsIconList(key, child)) {
+          for (const path of child) found.add(path);
         } else {
           walk(child, key);
         }

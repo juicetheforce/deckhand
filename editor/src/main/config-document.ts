@@ -698,6 +698,7 @@ export function applyEdit(config: Config, edit: Edit, env: EditEnvironment): Edi
       layout.pages[edit.page] = { ...page, panel: structuredClone(edit.panel), buttons: structuredClone(edit.buttons) };
       return {};
     }
+    case 'addTexture':
     case 'setPageBackground': {
       if (!config.decks?.[edit.serial]?.virtual) throw new EditError(`"${edit.serial}" is not a virtual deck: only a virtual deck's page has a background`);
       const layout = layoutAt(config, edit.profile, edit.serial);
@@ -705,6 +706,22 @@ export function applyEdit(config: Config, edit: Edit, env: EditEnvironment): Edi
       if (!page) throw new EditError(`no page with ID "${edit.page}" in profile "${edit.profile}" for deck "${edit.serial}"`);
       if (edit.background === null) delete page.background;
       else page.background = structuredClone(edit.background);
+      if (edit.kind === 'addTexture' && !config.textures?.includes(edit.texture)) config.textures = [...(config.textures ?? []), edit.texture];
+      return {};
+    }
+    case 'removeTexture': {
+      const left = (config.textures ?? []).filter((t) => t !== edit.texture);
+      if (left.length > 0) config.textures = left;
+      else delete config.textures;
+      for (const profile of Object.values(config.profiles)) {
+        for (const layout of Object.values(profile.layouts ?? {})) {
+          for (const page of Object.values(layout.pages)) {
+            if (page.background?.texture !== edit.texture) continue;
+            delete page.background.texture;
+            if (Object.keys(page.background).length === 0) delete page.background;
+          }
+        }
+      }
       return {};
     }
     case 'saveTemplate':

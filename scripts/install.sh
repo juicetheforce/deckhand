@@ -16,6 +16,7 @@
 #   $XDG_DATA_HOME/deckhand/                  the app: dist/, node_modules/,
 #                                             helper/deckhand-input,
 #                                             assets/icons/ (built-in icons),
+#                                             assets/textures/ (built-in textures),
 #                                             editor/ (the editor, with its own
 #                                             Electron in editor/electron/), ...
 #   $XDG_DATA_HOME/systemd/user/deckhand.service
@@ -854,6 +855,9 @@ build_and_stage() {
   mkdir -p "$STAGE_DIR/assets"
   cp -r "$REPO_DIR/assets/icons" "$STAGE_DIR/assets/icons"
   [ -f "$STAGE_DIR/assets/icons/missing.svg" ] || die "assets/icons/missing.svg did not copy into $STAGE_DIR"
+  # The built-in background textures, found beside the icons the same way.
+  cp -r "$REPO_DIR/assets/textures" "$STAGE_DIR/assets/textures"
+  [ -f "$STAGE_DIR/assets/textures/carbon-fibre.png" ] || die "assets/textures/carbon-fibre.png did not copy into $STAGE_DIR"
 
   (
     cd "$STAGE_DIR"

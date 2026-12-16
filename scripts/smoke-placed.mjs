@@ -237,11 +237,13 @@ const rescans = [];
 driver.watch((why) => rescans.push(why));
 let session;
 let device;
+/** Times the session said its state changed. */
+let states = 0;
 async function attach() {
   const [found] = await driver.list();
   device = found ? await found.open() : null;
   if (!device) return false;
-  session = new DeckSession(device, { serial: KEY, hardware: config.decks[KEY], layout: config.profiles.p.layouts[KEY], defaults: {}, switchProfile: async () => {}, failures: new KeyFailures(), profileOf: () => 'p' });
+  session = new DeckSession(device, { serial: KEY, hardware: config.decks[KEY], layout: config.profiles.p.layouts[KEY], defaults: {}, switchProfile: async () => {}, failures: new KeyFailures(), profileOf: () => 'p', onStateChange: () => states++ });
   await session.start();
   return true;
 }
@@ -477,6 +479,15 @@ check('its screen at 125%: every face drawn at 90 pixels', all.filter((f) => f.t
   };
   const one = await faceAt(1);
   const two = await faceAt(2);
+  // What the editor draws a texture by: one of the screen's pixels, told as it changes.
+  const before = states;
+  await fs.writeFile(SCALE_FILE, '1.25');
+  process.kill((await frames()).filter((f) => f.type === 'start').at(-1).pid, 'SIGUSR1');
+  await until(() => session.pixelScale() === 1.25);
+  check("its screen's scaling is in its state, and a change of it says so", session.pixelScale() === 1.25 && states > before, [session.pixelScale(), states - before]);
+  await fs.writeFile(SCALE_FILE, '2');
+  process.kill((await frames()).filter((f) => f.type === 'start').at(-1).pid, 'SIGUSR1');
+  await until(() => session.pixelScale() === 2);
   check('its labels and outlines are drawn in proportion at 200%', one.tall >= 8 && Math.abs(two.tall - 2 * one.tall) <= 2 && one.edge === 1 && two.edge === 2, { one, two });
 }
 await fs.writeFile(SCALE_FILE, '');

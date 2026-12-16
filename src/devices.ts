@@ -76,6 +76,8 @@ export interface DeckDevice {
   output?(): string;
   /** Optional: what that screen is called (src/screen-name.ts). */
   screenName?(): string;
+  /** Optional: how many of its screen's pixels one unit of a placed deck is (control/protocol.ts DeckStatus.scale). */
+  pixelScale?(): number | undefined;
 }
 
 

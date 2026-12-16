@@ -39,6 +39,8 @@ const configDir = path.join(scratch, 'config');
 const stateDir = path.join(scratch, 'state');
 const socks = path.join(scratch, 'socks');
 const panelLog = path.join(scratch, 'panel.log');
+const scaleFile = path.join(scratch, 'scale');
+await fs.writeFile(scaleFile, '1.25');
 await fs.mkdir(configDir);
 await fs.mkdir(socks);
 
@@ -61,6 +63,7 @@ Object.assign(process.env, {
   FAKE_PANEL_LOG: panelLog,
   FAKE_PANEL_INPUT_DIR: socks,
   FAKE_PANEL_DESKS: JSON.stringify(DESKS),
+  FAKE_PANEL_SCALE_FILE: scaleFile,
   // logind is a fake on this run's private bus, so touch can be "ready".
   DBUS_SYSTEM_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
 });
@@ -90,7 +93,7 @@ const grid = (columns, rows) => ({ size: { width: columns * 82 - 10, height: row
 const BAR = grid(6, 2);
 const FREE = { size: BAR.size, preset: 'free', controls: [{ id: 'c1', x: 10, y: 10, w: 100, h: 60, shape: 'round' }] };
 const touchPanel = makePanel({ width: 1920, height: 720, widthMm: 243, heightMm: 91 }, 'medium');
-const layout = { startPage: 'one', pages: { one: { name: 'One', panel: BAR, buttons: { k1: { label: 'First' }, k12: { label: 'Last' } } }, two: { name: 'Two', panel: FREE, buttons: { c1: { label: 'Round' } } }, three: { name: 'Three', panel: grid(3, 1), buttons: {} } } };
+const layout = { startPage: 'one', pages: { one: { name: 'One', panel: BAR, background: { texture: 'builtin:carbon-fibre' }, buttons: { k1: { label: 'First' }, k12: { label: 'Last' } } }, two: { name: 'Two', panel: FREE, buttons: { c1: { label: 'Round' } } }, three: { name: 'Three', panel: grid(3, 1), buttons: {} } } };
 const CONFIG = {
   version: 2,
   decks: {
@@ -195,6 +198,13 @@ await until(async () => (await inPage(editor, 'settings', "document.querySelecto
 await inPage(editor, 'settings', clickIn('[data-settings-nav=decks]'));
 await until(() => exists(`[data-vd-deck="${KEY}"]`));
 
+// A TEXTURE on a deck whose screen is at 125%: its tile at the screen's pixels, so drawn smaller than the deck's units.
+r.texture = await until(async () => {
+  const drawn = await inPage(editor, 'editor', `(() => { const g = document.querySelector('.grid[data-deck="${KEY}"]'); const l = g?.querySelector('.page-ground-layer'); return l && getComputedStyle(l).backgroundRepeat === 'repeat' ? { tile: parseFloat(getComputedStyle(l).backgroundSize), deck: g.offsetWidth } : null; })()`);
+  r.textureDrawn = drawn;
+  return drawn !== null && Math.abs(drawn.tile - (96 / 1.25) * (drawn.deck / BAR.size.width)) < 0.3;
+});
+
 // THE ROWS, and the buttons over them.
 await until(async () => (await rowDetail()) === 'Built-in screen · 506 × 178');
 await until(() => exists('[data-vd=add]'));
@@ -283,6 +293,7 @@ await until(async () => (await row(KEY)) === null);
 await sleep(1500);
 r.leftBehind = Object.values((await onDisk()).profiles).map((p) => Object.keys(p.layouts));
 
+check('its texture in the editor: the tile as large against the deck as its screen at 125% shows it', () => assert.equal(r.texture, true, JSON.stringify(r.textureDrawn)));
 check('a placed deck\'s row: its screen and its size, and Turn off', () => assert.deepEqual(r.bar, ['Media bar', 'Built-in screen · 506 × 178', 'Turn off']));
 check('a touchscreen\'s whose screen is missing says only that, with Tap again, Turn off and Remove…', () => assert.deepEqual(r.touch, ['Touch 10.3″', 'not connected', 'Tap again (off)', 'Turn off (off)', 'Remove…']));
 check('Reposition… is one button, beside Add a virtual deck…', () => assert.deepEqual(r.head, ['Reposition…', 'Add a virtual deck…']));

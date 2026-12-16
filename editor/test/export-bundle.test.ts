@@ -89,6 +89,20 @@ await check("a page's background image is found and bundled like an icon", async
   assert.ok(bundled?.entry, `the background image not bundled: ${JSON.stringify(manifest.icons)}`);
 });
 
+await check("added textures, the list's and a page's own, are found and bundled once each; a built-in one is listed", async () => {
+  const pages = { main: { name: 'Main', buttons: {}, background: { texture: '~/mic.svg' } }, two: { name: 'Two', buttons: {}, background: { texture: 'builtin:carbon-fibre' } } };
+  const withTextures = { textures: ['~/mic.svg', '~/gone.png'], profiles: { default: { name: 'Default', layouts: { SERIAL: { startPage: 'main', pages } } } } };
+  assert.deepEqual(iconReferences(withTextures), ['~/mic.svg', '~/gone.png', 'builtin:carbon-fibre']);
+  const { zip, iconFiles } = await buildExport(JSON.stringify(withTextures, null, 2) + '\n', true);
+  const manifest = JSON.parse(strFromU8(unzipSync(zip)[MANIFEST_ENTRY]));
+  assert.equal(iconFiles, 1);
+  const bundled = manifest.icons.find((i: { path: string }) => i.path === '~/mic.svg');
+  assert.ok(bundled?.entry, `the texture not bundled: ${JSON.stringify(manifest.icons)}`);
+  assert.deepEqual(Buffer.from(unzipSync(zip)[bundled.entry]), svg);
+  assert.deepEqual(manifest.missing.map((m: { path: string }) => m.path), ['~/gone.png']);
+  assert.deepEqual(manifest.builtins, ['carbon-fibre']);
+});
+
 await check("a slider's and a dial's layer images are found and bundled like icons; None and an action's own fields are not", async () => {
   const withLayers = configWith({
     s1: { layers: { track: '~/mic.svg', fill: null, thumb: 'builtin:switch-on' }, action: { type: 'audio.volume', node: 'alsa_output.x', label: 'Fill' } },

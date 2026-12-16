@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { DEFAULTS, startPageOf } from '../../../src/config-common.js';
 import type { ButtonDef, Config, PageBackgroundDef, PageDef, PanelDef } from '../../../src/types.js';
 import { defaultPanelOf, isCustomLayout, pagePanelIn } from '../../../src/panel-presets.js';
+import { BUILTIN_TEXTURES, pagesWithTexture, textureRef } from '../../../src/textures.js';
 import { geometryOfPanel } from '../../../src/geometry.js';
 import { addControl, blankPanel, buttonsFor, controlNames, duplicateControls, layoutChanges } from '../shared/layout-edit.js';
 import { NEEDS_VALUE, takesValue, type ControlKind } from '../../../src/value-controls.js';
@@ -99,6 +100,8 @@ interface LayoutMode {
   startedBlank: boolean;
   seenOnDeck: boolean;
 }
+
+const NO_TEXTURES: readonly string[] = [];
 
 export function App() {
   const snapshot = useEditor();
@@ -299,6 +302,7 @@ function Editor({
   const modePage = mode ? layoutFor(config, mode.profile, mode.serial)?.pages[mode.page] : undefined;
   /** A virtual deck's screen, as the editor knows it: its default panel's canvas (main.ts virtualScreenSize). */
   const screenOf = (serial: string) => defaultPanelOf(config, serial)?.size;
+  const screenPixels = (serial: string) => daemon.status?.decks.find((d) => d.serial === serial)?.scale;
   // Shown empty while blank. A page not custom (yet) is one whose first control's save is still on its way
   // back: until it arrives, whatever was just saved is drawn (optimistic, below), else the empty layout.
   const savedPanel: PanelDef | null =
@@ -589,7 +593,8 @@ function Editor({
     const shownPage = layoutFor(config, selection.profile, serial)?.pages[pageOf(selection, serial) ?? ''];
     return shownPage ? [shownPage] : [];
   });
-  const pageIcons = watchedImages(shownPages, appIcons);
+  // While the background panel is open, every texture it offers too.
+  const pageIcons = [...new Set([...watchedImages(shownPages, appIcons), ...(backgroundOpen ? [...BUILTIN_TEXTURES.map((t) => textureRef(t.name)), ...(config?.textures ?? [])] : [])])];
   const iconsKey = pageIcons.join('\u0000');
   useEffect(() => {
     let alive = true;
@@ -784,6 +789,7 @@ function Editor({
         box={room}
         screen={config.decks?.[serial]?.virtual ? screenOf(serial) : null}
         background={groundPreview?.serial === serial && groundPreview.page === pageId ? groundPreview.background : undefined}
+        screenPixels={screenPixels(serial)}
         dropTarget={
           actionDrag.drag?.over?.serial === serial ? actionDrag.drag.over.key : keyDragOver?.serial === serial ? keyDragOver.key : null
         }
@@ -1006,6 +1012,7 @@ function Editor({
                           onSelect={selectKeys}
                           onChange={(panel) => saveLayout(panel)}
                           background={modeBlank ? undefined : modePage.background}
+                          screenPixels={screenPixels(serial)}
                         />
                       ) : (
                         (grid(serial, virtual ? room : undefined) ?? emptyCard(emptyState(config, daemon, { profile: selection.profile, serial }), serial))
@@ -1036,11 +1043,15 @@ function Editor({
                     // The saved background, never the preview: the slider saves what it moved to only against
                     // the value it started from, and the next change made here must not carry an unsaved one.
                     background={def.background}
+                    textures={config.textures ?? NO_TEXTURES}
+                    pagesWithIt={def.background?.texture ? pagesWithTexture(config, def.background.texture) : 0}
                     iconStamps={iconStamps}
                     fullscreenWindow={daemon.status?.decks.find((d) => d.serial === serial)?.seeThrough === false}
                     disabled={editingBlocked}
                     onPreview={(background) => setGroundPreview(background ? { serial, page: pageId, background } : null)}
                     onChange={(background) => void window.deckhand.apply({ kind: 'setPageBackground', profile: selection.profile, serial, page: pageId, background })}
+                    onAddTexture={(texture, background) => void window.deckhand.apply({ kind: 'addTexture', texture, profile: selection.profile, serial, page: pageId, background })}
+                    onRemoveTexture={(texture) => void window.deckhand.apply({ kind: 'removeTexture', texture })}
                     onClose={() => {
                       setBackgroundOpen(null);
                       setGroundPreview(null);

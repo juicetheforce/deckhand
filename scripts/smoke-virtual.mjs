@@ -332,6 +332,7 @@ await settle('background', async () => {
               clear: page({ opacity: 0 }, 'clear'),
               fill: page({ image: picture }, 'fill'),
               fit: page({ image: picture, fit: 'fit', color: '#00ff00', opacity: 80 }, 'fit'),
+              texture: page({ texture: 'builtin:brushed-aluminium' }, 'texture'),
               huge: page({ image: huge, color: '#123456' }, 'huge'),
               tiff: page({ image: tiff }, 'tiff'),
               gone: page({ image: path.join(TMP, 'nowhere.png') }, 'gone'),
@@ -380,6 +381,12 @@ await settle('background', async () => {
     check('an image as Fit, at 80%: the colour either side of it, the whole image between (1440 wide, centred), every pixel at 204',
       ground?.samples['10,360'].join() === '0,255,0,204' && ground.samples['480,360'].join() === '255,0,0,204' && ground.samples['1440,360'].join() === '0,0,255,204' && ground.alpha === 204 && ground.samples['1909,360'].join() === '0,255,0,204',
       JSON.stringify(ground?.samples));
+
+    sent = await visit('texture', true);
+    ground = sent.find((f) => f.type === 'G');
+    const tile = await sharp(path.join(REPO, 'assets/textures/brushed-aluminium.png')).raw().toBuffer({ resolveWithObject: true });
+    const ofTile = (x, y) => [...tile.data.subarray(((y % tile.info.height) * tile.info.width + (x % tile.info.width)) * 3).subarray(0, 3), 255].join();
+    check('a texture: a picture the screen\'s size, the tile repeated across it', ground?.w === 1920 && ground.h === 720 && ground.samples['1919,719'].join() === ofTile(1919, 719) && ground.samples['480,360'].join() === ofTile(480, 360), JSON.stringify(ground?.samples));
 
     errors.length = 0;
     sent = await visit('huge', true);
