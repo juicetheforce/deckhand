@@ -652,6 +652,8 @@ function Editor({
     if (editingBlocked || !Object.prototype.hasOwnProperty.call(config.profiles, selection.profile)) return;
     for (const serial of [selection.serial, ...Object.keys(selection.others)]) {
       if (serial === '' || geometryFor(daemon, serial) === null || layoutFor(config, selection.profile, serial) !== null) continue;
+      // A virtual deck the config no longer has — just removed, the daemon a moment behind — is not a deck with no keys yet.
+      if (geometryFor(daemon, serial)?.model === 'virtual' && !config.decks?.[serial]?.virtual) continue;
       const slot = `${selection.profile}:${serial}`;
       if (creatingLayouts.current.has(slot)) continue;
       creatingLayouts.current.add(slot);

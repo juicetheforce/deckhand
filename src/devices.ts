@@ -74,6 +74,8 @@ export interface DeckDevice {
   seesThrough?(): boolean;
   /** Optional: the connector a virtual deck is shown on now (control/protocol.ts DeckStatus.output). */
   output?(): string;
+  /** Optional: what that screen is called (src/screen-name.ts). */
+  screenName?(): string;
 }
 
 

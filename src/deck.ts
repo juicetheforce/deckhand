@@ -812,6 +812,11 @@ export class DeckSession implements DeckHandle {
     return this.device.output?.();
   }
 
+  /** What a virtual deck's screen is called (DeckDevice.screenName); undefined for a Stream Deck. */
+  screenName(): string | undefined {
+    return this.device.screenName?.();
+  }
+
   /** Whether a virtual deck's touches work now (DeckDevice.touchState); undefined for a Stream Deck. */
   touchState(): TouchState | undefined {
     return this.device.touchState?.();

@@ -894,6 +894,12 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     return this.connector;
   }
 
+  /** What its screen is called among those connected: set at every scan. */
+  named = '';
+  screenName(): string {
+    return this.named || this.connector;
+  }
+
   /** The screen as the helper last reported it. */
   screen(): Ready {
     return this.ready;
@@ -982,6 +988,12 @@ export function screenChangeFilter(wanted: () => boolean, drmDir?: string): () =
   };
 }
 
+/** What each connected screen is called (src/screen-name.ts), by its connector. */
+function namesOf(screens: ReadonlyArray<Screen>): Map<string, string> {
+  const all = screens.map((s) => ({ connector: s.connector, builtIn: s.builtIn, name: s.edid?.name }));
+  return new Map(all.map((s) => [s.connector, screenName(s, all)]));
+}
+
 /** What a pairing found (control/protocol.ts). */
 export type Pairing = PairReply;
 
@@ -1066,6 +1078,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
     async list(): Promise<FoundDevice[]> {
       const found: FoundDevice[] = [];
       const screens = listScreens();
+      const names = namesOf(screens);
       // Read once per scan, and only if an open deck needs it.
       let nodes: InputNode[] | null = null;
       const inputNodes = () => (nodes ??= listInputNodes());
@@ -1106,6 +1119,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
         warnedAmbiguous.delete(id);
         if (!screen || pairing.has(screen.connector)) continue;
         if (running) {
+          running.named = names.get(screen.connector) ?? '';
           if (running.isPlaced() !== (placed !== null)) {
             // Made another kind of deck: closed by this scan, opened by the next.
             void running.gone.then(() => rescan?.(`virtual deck ${id} changed`));
@@ -1149,6 +1163,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
               failedAt.set(id, Date.now());
               rescan?.(`virtual deck ${id}'s panel stopped (${code})`);
             }, placed);
+            device.named = names.get(screen.connector) ?? '';
             open.set(id, device);
             if (!placed) device.syncTouch(touch, inputNodes, claimed);
             if (placing?.id === id) {
@@ -1211,9 +1226,9 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
           return s && s !== 'ambiguous' ? [s.connector] : [];
         }),
       );
-      const named = found.map((s) => ({ connector: s.connector, builtIn: s.builtIn, ...(s.edid?.name ? { name: s.edid.name } : {}) }));
+      const names = namesOf(found);
       const screens = found
-        .map((s, i) => ({ connector: s.connector, key: s.key, builtIn: s.builtIn, name: screenName(named[i], named), ownName: ownName(named[i]), widthMm: s.edid?.widthMm ?? 0, heightMm: s.edid?.heightMm ?? 0 }))
+        .map((s) => ({ connector: s.connector, key: s.key, builtIn: s.builtIn, name: names.get(s.connector)!, ownName: ownName({ connector: s.connector, builtIn: s.builtIn, name: s.edid?.name }), widthMm: s.edid?.widthMm ?? 0, heightMm: s.edid?.heightMm ?? 0 }))
         .filter((s) => !filled.has(s.connector));
       if (screens.length === 0) throw new PairingError('not_found', 'no screen to put it on is connected');
       const connected = JSON.stringify(found.map((s) => [s.connector, s.key]));

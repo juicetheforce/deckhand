@@ -5,7 +5,7 @@
  * Types only, importing nothing that touches Node: the renderer imports this.
  */
 import type { LayerName } from '../../../src/value-controls.js';
-import type { ActionDef, ButtonDef, PageBackgroundDef, PanelDef, TouchDeviceDef } from '../../../src/types.js';
+import type { ActionDef, ButtonDef, PageBackgroundDef, PanelDef, PlaceDef, TouchDeviceDef } from '../../../src/types.js';
 import type { ButtonWrite } from './bulk.js';
 import type { PairIconField } from './icons.js';
 
@@ -62,6 +62,8 @@ export type Edit =
   | { kind: 'setAngles'; at: ButtonLocation; angles: { start: number; end: number } | null }
   /** A slider's fill or a dial's ring, drawn by Deckhand: shown or not, and its colour (null: the action's). */
   | { kind: 'setLevel'; at: ButtonLocation; show: boolean; color: string | null }
+  /** How far a notch of the wheel moves a slider or dial, 1–50 (src/value-controls.ts STEP); the default is stored as nothing. */
+  | { kind: 'setStep'; at: ButtonLocation; step: number }
   /** Set or (null or "") remove the label. */
   | { kind: 'setLabel'; at: ButtonLocation; label: string | null }
   /**
@@ -108,6 +110,13 @@ export type Edit =
   | { kind: 'repairVirtualDeck'; key: string; output: string; touch: TouchDeviceDef }
   /** Remove a virtual deck: only its pairing goes; its name and layouts stay, used again if the same screen is set up later. */
   | { kind: 'removeVirtualDeck'; key: string }
+  /**
+   * Reposition…: a placed deck where it was put (`virtual.place`). At another
+   * size, every page that is a fixed grid is made again for it, its rows,
+   * columns and keys kept; a custom page is left as it is, and shown scaled to
+   * fit. `onTop`: it now lies over a deck listed after it, so it goes last.
+   */
+  | { kind: 'placeVirtualDeck'; key: string; output: string; place: PlaceDef; onTop?: boolean }
   /** "Change layout…": one page of a virtual deck at another fixed grid. Its keys keep their row and column (shared/panel-size.ts); the rest are dropped. */
   | { kind: 'setPagePanel'; profile: string; serial: string; page: string; panel: PanelDef }
   /**

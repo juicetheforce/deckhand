@@ -156,6 +156,8 @@ export function stateSnapshot(deps: ControlDeps): StateSnapshot {
       if (seeThrough !== undefined) entry.seeThrough = seeThrough;
       const output = session.outputName();
       if (output !== undefined) entry.output = output;
+      const screenName = session.screenName();
+      if (screenName !== undefined) entry.screenName = screenName;
     }
     return entry;
   });

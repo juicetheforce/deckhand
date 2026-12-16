@@ -83,6 +83,8 @@ export interface DeckStatus {
    * EDID, wherever it is. Pairing it again (Tap again) goes here.
    */
   output?: string;
+  /** What that screen is called: the monitor's own name, its connector after it when another has the same. */
+  screenName?: string;
   /** A virtual deck turned off (the virtual.power action, or `virtual.power`): not connected, on purpose. Absent when on. */
   off?: true;
 }

@@ -102,6 +102,7 @@ const load = (file) => import(path.join(REPO, 'dist', file));
 const { validateConfig } = await load('config.js');
 const { deckBox, frameOf, pixels, placedGeometry, placeText } = await load('deck-place.js');
 const { geometryOfPanel } = await load('geometry.js');
+const { remakeGrid } = await load('placing.js');
 const { createVirtualDriver } = await load('drivers/virtual.js');
 const { DeckSession } = await load('deck.js');
 const { KeyFailures } = await load('key-failures.js');
@@ -373,7 +374,7 @@ check('its screen at 125%: every face drawn at 90 pixels', all.filter((f) => f.t
   await sleep(150);
   const first = (await frames()).slice(at).find((f) => f.type === 'I');
   const { place, frame: padded } = config.decks[KEY].virtual;
-  const now = placedGeometry(geometryOfPanel(grid(6, 2), 'D'), place, frameOf(padded), { width: 705, height: 295, scale: 1.25 }).keys[0];
+  const now = placedGeometry(geometryOfPanel(remakeGrid(grid(6, 2), place.size), 'D'), place, frameOf(padded), { width: 705, height: 295, scale: 1.25 }).keys[0];
   check('its padding changed and its page with it, the outside the same: its keys are where they now belong', first?.x === now.x && first.w === now.w && now.w < 90, [first?.x, first?.w, now.x, now.w, shape((await frames()).slice(at))]);
   const back = await edit({ place: PLACE });
   await whole(back.at);

@@ -9,10 +9,11 @@ import type { ButtonLocation, Edit, EditResult } from '../shared/edits.js';
 import { BUILTIN_PREFIX, builtinName, pairIconFields } from '../shared/icons.js';
 import { multiSteps, pageLinks, targetsPage, targetsProfile } from '../shared/links.js';
 import { deleteProfile } from '../shared/profile-deletion.js';
+import { remakeGrid } from '../../../src/placing.js';
 import { defaultPanelOf, isCustomLayout, pagePanelOf } from '../../../src/panel-presets.js';
 import { regridPage } from '../shared/panel-size.js';
 import { renamedTemplate, withoutTemplate, withTemplate } from '../shared/templates.js';
-import { controlKind, LAYERS, LAYERS_THAT_MAY_BE_NONE, NEEDS_VALUE, takesValue, validAngles } from '../../../src/value-controls.js';
+import { controlKind, LAYERS, LAYERS_THAT_MAY_BE_NONE, NEEDS_VALUE, STEP, takesValue, validAngles, validStep } from '../../../src/value-controls.js';
 
 export type { ButtonLocation, Edit, EditResult };
 
@@ -339,6 +340,14 @@ export function applyEdit(config: Config, edit: Edit, env: EditEnvironment): Edi
       buttonFor(page, edit.at.key).angles = { start: Math.round(edit.angles.start), end: Math.round(edit.angles.end) };
       return {};
     }
+    case 'setStep': {
+      const page = pageAt(config, edit.at);
+      if (controlKind(page.panel?.controls.find((c) => c.id === edit.at.key)) === 'button') throw new EditError('only a slider or dial has a step');
+      if (!validStep(edit.step)) throw new EditError(`a step is a whole number from ${STEP.min} to ${STEP.max}`);
+      if (edit.step === STEP.default) removeField(page, edit.at.key, 'step');
+      else buttonFor(page, edit.at.key).step = edit.step;
+      return {};
+    }
     case 'setLevel': {
       const page = pageAt(config, edit.at);
       if (controlKind(page.panel?.controls.find((c) => c.id === edit.at.key)) === 'button') throw new EditError('only a slider or dial shows a level');
@@ -626,6 +635,25 @@ export function applyEdit(config: Config, edit: Edit, env: EditEnvironment): Edi
         }
       }
       delete deck.virtual;
+      return {};
+    }
+    case 'placeVirtualDeck': {
+      const deck = config.decks?.[edit.key];
+      if (!deck?.virtual?.place) throw new EditError(`"${edit.key}" is not a deck placed on a screen`);
+      const { size } = edit.place;
+      const was = deck.virtual.place.size;
+      deck.virtual = { ...deck.virtual, output: edit.output, place: { ...structuredClone(edit.place), ...(deck.virtual.place.aboveFullscreen !== undefined ? { aboveFullscreen: deck.virtual.place.aboveFullscreen } : {}) } };
+      if (size.width !== was.width || size.height !== was.height) {
+        if (deck.virtual.panel) deck.virtual.panel = remakeGrid(deck.virtual.panel, size);
+        for (const profile of Object.values(config.profiles)) {
+          for (const page of Object.values(profile.layouts[edit.key]?.pages ?? {})) if (page.panel) page.panel = remakeGrid(page.panel, size);
+        }
+      }
+      if (edit.onTop && config.decks) {
+        // Listed last: decks are shown in this order, and the one shown last is on top.
+        delete config.decks[edit.key];
+        config.decks[edit.key] = deck;
+      }
       return {};
     }
     case 'setPagePanel': {
