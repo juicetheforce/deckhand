@@ -9,7 +9,7 @@
 import path from 'node:path';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const { against, areaFor, boxOf, deskAt, HANDLES, inRoomOf, keepsOf, kept, KEY_SIDE, MIN_AREA, moved, onDesktop, placeFrom, remakeGrid, resized, roomStart, shrunk, verySmall } = await import(path.join(REPO, 'dist/placing.js'));
+const { against, areaFor, boxOf, deskAt, fingerReach, HANDLE_REACH, HANDLES, inRoomOf, keepsOf, kept, KEY_SIDE, MIN_AREA, moved, onDesktop, pick, placeFrom, relisted, remakeGrid, resized, roomStart, shrunk } = await import(path.join(REPO, 'dist/placing.js'));
 const { frameOf } = await import(path.join(REPO, 'dist/deck-place.js'));
 const { makePanel } = await import(path.join(REPO, 'dist/panel-presets.js'));
 
@@ -128,8 +128,32 @@ check('another page\'s grid on the same deck: as large as fits, square, centred'
 const custom = { size: { width: 482, height: 154 }, preset: 'free', controls: [{ id: 'a', x: 0, y: 0, w: 60, h: 60, shape: 'round' }] };
 check('a custom page is left as it is', remakeGrid(custom, { width: 964, height: 308 }) === custom);
 
-console.log('very small keys');
-check('under 15 mm by the screen\'s size; by 57 units where it is not known', verySmall(72, 0.168) === 12 && verySmall(72, 0.274) === null && verySmall(56, null) === 0 && verySmall(57, null) === null);
+console.log('what a press takes');
+{
+  const top = { x: 100, y: 100, w: 506, h: 178 };
+  const under = { x: 300, y: 200, w: 506, h: 178 };
+  const at = (x, y, reach = HANDLE_REACH, boxes = [top, under]) => pick(boxes, { x, y }, reach);
+  const handle = (x, y) => ({ x, y });
+  check('a deck by its body, the one on top where two lie over each other', same(at(250, 150), { at: 0, handle: null }) && same(at(450, 240), { at: 0, handle: null }) && same(at(700, 300), { at: 1, handle: null }));
+  check('a handle within reach, inside the deck and out', same(at(109, 109), { at: 0, handle: handle(-1, -1) }) && same(at(91, 91), { at: 0, handle: handle(-1, -1) }) && at(88, 88) === null && same(at(353, 92), { at: 0, handle: handle(0, -1) }));
+  check('a handle of the one beneath, where the one on top is not', same(at(806, 378), { at: 1, handle: handle(1, 1) }));
+  const beside = { x: 606, y: 100, w: 200, h: 178 };
+  check('two side by side: each one\'s own, unless the handle itself is pressed', same(at(614, 150, HANDLE_REACH, [top, beside]), { at: 1, handle: null }) && same(at(609, 189, HANDLE_REACH, [top, beside]), { at: 0, handle: handle(1, 0) }));
+  const mm = 0.127; // the 10.3" panel's
+  check('a finger reaches 5 mm, and 19 units where the screen\'s size is not known; never less than the mouse', fingerReach(mm) === 39 && fingerReach(null) === 19 && fingerReach(2) === HANDLE_REACH);
+  check('…so a corner is taken 5 mm off it, and a small deck still by its middle', same(at(100 - 30, 100 - 30, 39), { at: 0, handle: handle(-1, -1) }) && same(at(28, 28, 39, [{ x: 0, y: 0, w: 56, h: 56 }]), { at: 0, handle: null }) && same(at(3, 28, 39, [{ x: 0, y: 0, w: 56, h: 56 }]), { at: 0, handle: handle(-1, 0) }));
+}
+
+console.log('the order they are listed in');
+{
+  const over = (...pairs) => (a, b) => pairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+  const order = (put, ...pairs) => { const r = relisted(['a', 'b', 'c'], put, over(...pairs)); return [r.order.join(''), [...r.last].join('')]; };
+  check('put down over none, or over one listed before: as it was', same(order(['a']), ['abc', '']) && same(order(['c'], ['a', 'c']), ['abc', '']));
+  check('over one listed after: last', same(order(['a'], ['a', 'b']), ['bca', 'a']));
+  check('two over each other: the one put down last is on top, whichever it is', same(order(['a', 'b'], ['a', 'b']), ['cab', 'ab']) && same(order(['b', 'a'], ['a', 'b']), ['bca', 'a']));
+}
+
+console.log('kept on the screen');
 check('kept() moves, and never resizes', same(kept({ x: -5, y: 2000, w: 506, h: 178 }, laptop.room), { x: 0, y: 1058, w: 506, h: 178 }));
 
 console.log(failures === 0 ? '\nplacing rules: all checks passed' : `\n${failures} check(s) failed`);

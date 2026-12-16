@@ -387,7 +387,7 @@ async function main(argv: string[]): Promise<void> {
           lines.push('decks:');
           for (const d of s.decks) {
             const where = d.page !== undefined ? `profile ${d.profile}, page ${d.page}, brightness ${d.brightness}` : '';
-            const flags = [d.off ? 'turned off' : d.connected ? 'connected' : 'not connected', d.configured ? '' : 'no layout'].filter(Boolean).join(', ');
+            const flags = [d.off ? 'turned off' : d.inUse ? 'not shown: its screen is in use' : d.connected ? 'connected' : 'not connected', d.configured ? '' : 'no layout'].filter(Boolean).join(', ');
             const previews = d.previews?.length ? `, previewing keys ${d.previews.join(' ')}` : '';
             lines.push(`  ${d.serial}  ${flags}${where ? ` — ${where}` : ''}${previews}`);
             if (d.touch !== undefined) lines.push(`    touch: ${TOUCH_WORDS[d.touch] ?? d.touch}`);

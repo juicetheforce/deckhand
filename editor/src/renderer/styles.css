@@ -3847,10 +3847,6 @@ body.settings-body {
   padding-bottom: 8px;
 }
 
-.vd-warning {
-  color: var(--amber);
-}
-
 /* Play sound's file picker (SoundPicker.tsx): the icon picker's bands over a
    list of sounds, one to a row, each with ▶ to hear it before choosing it.
    Inside the Key tab's form, so it does not take the inspector's height. */

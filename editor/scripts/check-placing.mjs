@@ -3,14 +3,19 @@
 // a fake daemon on a scratch socket.
 //
 // - Each row says where its deck is: a placed deck its screen and its outside,
-//   with Reposition… and no Tap again; a touchscreen what it is, with Tap again.
-// - Reposition…, the deck dragged to another screen and made larger, Done:
-//   config.json has the screen, the place and the size; every grid page of the
-//   deck made again for that size with its keys kept, in every profile; a custom
-//   page untouched; nothing of any other deck changed; and the row follows.
+//   with no Tap again; a touchscreen what it is, with Tap again. Reposition… is
+//   one button, beside Add a virtual deck…, and on no row; greyed out when no
+//   placed deck is turned on.
+// - Reposition…, two decks: one dragged to another screen and made larger, the
+//   other moved on its own, Done: config.json has the screen, the place and the
+//   size of both; every grid page of the resized one made again for that size
+//   with its keys kept, in every profile; a custom page untouched; nothing of
+//   any other deck changed; and the rows follow.
 // - Esc changes nothing and says nothing.
-// - Its screen unplugged: the row says not connected, with no Turn off, and
-//   Reposition… brings it up on the main screen.
+// - Its screen unplugged: the row says only that it is not connected, with no
+//   Turn off; Reposition… brings it up on the main screen, and Done without
+//   moving it leaves its config as it was.
+// - Its screen filled by a virtual deck that is on: the row says it is in use.
 // - A placed deck taken out of the config while the editor is open and the
 //   daemon still has it is not given an empty layout back (found by the
 //   maintainer's config, 2026-12-15).
@@ -37,11 +42,12 @@ const panelLog = path.join(scratch, 'panel.log');
 await fs.mkdir(configDir);
 await fs.mkdir(socks);
 
-const { edid, fakeSysfs } = await import(pathToFileURL(path.join(repoRoot, 'scripts/test/fake-sysfs.mjs')).href);
+const { edid, fakeSysfs, ILITEK_NODES } = await import(pathToFileURL(path.join(repoRoot, 'scripts/test/fake-sysfs.mjs')).href);
 const sysfs = fakeSysfs(scratch);
 const monitor = (product, name) => edid({ maker: 'TST', product, name, widthMm: 527, heightMm: 296 });
 await sysfs.plug('eDP-1', 'connected', edid({ maker: 'BOE', product: '0d79', name: 'NE160', widthMm: 345, heightMm: 215 }), ['2560x1600']);
 await sysfs.plug('DP-1', 'connected', monitor('0002', 'Side'), ['1920x1080']);
+for (const node of ILITEK_NODES) await sysfs.inputNode(node);
 const DESKS = { 'eDP-1': { screen: [0, 0, 2048, 1280], room: [2048, 1236], scale: 1.25 }, 'DP-1': { screen: [2048, 0, 1920, 1080], room: [1920, 1080], scale: 1 } };
 
 Object.assign(process.env, {
@@ -62,6 +68,7 @@ const { startFakeLogind } = await import(pathToFileURL(path.join(repoRoot, 'scri
 const logind = await startFakeLogind(process.env.DBUS_SESSION_BUS_ADDRESS);
 const { startDaemon, reloadLikeTheDaemon, sleep } = await import(pathToFileURL(path.join(repoRoot, 'scripts/test/control-harness.mjs')).href);
 const { createVirtualDriver } = await import(pathToFileURL(path.join(repoRoot, 'dist/drivers/virtual.js')).href);
+const virtualPower = await import(pathToFileURL(path.join(repoRoot, 'dist/services/virtual-power.js')).href);
 const { makePanel } = await import(pathToFileURL(path.join(repoRoot, 'dist/panel-presets.js')).href);
 const electronPath = (await import('electron')).default;
 
@@ -77,6 +84,7 @@ function check(name, fn) {
 }
 
 const KEY = 'deck-bar';
+const PADS = 'deck-pads';
 const TOUCH = 'TST-0001';
 const grid = (columns, rows) => ({ size: { width: columns * 82 - 10, height: rows * 82 - 10 }, preset: 'custom', controls: Array.from({ length: columns * rows }, (_, i) => ({ id: `k${i + 1}`, x: (i % columns) * 82, y: Math.floor(i / columns) * 82, w: 72, h: 72 })) });
 const BAR = grid(6, 2);
@@ -88,8 +96,9 @@ const CONFIG = {
   decks: {
     [TOUCH]: { name: 'Touch 10.3″', virtual: { output: 'DP-9', touch: { vendor: '222a', product: '0001', path: 'elsewhere' }, panel: touchPanel } },
     [KEY]: { name: 'Media bar', virtual: { output: 'eDP-1', panel: BAR, place: { screen: 'BOE-0d79', screenName: 'Built-in screen', corner: 'bottom-right', offset: { x: 24, y: 24 }, size: BAR.size } } },
+    [PADS]: { name: 'Pads', virtual: { output: 'eDP-1', panel: grid(2, 2), place: { screen: 'BOE-0d79', screenName: 'Built-in screen', corner: 'top-left', offset: { x: 60, y: 60 }, size: grid(2, 2).size } } },
   },
-  profiles: { default: { name: 'Default', layouts: { [KEY]: layout } }, second: { name: 'Second', layouts: { [KEY]: structuredClone(layout) } } },
+  profiles: { default: { name: 'Default', layouts: { [KEY]: layout, [PADS]: { startPage: 'one', pages: { one: { name: 'One', panel: grid(2, 2), buttons: { k1: { label: 'Pad' } } } } } } }, second: { name: 'Second', layouts: { [KEY]: structuredClone(layout) } } },
   startProfile: 'default',
 };
 const configFile = path.join(configDir, 'config.json');
@@ -99,20 +108,23 @@ const onDisk = async () => JSON.parse(await fs.readFile(configFile, 'utf8'));
 const daemon = await startDaemon(scratch, CONFIG, {});
 const driver = createVirtualDriver(() => daemon.state.config);
 daemon.deps.virtual = driver;
-/** The daemon's scan, for the one virtual deck: a deck no longer listed is closed; one listed and not open is opened. */
+/** The daemon's scan, for the virtual decks: one no longer listed is closed; one listed and not open is opened. */
 let scanning = Promise.resolve();
 const scan = () =>
   (scanning = scanning.then(async () => {
-    const entry = (await driver.list()).find((f) => f.id === KEY);
-    const session = daemon.sessions.get(KEY);
-    if (!entry && session) {
-      daemon.sessions.delete(KEY);
+    const found = await driver.list();
+    for (const key of [TOUCH, KEY, PADS]) {
+      const session = daemon.sessions.get(key);
+      if (!session || found.some((f) => f.id === key)) continue;
+      daemon.sessions.delete(key);
       await session.close();
-      daemon.events.state();
-    } else if (entry && !session) {
+    }
+    for (const entry of found) {
+      if (daemon.sessions.has(entry.id) || !daemon.state.config.profiles.default.layouts[entry.id]) continue;
       const device = await entry.open();
-      if (device) await daemon.attachDevice(KEY, device);
-    } else daemon.events.state();
+      if (device) await daemon.attachDevice(entry.id, device);
+    }
+    daemon.events.state();
   }));
 const stopDriverWatch = driver.watch(() => void scan());
 // As src/index.ts: every reload is followed by a scan, which gives a running deck its pairing afresh.
@@ -152,12 +164,25 @@ async function tell(output, ...events) {
 }
 const at = (output, edge, x, y) => ({ ev: 'touch', contact: 9000, edge, x: x * DESKS[output].scale, y: y * DESKS[output].scale });
 const entries = async (from, output) => (await frames()).slice(from).filter((f) => f.type === 'A' && f.of === output).at(-1)?.entries ?? [];
+const REPOSITION = '[data-settings-group=virtual-decks] .sp-group-head [data-vd=reposition]';
+const ready = () => until(async () => inPage(editor, 'settings', `!document.querySelector('${REPOSITION}').disabled`));
+/** Reposition…, and both decks up to be placed: 8 and 11 are the pictures of the first and the second listed. */
 const begin = async () => {
+  await ready();
   const from = (await frames()).length;
-  await inPage(editor, 'settings', clickIn(`[data-vd-deck="${KEY}"] [data-vd=reposition]`));
-  const up = await until(async () => [...(await entries(from, 'eDP-1')), ...(await entries(from, 'DP-1'))].some((e) => e.id === 9), 8000);
+  await inPage(editor, 'settings', clickIn(REPOSITION));
+  const up = await until(async () => {
+    const ids = [...(await entries(from, 'eDP-1')), ...(await entries(from, 'DP-1'))].map((e) => e.id);
+    return ids.includes(8) && ids.includes(11);
+  }, 8000);
   await sleep(250);
   return { from, up };
+};
+/** Done, on the bar along the top of the laptop's own screen: 8 from its right, the picture 26 wider. */
+const done = async (from) => {
+  const bar = (await entries(from, 'eDP-1')).find((e) => e.id === 7);
+  const [x, y] = [(bar.x + bar.w) / 1.25 - 60, bar.y / 1.25 + 47];
+  await tell('eDP-1', at('eDP-1', 'down', x, y), at('eDP-1', 'up'));
 };
 
 const r = {};
@@ -170,12 +195,24 @@ await until(async () => (await inPage(editor, 'settings', "document.querySelecto
 await inPage(editor, 'settings', clickIn('[data-settings-nav=decks]'));
 await until(() => exists(`[data-vd-deck="${KEY}"]`));
 
-// THE ROWS.
+// THE ROWS, and the buttons over them.
 await until(async () => (await rowDetail()) === 'Built-in screen · 506 × 178');
+await until(() => exists('[data-vd=add]'));
 r.bar = await row(KEY);
 r.touch = await row(TOUCH);
+r.head = await inPage(editor, 'settings', "[...document.querySelectorAll('[data-settings-group=virtual-decks] .sp-group-head button')].map((b) => b.textContent.trim() + (b.disabled ? ' (off)' : ''))");
+virtualPower.setPower(KEY, false);
+virtualPower.setPower(PADS, false);
+await scan();
+r.noneOn = await until(async () => inPage(editor, 'settings', `document.querySelector('${REPOSITION}').disabled`));
+r.offRow = await row(KEY);
+virtualPower.setPower(KEY, true);
+virtualPower.setPower(PADS, true);
+await scan();
+await until(async () => daemon.sessions.has(KEY) && daemon.sessions.has(PADS));
+await sleep(300);
 
-// DRAGGED to the other screen, its bottom right handle pulled out, Done.
+// DRAGGED to the other screen, its bottom right handle pulled out; the other deck moved on its own; Done.
 let run = await begin();
 r.began = run.up;
 const left = 2048 - 24 - 506;
@@ -183,9 +220,9 @@ const top = 1236 - 24 - 178;
 await tell('eDP-1', at('eDP-1', 'down', left + 100, top + 50), at('eDP-1', 'move', 2048 + 400, 350), at('eDP-1', 'up'));
 await sleep(300);
 await tell('DP-1', at('DP-1', 'down', 300 + 506, 300 + 178), at('DP-1', 'move', 300 + 506 + 260, 300 + 178 + 40), at('DP-1', 'up'));
+await tell('eDP-1', at('eDP-1', 'down', 60 + 89, 60 + 89), at('eDP-1', 'move', 60 + 89 + 200, 60 + 89 + 140), at('eDP-1', 'up'));
 await sleep(400);
-const card = (await entries(run.from, 'DP-1')).find((e) => e.id === 9);
-await tell('DP-1', at('DP-1', 'down', card.x + card.w - 54, card.y + 46), at('DP-1', 'up'));
+await done(run.from);
 r.saved = await until(async () => (await onDisk()).decks[KEY].virtual.output === 'DP-1', 8000);
 r.after = await onDisk();
 r.rowAfter = (await until(async () => /^Side/.test((await rowDetail()) ?? ''))) ? await rowDetail() : await rowDetail();
@@ -194,10 +231,9 @@ await until(async () => daemon.sessions.get(KEY)?.outputName() === 'DP-1');
 r.shownOn = daemon.sessions.get(KEY)?.outputName();
 
 // ESC.
-await until(async () => inPage(editor, 'settings', `!document.querySelector('[data-vd-deck="${KEY}"] [data-vd=reposition]').disabled`));
 run = await begin();
 await tell('eDP-1', { ev: 'esc' });
-await until(async () => inPage(editor, 'settings', `!document.querySelector('[data-vd-deck="${KEY}"] [data-vd=reposition]').disabled`));
+await ready();
 await sleep(600);
 r.afterEsc = JSON.stringify(await onDisk()) === JSON.stringify(r.after);
 r.escNotice = await noticeText();
@@ -208,26 +244,50 @@ await scan();
 await until(async () => /not connected/.test((await rowDetail()) ?? ''));
 r.missing = await row(KEY);
 run = await begin();
-r.missingUp = (await entries(run.from, 'eDP-1')).some((e) => e.id === 8);
-await tell('eDP-1', { ev: 'esc' });
-await sleep(400);
+r.missingUp = (await entries(run.from, 'eDP-1')).some((e) => e.id === 8) && (await entries(run.from, 'eDP-1')).some((e) => e.id === 11);
+await done(run.from);
+await ready();
+await sleep(600);
+r.leftAlone = JSON.stringify(await onDisk()) === JSON.stringify(r.after);
+r.missingAfter = await until(async () => (await rowDetail()) === 'not connected');
 await sysfs.plug('DP-1', 'connected', monitor('0002', 'Side'), ['1920x1080']);
 await scan();
 await until(async () => (await rowDetail()) !== null && !/not connected/.test(await rowDetail()));
 
+// On a touchscreen that is a deck of its own, on and then off.
+await sysfs.plug('DP-2', 'connected', monitor('0001', 'Touch'), ['1920x720']);
+const onTouch = structuredClone(r.after);
+onTouch.decks[PADS].virtual = { ...onTouch.decks[PADS].virtual, output: 'DP-2', place: { ...onTouch.decks[PADS].virtual.place, screen: TOUCH, screenName: 'Touch' } };
+const write = async (config) => {
+  await fs.writeFile(`${configFile}.new`, JSON.stringify(config, null, 2) + '\n');
+  await fs.rename(`${configFile}.new`, configFile);
+};
+await write(onTouch);
+const padsDetail = async () => (await row(PADS))?.[1];
+await until(async () => !daemon.sessions.has(PADS));
+daemon.events.state();
+await until(async () => /in use/.test((await padsDetail()) ?? ''));
+r.inUse = await row(PADS);
+virtualPower.setPower(TOUCH, false);
+await scan();
+r.freed = (await until(async () => (await padsDetail()) === 'Touch · 178 × 178')) || (await padsDetail());
+
 // TAKEN OUT of the config by another program, the daemon a moment behind.
 const without = await onDisk();
-delete without.decks[KEY];
-for (const p of Object.values(without.profiles)) delete p.layouts[KEY];
-await fs.writeFile(`${configFile}.new`, JSON.stringify(without, null, 2) + '\n');
-await fs.rename(`${configFile}.new`, configFile);
+for (const key of [KEY, PADS]) {
+  delete without.decks[key];
+  for (const p of Object.values(without.profiles)) delete p.layouts[key];
+}
+await write(without);
 await until(async () => (await row(KEY)) === null);
 await sleep(1500);
 r.leftBehind = Object.values((await onDisk()).profiles).map((p) => Object.keys(p.layouts));
 
-check('a placed deck\'s row: its screen and its size, Reposition… and Turn off', () => assert.deepEqual(r.bar, ['Media bar', 'Built-in screen · 506 × 178', 'Reposition…', 'Turn off']));
-check('a touchscreen\'s: what it is, Tap again, Turn off and Remove…', () => assert.deepEqual(r.touch, ['Touch 10.3″', 'Touchscreen · not connected', 'Tap again (off)', 'Turn off (off)', 'Remove…']));
-check('Reposition… brings the overlays up', () => assert.equal(r.began, true));
+check('a placed deck\'s row: its screen and its size, and Turn off', () => assert.deepEqual(r.bar, ['Media bar', 'Built-in screen · 506 × 178', 'Turn off']));
+check('a touchscreen\'s whose screen is missing says only that, with Tap again, Turn off and Remove…', () => assert.deepEqual(r.touch, ['Touch 10.3″', 'not connected', 'Tap again (off)', 'Turn off (off)', 'Remove…']));
+check('Reposition… is one button, beside Add a virtual deck…', () => assert.deepEqual(r.head, ['Reposition…', 'Add a virtual deck…']));
+check('…greyed out with no placed deck turned on', () => assert.deepEqual([r.noneOn, r.offRow], [true, ['Media bar', 'Built-in screen · 506 × 178', 'Turn on']]));
+check('Reposition… brings both up to be placed', () => assert.equal(r.began, true));
 const { place } = r.after.decks[KEY].virtual;
 check('Done: the screen and the place are saved, its size larger', () => {
   assert.equal(r.saved, true);
@@ -237,6 +297,11 @@ check('Done: the screen and the place are saved, its size larger', () => {
   assert.deepEqual(place.offset, { x: 300, y: 300 });
   assert.ok(place.size.width > 600, JSON.stringify(place.size));
   assert.equal(r.notice, null, 'and nothing said about it');
+});
+check('…and the other deck, moved in the same go, is saved with it', () => {
+  const was = CONFIG.decks[PADS].virtual;
+  assert.deepEqual(r.after.decks[PADS].virtual, { ...was, place: { ...was.place, offset: { x: 260, y: 200 } } });
+  assert.deepEqual(r.after.profiles.default.layouts[PADS], CONFIG.profiles.default.layouts[PADS]);
 });
 check('…every grid page made again for it in every profile, its keys kept; a custom page left alone', () => {
   for (const profile of ['default', 'second']) {
@@ -257,9 +322,14 @@ check('…no other deck touched, the deck on that screen, its row saying so', ()
   assert.equal(r.rowAfter, `Side · ${place.size.width + 24} × ${place.size.height + 24}`);
 });
 check('Esc: nothing saved, nothing said', () => assert.deepEqual([r.afterEsc, r.escNotice], [true, null]));
-check('its screen unplugged: said, with no Turn off; Reposition… brings it up on the built-in screen', () => {
-  assert.deepEqual(r.missing, ['Media bar', 'Side · not connected', 'Reposition…']);
+check('its screen unplugged: only "not connected", with no Turn off; Reposition… brings it up on the built-in screen', () => {
+  assert.deepEqual(r.missing, ['Media bar', 'not connected']);
   assert.equal(r.missingUp, true);
+});
+check('…and Done without moving it leaves it assigned to its own', () => assert.deepEqual([r.leftAlone, r.missingAfter], [true, true]));
+check('on a touchscreen that is a deck of its own: "in use" while that is on, and shown while it is off', () => {
+  assert.deepEqual(r.inUse, ['Pads', 'Touch · in use']);
+  assert.equal(r.freed, true);
 });
 check('taken out of the config by another program: not given an empty layout back', () => assert.deepEqual(r.leftBehind, [[], []]));
 

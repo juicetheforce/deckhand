@@ -192,7 +192,7 @@ await until(() => exists(editor, '[data-vd-step=tap]'));
 await until(async () => (await frames()).some((f) => f.type === 'T' && f.mode === 2));
 r.accessDuringTap = await panelAcl();
 await inPage(editor, 'settings', clickIn('[data-vd=cancel-tap]'));
-r.cancelled = { closed: await until(() => exists(editor, '[data-vd=add]')), quit: await until(async () => (await frames()).some((f) => f.type === 'Q')) };
+r.cancelled = { closed: await until(() => exists(editor, '[data-vd=add]:not([disabled])')), quit: await until(async () => (await frames()).some((f) => f.type === 'Q')) };
 r.accessAfterCancel = (await until(async () => (await panelAcl()) === '')) && !(await fs.stat(rules).catch(() => null));
 
 // No tap on the screen chosen: said, and another can be chosen.
@@ -203,7 +203,7 @@ r.noTouch = await until(async () => /No touch was detected on HP E243\. It may n
 r.noTouchBackToList = await exists(editor, '[data-vd-screen=DP-4] button');
 r.accessAfterNoTouch = (await until(async () => (await panelAcl()) === '')) && !(await fs.stat(rules).catch(() => null));
 await inPage(editor, 'settings', clickIn('[data-vd-step=screen] .sp-button-quiet'));
-await until(() => exists(editor, '[data-vd=add]'));
+await until(() => exists(editor, '[data-vd=add]:not([disabled])'));
 
 // The tap, for real this time.
 const startsBefore = (await frames()).filter((f) => f.type === 'start').length;
@@ -218,13 +218,13 @@ r.sizeStep = await until(() => exists(editor, '[data-vd-step=size]'));
 r.sizes = await inPage(editor, 'settings', "[...document.querySelectorAll('[data-vd-size]')].map((l) => l.dataset.vdSize + ': ' + l.querySelector('.muted').textContent)");
 r.sizeNames = await inPage(editor, 'settings', "[...document.querySelectorAll('[data-vd-size] .vd-size-name')].map((l) => l.textContent)");
 r.pairedLine = await inPage(editor, 'settings', "document.querySelector('[data-vd-step=size] .sp-row-title').textContent");
-// Custom: both fields, starting from the size picked before it; very small keys warned of.
+// Custom: both fields, starting from the size picked before it; nothing is said of how small the keys are.
 await inPage(editor, 'settings', clickIn('[data-vd-step=size] [data-vd-size=custom] input'));
 await sleep(100);
 r.customFields = await inPage(editor, 'settings', "[document.querySelector('[data-vd-field=rows]')?.value, document.querySelector('[data-vd-field=columns]')?.value]");
 await inPage(editor, 'settings', "(() => { const i = document.querySelector('[data-vd-field=rows]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '10'); i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
 await sleep(100);
-r.customWarned = await exists(editor, '[data-vd-warning=small]');
+r.customSays = await inPage(editor, 'settings', "document.querySelector('[data-vd-step=size]').textContent");
 await inPage(editor, 'settings', clickIn('[data-vd-step=size] [data-vd-size=medium] input'));
 await sleep(100);
 await inPage(editor, 'settings', clickIn('[data-vd=finish-add]'));
@@ -251,7 +251,7 @@ await inPage(editor, 'settings', clickIn('[data-vd=add]'));
 await until(() => exists(editor, '[data-vd-screen=HDMI-A-1] button'));
 r.offeredAfterAdd = await inPage(editor, 'settings', "[...document.querySelectorAll('[data-vd-screen]')].map((li) => li.dataset.vdScreen)");
 await inPage(editor, 'settings', clickIn('[data-vd-step=screen] .sp-button-quiet'));
-await until(() => exists(editor, '[data-vd=add]'));
+await until(() => exists(editor, '[data-vd=add]:not([disabled])'));
 
 // THE LIST.
 await until(() => exists(editor, `[data-vd-deck="${KEY}"]`));
@@ -339,9 +339,9 @@ check('the sizes offered say what each gives on this screen (the 10.3" panel: 4 
   assert.deepEqual(r.sizes, ['small: 4 × 10 keys, about 20 mm', 'medium: 3 × 8 keys, about 27 mm', 'large: 2 × 5 keys, about 40 mm', 'custom: set the rows and columns']));
 check('…and name the screen and the touchscreen tapped', () => assert.equal(r.pairedLine, 'HD Display, paired with ILITEK Multi-Touch-V3000. Grid size?'));
 check('the grids are Small, Medium, Large and Grid Size — today\'s Custom, renamed', () => assert.deepEqual(r.sizeNames, ['Small', 'Medium', 'Large', 'Grid Size']));
-check('Grid Size sets both rows and columns, starting from the size before it, and warns of very small keys', () => {
+check('Grid Size sets both rows and columns, starting from the size before it, and says nothing of how small the keys are', () => {
   assert.deepEqual(r.customFields, ['3', '8']);
-  assert.equal(r.customWarned, true);
+  assert.doesNotMatch(r.customSays, /hard to press|very small/i);
 });
 check('Add writes the pairing, keyed by the screen, and a Medium panel in the active profile only', () => {
   assert.equal(r.written, true);

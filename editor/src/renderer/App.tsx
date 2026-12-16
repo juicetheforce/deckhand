@@ -1129,7 +1129,6 @@ function Editor({
             panel={modePanel}
             page={modeBlank ? { buttons: {} } : modePage}
             selected={selectedControls}
-            screen={modeScreen}
             onChange={(panel) => saveLayout(panel)}
             onDuplicate={duplicateSelected}
             onDelete={() => deleteSelected(selectedControls, false)}

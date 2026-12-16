@@ -185,7 +185,7 @@ process.stdin.on('data', (chunk) => {
     } else if (type === 'W') {
       // Taken down, or shown on an output: "ready" again there, as the real one.
       const where = body.toString('latin1');
-      record({ type, output: where });
+      record({ type, output: where, by: process.pid });
       if (where) {
         output = where;
         ready();

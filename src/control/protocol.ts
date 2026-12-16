@@ -87,6 +87,8 @@ export interface DeckStatus {
   screenName?: string;
   /** A virtual deck turned off (the virtual.power action, or `virtual.power`): not connected, on purpose. Absent when on. */
   off?: true;
+  /** A placed deck that is not shown because a virtual deck that is on fills its screen: not connected until that one is off. */
+  inUse?: true;
 }
 
 /**
@@ -129,12 +131,19 @@ export interface PairReply {
   name?: string;
 }
 
-/** `virtual.place`: where a deck was put, as its config has it (`decks[deck].virtual`). */
+/**
+ * `virtual.place`: where each deck that was moved or resized was put, as its
+ * config has it (`decks[deck].virtual`), in the order they were put down. A
+ * deck left alone is not named.
+ */
 export interface PlaceReply {
-  output: string;
-  place: PlaceDef;
-  /** It lies over a deck listed after it under "decks", so it has to be listed after that one to be on top the next time. */
-  onTop?: true;
+  decks: Array<{
+    deck: string;
+    output: string;
+    place: PlaceDef;
+    /** It lies over a deck listed after it under "decks", so it has to be listed last to be on top the next time. Done in this order, for several. */
+    onTop?: true;
+  }>;
 }
 
 /** `screens`: the connected screens, by what recognises each (src/screens.ts), and the touchscreens. */

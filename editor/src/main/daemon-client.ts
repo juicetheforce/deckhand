@@ -512,9 +512,9 @@ export function pairScreen(socketPath: string, output: string, signal: AbortSign
   return byHand<PairReply>(socketPath, 'virtual.pair', { output }, signal, 'Pairing');
 }
 
-/** Reposition… (`virtual.place`): resolves with where the deck was put, once Done is clicked on the screen. */
-export function placeDeck(socketPath: string, deck: string, signal: AbortSignal): Promise<PlaceReply> {
-  return byHand<PlaceReply>(socketPath, 'virtual.place', { deck }, signal, 'Placing');
+/** Reposition… (`virtual.place`): resolves with where each deck moved was put, once Done is clicked on a screen. */
+export function placeDecks(socketPath: string, signal: AbortSignal): Promise<PlaceReply> {
+  return byHand<PlaceReply>(socketPath, 'virtual.place', {}, signal, 'Placing');
 }
 
 /**
