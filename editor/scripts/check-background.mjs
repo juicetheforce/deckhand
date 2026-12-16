@@ -228,6 +228,8 @@ await click('[data-background-chip="#2b2350"]');
 await until(async () => (await backgroundOnDisk())?.color === '#2b2350');
 await until(async () => (await lastGround(from))?.color.join() === '43,35,80');
 r.swatch = { disk: await backgroundOnDisk(), frame: await lastGround(from), ground: await groundOf() };
+// The icon low in the window, and the colours open: the panel taller than when it was placed.
+r.inWindow = await inEditor(`(() => { const b = document.querySelector('[data-background-panel]').getBoundingClientRect(); return { top: b.top >= 0, bottom: b.bottom <= window.innerHeight, room: window.innerHeight }; })()`);
 await typeInto('[data-background-hex]', '#102030');
 await until(async () => (await backgroundOnDisk())?.color === '#102030');
 r.hex = await backgroundOnDisk();
@@ -379,6 +381,12 @@ r.tile = { disk: await backgroundOnDisk('big'), frame: await lastGround(from), t
 await click('[data-background-remove]');
 await until(async () => (await backgroundOnDisk('big')) === null);
 r.tileRemoved = await backgroundOnDisk('big');
+// A long list of them (Codex, PR #20): the row scrolls, and everything under it stays in the window.
+await inEditor(`(async () => { for (let i = 0; i < 100; i++) await window.deckhand.apply({ kind: 'addTexture', texture: '~/Pictures/many-' + i + '.png', profile: 'default', serial: '${KEY}', page: 'big', background: { texture: '~/Pictures/many-' + i + '.png' } }); return true; })()`);
+await mustSee('a hundred textures', async () => (await row()).names.length === 104);
+r.many = await inEditor(`(() => { const hit = (el) => { const b = el.getBoundingClientRect(); const at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return at !== null && (at === el || el.contains(at)); }; const add = document.querySelector('[data-background-add-texture]'); const under = [hit(document.querySelector('[data-background-panel] [role=slider]')), hit(document.querySelector('[data-background-remove-texture]'))]; add.scrollIntoView({ block: 'nearest' }); return { under, add: hit(add) }; })()`);
+await inEditor(`(async () => { for (let i = 0; i < 100; i++) await window.deckhand.apply({ kind: 'removeTexture', texture: '~/Pictures/many-' + i + '.png' }); return true; })()`);
+await until(async () => (await onDisk()).textures === undefined && (await backgroundOnDisk('big')) === null);
 await keyOn('[data-background-panel]', 'Escape');
 await tab('Main');
 await openPanel();
@@ -476,6 +484,7 @@ check('a swatch: saved on the page, sent to the deck, drawn behind the keys', ()
   assert.equal(r.swatch.frame.alpha, 255);
   assert.equal(r.swatch.ground.color, '#2b2350');
 });
+check('the panel stays inside the window, the colours open', () => assert.deepEqual([r.inWindow.top, r.inWindow.bottom], [true, true], JSON.stringify(r.inWindow)));
 check('typed hex: saved', () => assert.deepEqual(r.hex, { color: '#102030' }));
 check('at 100%, no see-through line', () => assert.equal(r.noLineAt100, true));
 check('fully clear: saved as 0, sent with alpha 0, the one line, a checker behind it; no GNOME note on a layer-shell screen', () => {
@@ -555,6 +564,7 @@ check('an image chosen clears the texture; as Tile it is saved, sent and drawn r
   assert.equal(r.tile.tiling.repeat, 'repeat');
   assert.equal(r.tileRemoved, null);
 });
+check('a hundred textures: Remove…, the opacity and + can all still be pressed (Codex, PR #20)', () => assert.deepEqual(r.many, { under: [true, true], add: true }));
 check('a picture picked and cancelled while it was being checked is not saved (Codex, PR #10)', () =>
   assert.deepEqual(r.cancelled, { chooserGone: true, image: null }));
 check('Esc closes the panel, the icon no longer lit; a click outside closes it', () => {

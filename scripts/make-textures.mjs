@@ -125,10 +125,15 @@ export function brushed({ width, height, base, layers, seed, patch = [48, 5] }) 
   // What is broader than a few scratches is taken out: a light or dark patch would
   // be seen coming round again on a large deck, where single scratches are not.
   const slow = blurred(v, width, height, patch[0], patch[1]);
+  const fine = v.map((value, n) => value - slow[n]);
+  // And no scratch stands far out from the others, for the same reason: the deepest
+  // are held near twice the usual depth, however many happen to cross there.
+  const most = 2 * Math.sqrt(fine.reduce((sum, d) => sum + d * d, 0) / fine.length);
   const out = Buffer.alloc(width * height * 3);
-  for (let n = 0; n < v.length; n++) for (let c = 0; c < 3; c++) out[n * 3 + c] = clamp(Math.round(base[c] + v[n] - slow[n]));
+  for (let n = 0; n < fine.length; n++) for (let c = 0; c < 3; c++) out[n * 3 + c] = clamp(Math.round(base[c] + most * Math.tanh(fine[n] / most)));
   return { width, height, data: out };
 }
+
 /** The three, by the name each has in assets/textures/. */
 export const TEXTURES = {
   'carbon-fibre': () => twill({ tow: 8, repeats: 3, dark: [9, 9, 10], light: [82, 84, 89], warpGain: 1, weftGain: 0.38, fibres: 5, fibreDepth: 0.14, gap: 0.2, power: 2.5, tilt: 0.25, bend: 0.85, roundness: 0.35, seed: 12 }),

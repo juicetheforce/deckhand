@@ -74,7 +74,14 @@ function tiled(tile: Buffer, tileWidth: number, tileHeight: number, width: numbe
   const stride = width * 4;
   const row = tileWidth * 4;
   for (let y = 0; y < Math.min(tileHeight, height); y++) {
-    for (let x = 0; x < stride; x += row) tile.copy(out, y * stride + x, y * row, y * row + Math.min(row, stride - x));
+    // The tile's row once, then what is there doubled until it is full: a copy for each repeat
+    // of a tile a pixel wide held the daemon for most of a second (Codex, PR #20).
+    const start = y * stride;
+    let filled = tile.copy(out, start, y * row, y * row + Math.min(row, stride));
+    while (filled < stride) {
+      out.copyWithin(start + filled, start, start + Math.min(filled, stride - filled));
+      filled *= 2;
+    }
   }
   for (let y = tileHeight; y < height; y++) out.copyWithin(y * stride, (y - tileHeight) * stride, (y - tileHeight + 1) * stride);
   return out;

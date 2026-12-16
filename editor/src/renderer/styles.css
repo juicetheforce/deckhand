@@ -700,6 +700,8 @@ button:disabled {
   position: fixed;
   z-index: 50;
   width: 288px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -803,7 +805,11 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 2px;
+  /* Four rows; more scroll. The padding is the room a chosen one's outline takes. */
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 4px;
+  margin: -2px;
 }
 
 .background-texture {

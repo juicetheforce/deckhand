@@ -108,6 +108,11 @@ export function BackgroundPanel({ anchor, pageName, background, textures, pagesW
     const top = below + height > window.innerHeight - 8 ? Math.max(8, anchor.top - height - 6) : below;
     setPlace({ left, top });
   }, [anchor.left, anchor.top, anchor.right, anchor.bottom]);
+  // Taller since — the colours opened, a texture added: moved up only as far as it takes to stay in the window.
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (el) setPlace((p) => (p.top + el.offsetHeight > window.innerHeight - 8 ? { ...p, top: Math.max(8, window.innerHeight - 8 - el.offsetHeight) } : p));
+  });
 
   const save = (patch: Partial<typeof b>) => onChange(stored({ ...b, ...patch }));
   const ofTexture = (texture: string | null) => ({ ...b, texture, image: null, fit: 'fill' as const });

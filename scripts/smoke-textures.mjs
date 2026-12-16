@@ -3,7 +3,8 @@
  *
  * - the built-in files are what scripts/make-textures.mjs draws, small, and
  *   meet themselves with no seam: the step across each edge is no larger than
- *   steps inside the tile;
+ *   steps inside the tile; and no one scratch of a brushed one stands out, or it
+ *   would be seen coming round again across a large deck;
  * - a texture, and an image as Tile, is repeated from the top left at its own
  *   pixels, whatever the deck's size, and inside a placed deck's frame at a
  *   screen's scaling; partly clear, greyscale and SVG ones too;
@@ -53,6 +54,22 @@ for (const { name, label } of BUILTIN_TEXTURES) {
   const rows = steps(height, width, (y, x) => Math.abs(value(x, y + 1) - value(x, y)));
   const seam = (all) => all.at(-1) <= Math.max(...all.slice(0, -1)) * 1.02;
   check('…no seam where it meets itself, side to side or top to bottom', seam(columns) && seam(rows), [columns.at(-1), Math.max(...columns.slice(0, -1)), rows.at(-1), Math.max(...rows.slice(0, -1))].map((v) => v.toFixed(2)));
+}
+for (const name of ['brushed-aluminium', 'brushed-dark']) {
+  const { data, width, height } = await rawOf(builtinTexturePath(textureRef(name)));
+  let mean = 0;
+  for (let i = 1; i < data.length; i += 3) mean += data[i] / (data.length / 3);
+  // Each stretch of 60 pixels along a row: how far it is from the tile's own shade.
+  const far = [];
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x += 12) {
+      let sum = 0;
+      for (let k = 0; k < 60; k++) sum += data[(y * width + ((x + k) % width)) * 3 + 1] - mean;
+      far.push(Math.abs(sum / 60));
+    }
+  const usual = Math.sqrt(far.reduce((a, d) => a + d * d, 0) / far.length);
+  const most = far.reduce((a, d) => Math.max(a, d), 0);
+  check(`${name}: its strongest scratch is under 2.7 times the usual`, most < 2.7 * usual, [most.toFixed(1), usual.toFixed(1)]);
 }
 
 console.log('repeated at its own pixels');
@@ -109,6 +126,17 @@ console.log("the person's own, and an image as Tile");
   await fs.writeFile(svg, '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="5" height="10" fill="#ff0000"/><rect x="5" width="5" height="10" fill="#0000ff"/></svg>');
   const { picture } = await renderGround({ texture: svg }, 25, 12);
   check('an SVG: at its own size', at(picture, 21, 11).join() === '255,0,0,255' && at(picture, 17, 3).join() === '0,0,255,255');
+  // A tile a pixel wide and as tall as one may be, on a 4K screen: drawn on the daemon's own thread, between key presses.
+  const thin = path.join(TMP, 'thin.png');
+  await sharp({ create: { width: 1, height: 4096, channels: 3, background: '#345678' } }).png().toFile(thin);
+  const times = [];
+  for (let i = 0; i < 3; i++) {
+    const from = performance.now();
+    const ground = await renderGround({ texture: thin }, 3840, 2160);
+    times.push(performance.now() - from);
+    if (i === 0) check('one a pixel wide: every pixel filled', at(ground.picture, 3839, 2159).join() === '52,86,120,255' && at(ground.picture, 1237, 900).join() === '52,86,120,255');
+  }
+  check('…and quickly', Math.min(...times) < 100, times.map((t) => Math.round(t)));
   const large = path.join(TMP, 'large.png');
   await sharp({ create: { width: 900, height: 700, channels: 3, background: '#336699' } }).png().toFile(large);
   check('larger than the deck: its top left corner', at((await renderGround({ texture: large }, 60, 20)).picture, 59, 19).join() === '51,102,153,255');
