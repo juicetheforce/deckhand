@@ -327,8 +327,8 @@ check('its screen unplugged: only "not connected", with no Turn off; Reposition�
   assert.equal(r.missingUp, true);
 });
 check('…and Done without moving it leaves it assigned to its own', () => assert.deepEqual([r.leftAlone, r.missingAfter], [true, true]));
-check('on a touchscreen that is a deck of its own: "in use" while that is on, and shown while it is off', () => {
-  assert.deepEqual(r.inUse, ['Pads', 'Touch · in use']);
+check('on a touchscreen that is a deck of its own: only "in use" while that is on, and shown while it is off', () => {
+  assert.deepEqual(r.inUse, ['Pads', 'in use']);
   assert.equal(r.freed, true);
 });
 check('taken out of the config by another program: not given an empty layout back', () => assert.deepEqual(r.leftBehind, [[], []]));

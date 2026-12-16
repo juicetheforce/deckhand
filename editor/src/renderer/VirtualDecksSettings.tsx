@@ -32,7 +32,7 @@ const TOUCH_WORDS: Record<TouchState, string> = {
 /** A deck's second line: what it is on and how large, or what keeps it from being there or being touched. */
 function whereIs(deck: VirtualDeckRow): string {
   const size = deck.size ? `${deck.size.width} × ${deck.size.height}` : null;
-  if (deck.inUse) return `${deck.screen} · in use`;
+  if (deck.inUse) return 'in use';
   if (!deck.connected && !deck.off) return 'not connected';
   if (deck.placed) return `${deck.screen} · ${size}`;
   const wrong = deck.connected && deck.touch !== 'ready' ? TOUCH_WORDS[deck.touch ?? 'unknown'] : null;
