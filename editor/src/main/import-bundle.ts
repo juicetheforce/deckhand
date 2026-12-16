@@ -6,12 +6,14 @@ import path from 'node:path';
 import { strFromU8, unzipSync } from 'fflate';
 import { expandPath, validateConfig } from '../../../src/config.js';
 import { BUILTIN_ICONS } from '../../../src/default-icons.js';
+import { builtinTexture } from '../../../src/textures.js';
 import type { Config } from '../../../src/types.js';
 import {
   BUNDLE_FORMAT,
   BUNDLE_VERSION,
   CONFIG_ENTRY,
   holdsIcon,
+  holdsIconList,
   IMPORT_LIMITS,
   MANIFEST_ENTRY,
   RESTORED_FOLDER,
@@ -179,7 +181,7 @@ function stringsNaming(config: unknown, needle: string): string[] {
     } else if (Array.isArray(value)) {
       value.forEach((v) => walk(v, null));
     } else if (typeof value === 'object' && value !== null) {
-      for (const [key, child] of Object.entries(value)) if (!holdsIcon(key, parent)) walk(child, key);
+      for (const [key, child] of Object.entries(value)) if (!holdsIcon(key, parent) && !holdsIconList(key, child)) walk(child, key);
     }
   };
   walk(config, null);
@@ -193,7 +195,8 @@ function rewriteIcons(config: Config, mapping: Map<string, string>): Config {
     if (typeof value !== 'object' || value === null) return value;
     const out: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value)) {
-      out[key] = holdsIcon(key, parent) && typeof child === 'string' && mapping.has(child) ? mapping.get(child) : walk(child, key);
+      if (holdsIconList(key, child)) out[key] = child.map((path) => mapping.get(path) ?? path);
+      else out[key] = holdsIcon(key, parent) && typeof child === 'string' && mapping.has(child) ? mapping.get(child) : walk(child, key);
     }
     return out;
   };
@@ -265,7 +268,7 @@ export async function planImport(read: ReadImport): Promise<ImportPlan> {
   for (const from of iconReferences(read.config)) {
     if (from.startsWith(BUILTIN_PREFIX)) {
       const name = from.slice(BUILTIN_PREFIX.length);
-      if (!(BUILTIN_ICONS as readonly string[]).includes(name) && !builtinsMissing.includes(name)) builtinsMissing.push(name);
+      if (!(BUILTIN_ICONS as readonly string[]).includes(name) && !builtinTexture(from) && !builtinsMissing.includes(name)) builtinsMissing.push(name);
       continue;
     }
 

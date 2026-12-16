@@ -10,7 +10,7 @@
  * in `controls` is on top.
  */
 import { geometryOfPanel } from '../../../src/geometry.js';
-import { CUSTOM_LAYOUT, isVerySmall, mmToPx, newButtonSide, sideMm, type ScreenSize } from '../../../src/panel-presets.js';
+import { CUSTOM_LAYOUT, mmToPx, newButtonSide, type ScreenSize } from '../../../src/panel-presets.js';
 import { DIAL_MM, SLIDER_MAX_OF_SHORTER, SLIDER_MM, type ControlKind } from '../../../src/value-controls.js';
 import { cornerRadius, insideShape, shapeName, type ShapeName } from '../../../src/shapes.js';
 import type { ButtonDef, PageDef, PanelControlDef, PanelDef } from '../../../src/types.js';
@@ -286,19 +286,6 @@ export function overlaps(panel: PanelDef): Map<string, { over: string[]; under: 
 /** "Key 5" for each control: numbered in reading order, as keys always are (shared/bulk.ts keyNumber). */
 export function controlNames(panel: PanelDef): Map<string, string> {
   return new Map(geometryOfPanel(panel, '').keys.map((k, i) => [k.id, `Key ${i + 1}`]));
-}
-
-/** The very-small warning's figure (22f): about how many mm the shorter side is, or null with no warning. */
-export function verySmallMm(screen: ScreenSize | null, panel: PanelDef, c: { w: number; h: number }): { mm: number | null } | null {
-  // Measured on the screen it is shown on: the panel's own canvas when the screen is not known. A layout
-  // made for another size is shown at one scale, the largest that fits (24c).
-  const on = screen ?? { width: panel.size.width, height: panel.size.height };
-  const scale = Math.min(on.width / panel.size.width, on.height / panel.size.height);
-  const w = c.w * scale;
-  const h = c.h * scale;
-  if (!isVerySmall(on, w, h)) return null;
-  const mm = sideMm(on, Math.min(w, h));
-  return { mm: mm === null ? null : Math.max(1, Math.round(mm)) };
 }
 
 /** What Discard changes would put back (23c): controls added, moved or resized, and deleted since the mode opened. */

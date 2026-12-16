@@ -1,3 +1,4 @@
+import type { PlaceDef } from '../types.js';
 import type { DeckGeometry } from '../geometry.js';
 import type { IconState } from '../default-icons.js';
 
@@ -70,12 +71,11 @@ export interface DeckStatus {
   /** A virtual deck's touch: whether touches work now, and if not, why (TouchState). */
   touch?: TouchState;
   /**
-   * How a virtual deck's screen is shown (panel/wayland.c): "layer-shell" (KDE
-   * Plasma and others), or "fullscreen-window" where the compositor has no
-   * layer-shell (GNOME), whose window may not let a see-through background
-   * show what is behind it (untested).
+   * A virtual deck's: whether a page background turned down shows what is
+   * behind the deck. False where the desktop shows it as a full-screen window
+   * (GNOME), which may not (untested).
    */
-  surface?: 'layer-shell' | 'fullscreen-window';
+  seeThrough?: boolean;
   /**
    * The connector a virtual deck is shown on now. Its config's `output` is
    * where it was set up: another connector after a screen moves, or after a
@@ -83,8 +83,18 @@ export interface DeckStatus {
    * EDID, wherever it is. Pairing it again (Tap again) goes here.
    */
   output?: string;
+  /** What that screen is called: the monitor's own name, its connector after it when another has the same. */
+  screenName?: string;
+  /**
+   * A placed deck's: how many of its screen's pixels one unit of it is now
+   * (1.25 on a screen at 125%). A texture is drawn at the screen's pixels, so
+   * the editor needs it to draw one the size it looks on the deck.
+   */
+  scale?: number;
   /** A virtual deck turned off (the virtual.power action, or `virtual.power`): not connected, on purpose. Absent when on. */
   off?: true;
+  /** A placed deck that is not shown because a virtual deck that is on fills its screen: not connected until that one is off. */
+  inUse?: true;
 }
 
 /**
@@ -127,6 +137,21 @@ export interface PairReply {
   name?: string;
 }
 
+/**
+ * `virtual.place`: where each deck that was moved or resized was put, as its
+ * config has it (`decks[deck].virtual`), in the order they were put down. A
+ * deck left alone is not named.
+ */
+export interface PlaceReply {
+  decks: Array<{
+    deck: string;
+    output: string;
+    place: PlaceDef;
+    /** It lies over a deck listed after it under "decks", so it has to be listed last to be on top the next time. Done in this order, for several. */
+    onTop?: true;
+  }>;
+}
+
 /** `screens`: the connected screens, by what recognises each (src/screens.ts), and the touchscreens. */
 export interface ScreensReply {
   screens: Array<{
@@ -146,6 +171,8 @@ export interface ScreensReply {
     /** The virtual deck on it, by its key in "decks", if it is one. */
     deck: string | null;
   }>;
+  /** Whether this desktop can place a deck on a screen it does not fill; null when that could not be asked. */
+  canPlace: boolean | null;
   touchscreens: Array<{ device: string; name: string; vendor: string; product: string; serial?: string; path?: string }>;
 }
 

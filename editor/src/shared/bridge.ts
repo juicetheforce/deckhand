@@ -387,6 +387,8 @@ export interface DeckhandBridge {
   /** "Tap this screen" on a connector, waiting for the tap (`virtual.pair`); cancelPairing ends it. One at a time. */
   pairScreen(output: string): Promise<{ ok: true; result: PairReply } | { ok: false; code: string; error: string }>;
   cancelPairing(): Promise<void>;
+  /** Reposition…: every placed deck that is on can be put somewhere by hand, on the screens themselves, and is saved there. Answers when that is over; code `cancelled` on Esc. */
+  placeDecks(): Promise<{ ok: true } | { ok: false; code: string; error: string }>;
   /** Turn a virtual deck on or off, as a Virtual deck on/off key does (settings window only). */
   virtualPower(key: string, on: boolean): Promise<{ ok: true; on: boolean } | { ok: false; error: string }>;
   /** One of the virtual-deck edits (add, tap again, remove, a new size), from Settings › Decks. Any other edit is refused. */
@@ -506,9 +508,17 @@ export interface VirtualDeckRow {
   connected: boolean;
   /** Turned off (a Virtual deck on/off key, or here): not connected, on purpose, until turned on. */
   off: boolean;
+  /** A placed deck not shown because a virtual deck that is on fills its screen. */
+  inUse: boolean;
   /** Whether its touch works, and if not why (control/protocol.ts TouchState); null when not connected. */
   touch: TouchState | null;
   paired: boolean;
+  /** A deck placed on a screen it does not fill, rather than a touchscreen. */
+  placed: boolean;
+  /** What its screen is called; null for a touchscreen, which is named for it. */
+  screen: string | null;
+  /** A placed deck's outside, in its screen's own units; a touchscreen's size. Null when not known. */
+  size: { width: number; height: number } | null;
 }
 
 export interface VirtualDecksView {

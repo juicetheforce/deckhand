@@ -13,7 +13,7 @@ import { parseCombo } from '../../../src/keymap.js';
 import type { DiscordList, ObsList, TwitchList, VtsList } from '../../../src/control/protocol.js';
 import type { ActionDef, ButtonDef } from '../../../src/types.js';
 import type { Appearance, DaemonResult, DeleteProfileResult, EditorSnapshot, IconFolderResult, IconSearchResult, ObsForm, ObsSaveResult, SleepSettings, SettingsSection, StoreView, WindowState } from '../shared/bridge.js';
-import { MAX_SHOWN_DECKS, type VirtualDecksView } from '../shared/bridge.js';
+import { MAX_SHOWN_DECKS, type VirtualDeckRow, VirtualDecksView } from '../shared/bridge.js';
 import { MAX_DECK_POSITIONS, readPositions, validPosition, validSerial, withPosition, type DeckPosition } from '../shared/deck-positions.js';
 import { cleanGridChoice, readGridChoices, withGridChoice } from '../shared/grid-choice.js';
 import { cleanGuides } from '../shared/layout-arrange.js';
@@ -26,15 +26,18 @@ import { BUILTIN_FOLDER, BUILTIN_PREFIX, iconUrl, isPairIconField, type PairIcon
 import { LAYERS, type LayerName } from '../../../src/value-controls.js';
 import { cleanSettingsPatch, deckOptions, DEFAULT_SETTINGS, readSettings, type AppSettings, type DeckOption } from '../shared/settings.js';
 import { ConfigStore } from './config-store.js';
-import { DaemonClient, DaemonError, pairScreen } from './daemon-client.js';
+import { DaemonClient, DaemonError, pairScreen, placeDecks } from './daemon-client.js';
 import type { ScreenSize } from '../../../src/panel-presets.js';
-import type { LayoutDef } from '../../../src/types.js';
+import type { DeckDef, LayoutDef } from '../../../src/types.js';
+import { deckBox, frameOf } from '../../../src/deck-place.js';
 import { buildExport, suggestedExportName, writeExport } from './export-bundle.js';
 import { planImport, readImport, writePlannedIcons, type ImportPlan } from './import-bundle.js';
 import { existingFolders, FolderWatcher, listBuiltinFolder, listFolder, searchBuiltins, searchFolder, startFolder, type BrowseKind } from './icon-browser.js';
 import { IconFiles } from './icon-files.js';
 import { IconFileError, MAX_ICON_BYTES, readIconFile } from '../../../src/icon-file.js';
 import type { ImageRefusal } from '../../../src/image-limits.js';
+import { iconFilePath } from './builtin-icons.js';
+import { builtinTexture } from '../../../src/textures.js';
 import { oneAtATime } from './one-at-a-time.js';
 import { editorVersion, openInBrowser, openReleases } from './about.js';
 import { LATEST_RELEASE_URL, UpdateChecker } from './updates.js';
@@ -189,8 +192,10 @@ function virtualDecksView(): VirtualDecksView {
       output: status?.output ?? deck.virtual.output,
       connected: status?.connected === true,
       off: status?.off === true,
+      inUse: status?.inUse === true,
       touch: status?.touch ?? null,
       paired: deck.virtual.touch !== undefined,
+      ...rowPlace(deck.virtual, status?.screenName),
     }];
   });
   const activeLayouts = active ? (config?.profiles[active.id]?.layouts ?? {}) : {};
@@ -198,6 +203,14 @@ function virtualDecksView(): VirtualDecksView {
   const kept = (layout: LayoutDef) => layout.panel !== undefined || Object.values(layout.pages).some((page) => page.panel !== undefined);
   const keptLayouts = Object.entries(activeLayouts).flatMap(([key, layout]) => (kept(layout) && !config?.decks?.[key]?.virtual ? [key] : []));
   return { decks, keptLayouts, activeProfile: active ? { id: active.id, name: active.name ?? active.id } : null };
+}
+
+/** Where a deck is, for its row: a placed one's screen and its outside, shadow left out; a touchscreen's own size. */
+function rowPlace(virtual: NonNullable<DeckDef['virtual']>, screenName: string | undefined): Pick<VirtualDeckRow, 'placed' | 'screen' | 'size'> {
+  const { place, panel } = virtual;
+  if (!place) return { placed: false, screen: null, size: panel ? { width: panel.size.width, height: panel.size.height } : null };
+  const box = deckBox(place, frameOf(virtual.frame));
+  return { placed: true, screen: screenName ?? place.screenName ?? virtual.output, size: { width: box.width, height: box.height } };
 }
 
 let sentVirtual = '';
@@ -219,6 +232,8 @@ let pairing: AbortController | null = null;
  * touchscreen tapped) or the pairing is given up (nothing written).
  */
 let access: PairingAccess | null = null;
+/** The decks being placed, from Settings › Decks' Reposition…. */
+let placing: AbortController | null = null;
 /** The only edits Settings › Decks may make. */
 const VIRTUAL_DECK_EDITS = new Set(['addVirtualDeck', 'repairVirtualDeck', 'removeVirtualDeck']);
 
@@ -354,8 +369,9 @@ let searchGeneration = 0;
  * checked by the renderer, which loads it anyway. Null: it passes.
  */
 async function checkImage(configPath: string): Promise<ImageRefusal | null> {
-  if (configPath.startsWith('builtin:')) return { kind: 'not-an-image' };
-  const filePath = expandPath(configPath);
+  // A built-in texture is an image like any other; a built-in icon, or a texture this version does not have, is none.
+  if (configPath.startsWith('builtin:') && !builtinTexture(configPath)) return { kind: 'missing' };
+  const filePath = iconFilePath(configPath) ?? expandPath(configPath);
   try {
     await readIconFile(filePath, { image: true });
     return null;
@@ -949,6 +965,30 @@ function registerIpc(): void {
       return { ok: false, code: err instanceof DaemonError ? err.code : 'internal', error: (err as Error).message };
     } finally {
       if (pairing === mine) pairing = null;
+    }
+  });
+  ipcMain.handle('placeDecks', async (event): Promise<{ ok: true } | { ok: false; code: string; error: string }> => {
+    if (!fromSettingsWindow(event) || !store) return { ok: false, code: 'not_allowed', error: 'not allowed' };
+    const path = socketPath();
+    if (path === null) return { ok: false, code: 'not_connected', error: 'XDG_RUNTIME_DIR is not set, so the daemon cannot be reached.' };
+    if (placing) return { ok: false, code: 'busy', error: 'The decks are being placed already.' };
+    const mine = new AbortController();
+    placing = mine;
+    // Closing Settings gives it up, as quitting does: the connection closes.
+    event.sender.once('destroyed', () => mine.abort());
+    try {
+      const { decks } = await placeDecks(path, mine.signal);
+      // Done with none moved: nothing to save.
+      if (decks.length === 0) return { ok: true };
+      const result = store.apply({ kind: 'placeVirtualDecks', decks });
+      if (!result.ok) return { ok: false, code: 'not_saved', error: `Not saved: ${result.error}` };
+      // At once: the daemon has them there already, and holds them only until the config says so.
+      await store.flush();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, code: err instanceof DaemonError ? err.code : 'internal', error: (err as Error).message };
+    } finally {
+      placing = null;
     }
   });
   ipcMain.handle('cancelPairing', (event) => {

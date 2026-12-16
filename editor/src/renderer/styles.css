@@ -695,16 +695,18 @@ button:disabled {
   background-position: center;
 }
 
-/* The background panel (24a, 24b): under the header's icon, in document.body as the key menu is. */
+/* The background panel (24a, 32d): under the header's icon, in document.body as the key menu is. */
 .background-panel {
   position: fixed;
   z-index: 50;
-  width: 300px;
-  padding: 12px 14px 14px;
+  width: 288px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  border-radius: 12px;
+  gap: 11px;
+  border-radius: 13px;
   border: 1px solid var(--glass-border);
   background: #14141c;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
@@ -737,17 +739,12 @@ button:disabled {
   white-space: nowrap;
 }
 
+/* A swatch and its hex on one line: a key's colour (ColourPicker) as it is, and the panel's in its field. */
 .background-row {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 28px;
-}
-
-.background-label {
-  flex: 0 0 62px;
-  font-size: 12px;
-  color: var(--text-muted);
 }
 
 .background-swatch {
@@ -765,11 +762,120 @@ button:disabled {
   font-size: 12px;
 }
 
+/* A label with what it sets under it. */
+.background-part {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.background-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.background-field {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 32px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.background-field .background-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+
+.background-field .background-hex {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.background-textures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  /* Four rows; more scroll. The padding is the room a chosen one's outline takes. */
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 4px;
+  margin: -2px;
+}
+
+.background-texture {
+  width: 46px;
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background-color: #0b0c14;
+}
+
+.background-texture[aria-checked='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.background-texture-none {
+  background-image: linear-gradient(135deg, transparent 47%, rgba(242, 160, 172, 0.9) 47% 53%, transparent 53%);
+  background-origin: border-box;
+}
+
+.background-texture-add {
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.4);
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.background-chosen {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.background-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.background-small {
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--glass-border);
+  color: var(--text);
+}
+
+.background-small-danger {
+  color: #f2a0ac;
+}
+
 .background-swatches {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
   gap: 6px;
-  margin-left: 70px;
 }
 
 .background-chip {
@@ -784,45 +890,62 @@ button:disabled {
   outline-offset: 1px;
 }
 
-.background-choose,
-.background-file {
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.background-choose {
+  height: 32px;
+  font-size: 12px;
   color: var(--text);
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid var(--glass-border);
-  border-radius: 8px;
-  padding: 5px 8px;
+  border-radius: 9px;
+}
+
+.background-file {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.background-thumb {
+  flex-shrink: 0;
+  width: 56px;
+  height: 22px;
+  border-radius: 4px;
+  background: #0b0c14 center / cover no-repeat;
 }
 
 .background-remove {
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   padding: 0;
-  border-radius: 8px;
+  border: 0;
   background: transparent;
-  border: 1px solid var(--glass-border);
   color: var(--text-muted);
 }
 
 .background-fit {
-  display: inline-flex;
+  display: flex;
   padding: 2px;
   gap: 2px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.06);
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .background-fit button {
-  padding: 3px 14px;
+  flex: 1;
+  height: 26px;
+  padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
+  font-size: 11.5px;
   color: var(--text-muted);
 }
 
@@ -3845,10 +3968,6 @@ body.settings-body {
 .vd-custom-result {
   align-self: flex-end;
   padding-bottom: 8px;
-}
-
-.vd-warning {
-  color: var(--amber);
 }
 
 /* Play sound's file picker (SoundPicker.tsx): the icon picker's bands over a

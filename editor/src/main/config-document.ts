@@ -9,10 +9,11 @@ import type { ButtonLocation, Edit, EditResult } from '../shared/edits.js';
 import { BUILTIN_PREFIX, builtinName, pairIconFields } from '../shared/icons.js';
 import { multiSteps, pageLinks, targetsPage, targetsProfile } from '../shared/links.js';
 import { deleteProfile } from '../shared/profile-deletion.js';
+import { remakeGrid } from '../../../src/placing.js';
 import { defaultPanelOf, isCustomLayout, pagePanelOf } from '../../../src/panel-presets.js';
 import { regridPage } from '../shared/panel-size.js';
 import { renamedTemplate, withoutTemplate, withTemplate } from '../shared/templates.js';
-import { controlKind, LAYERS, LAYERS_THAT_MAY_BE_NONE, NEEDS_VALUE, takesValue, validAngles } from '../../../src/value-controls.js';
+import { controlKind, LAYERS, LAYERS_THAT_MAY_BE_NONE, NEEDS_VALUE, STEP, takesValue, validAngles, validStep } from '../../../src/value-controls.js';
 
 export type { ButtonLocation, Edit, EditResult };
 
@@ -339,6 +340,14 @@ export function applyEdit(config: Config, edit: Edit, env: EditEnvironment): Edi
       buttonFor(page, edit.at.key).angles = { start: Math.round(edit.angles.start), end: Math.round(edit.angles.end) };
       return {};
     }
+    case 'setStep': {
+      const page = pageAt(config, edit.at);
+      if (controlKind(page.panel?.controls.find((c) => c.id === edit.at.key)) === 'button') throw new EditError('only a slider or dial has a step');
+      if (!validStep(edit.step)) throw new EditError(`a step is a whole number from ${STEP.min} to ${STEP.max}`);
+      if (edit.step === STEP.default) removeField(page, edit.at.key, 'step');
+      else buttonFor(page, edit.at.key).step = edit.step;
+      return {};
+    }
     case 'setLevel': {
       const page = pageAt(config, edit.at);
       if (controlKind(page.panel?.controls.find((c) => c.id === edit.at.key)) === 'button') throw new EditError('only a slider or dial shows a level');
@@ -628,6 +637,30 @@ export function applyEdit(config: Config, edit: Edit, env: EditEnvironment): Edi
       delete deck.virtual;
       return {};
     }
+    case 'placeVirtualDecks': {
+      const decks = config.decks ?? {};
+      const missing = edit.decks.find((put) => !decks[put.deck]?.virtual?.place);
+      if (missing) throw new EditError(`"${missing.deck}" is not a deck placed on a screen`);
+      for (const { deck: key, output, place, onTop } of edit.decks) {
+        const deck = decks[key];
+        const virtual = deck.virtual!;
+        const { size: was, aboveFullscreen } = virtual.place!;
+        const { size } = place;
+        deck.virtual = { ...virtual, output, place: { ...structuredClone(place), ...(aboveFullscreen !== undefined ? { aboveFullscreen } : {}) } };
+        if (size.width !== was.width || size.height !== was.height) {
+          if (deck.virtual.panel) deck.virtual.panel = remakeGrid(deck.virtual.panel, size);
+          for (const profile of Object.values(config.profiles)) {
+            for (const page of Object.values(profile.layouts[key]?.pages ?? {})) if (page.panel) page.panel = remakeGrid(page.panel, size);
+          }
+        }
+        if (onTop) {
+          // Listed last: decks are shown in this order, and the one shown last is on top.
+          delete decks[key];
+          decks[key] = deck;
+        }
+      }
+      return {};
+    }
     case 'setPagePanel': {
       // "Change layout…": one page of a virtual deck at another fixed grid,
       // its keys kept by row and column; only that page changes.
@@ -665,6 +698,7 @@ export function applyEdit(config: Config, edit: Edit, env: EditEnvironment): Edi
       layout.pages[edit.page] = { ...page, panel: structuredClone(edit.panel), buttons: structuredClone(edit.buttons) };
       return {};
     }
+    case 'addTexture':
     case 'setPageBackground': {
       if (!config.decks?.[edit.serial]?.virtual) throw new EditError(`"${edit.serial}" is not a virtual deck: only a virtual deck's page has a background`);
       const layout = layoutAt(config, edit.profile, edit.serial);
@@ -672,6 +706,22 @@ export function applyEdit(config: Config, edit: Edit, env: EditEnvironment): Edi
       if (!page) throw new EditError(`no page with ID "${edit.page}" in profile "${edit.profile}" for deck "${edit.serial}"`);
       if (edit.background === null) delete page.background;
       else page.background = structuredClone(edit.background);
+      if (edit.kind === 'addTexture' && !config.textures?.includes(edit.texture)) config.textures = [...(config.textures ?? []), edit.texture];
+      return {};
+    }
+    case 'removeTexture': {
+      const left = (config.textures ?? []).filter((t) => t !== edit.texture);
+      if (left.length > 0) config.textures = left;
+      else delete config.textures;
+      for (const profile of Object.values(config.profiles)) {
+        for (const layout of Object.values(profile.layouts ?? {})) {
+          for (const page of Object.values(layout.pages)) {
+            if (page.background?.texture !== edit.texture) continue;
+            delete page.background.texture;
+            if (Object.keys(page.background).length === 0) delete page.background;
+          }
+        }
+      }
       return {};
     }
     case 'saveTemplate':

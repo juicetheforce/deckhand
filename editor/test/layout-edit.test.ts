@@ -29,7 +29,6 @@ import {
   setShape,
   shapesOverlap,
   typedSize,
-  verySmallMm,
   withControl,
 } from '../src/shared/layout-edit.js';
 
@@ -166,13 +165,6 @@ check('names are Key n in reading order, whatever the panel\'s order', () => {
   const names = controlNames(free([{ id: 'x', x: 500, y: 0, w: 9, h: 9 }, { id: 'y', x: 0, y: 0, w: 9, h: 9 }]));
   assert.equal(names.get('y'), 'Key 1');
   assert.equal(names.get('x'), 'Key 2');
-});
-check('very small under about 15 mm on the shorter side, with the figure; a warning only', () => {
-  const p = free([]);
-  // 1920 px over 243 mm: 7.9 px per mm.
-  assert.deepEqual(verySmallMm(SCREEN, p, { w: 60, h: 60 }), { mm: 8 });
-  assert.equal(verySmallMm(SCREEN, p, { w: 200, h: 200 }), null);
-  assert.deepEqual(verySmallMm(null, p, { w: 300, h: 80 }), { mm: null });
 });
 
 console.log('what Discard puts back');

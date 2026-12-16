@@ -61,7 +61,11 @@ const settle = async (name, fn) => {
     check(`${name} (threw)`, false, err.stack ?? String(err));
   }
 };
-const frames = async () => (await fs.readFile(LOG, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+/** The log's whole lines: the last may still be being written. */
+const frames = async () => {
+  const text = await fs.readFile(LOG, 'utf8').catch(() => '');
+  return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+};
 async function until(fn, ms = 3000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -113,6 +117,14 @@ check('controls in reading order, whatever the config order', g.keys.map((k) => 
 check('rows and columns are the distinct tops and lefts', g.rows === 2 && g.columns === 3 && g.keys[4].row === 1 && g.keys[4].column === 1);
 check('each key has a screen of its own size, in pixels of the canvas', g.units === 'pixels' && g.keys.every((k) => k.width === 216 && k.height === 216) && g.canvas.width === 1920);
 check('no panel: no keys', geometryOfPanel(undefined, 'Panel').keyCount === 0);
+check('a grid\'s keys have rounded corners, two ninths of a key', g.keys.every((k) => k.shape === 'rectangle' && Math.abs(k.radius - 48) < 1e-9), JSON.stringify(g.keys[0]));
+{
+  const own = { size: { width: 300, height: 100 }, controls: [{ id: 'a', x: 0, y: 0, w: 90, h: 90 }, { id: 'b', x: 100, y: 0, w: 90, h: 90, shape: 'round' }, { id: 'c', x: 200, y: 0, w: 90, h: 90, radius: 5 }] };
+  const custom = geometryOfPanel({ ...own, preset: 'free' }, 'Panel').keys;
+  const fixed = geometryOfPanel({ ...own, preset: 'small' }, 'Panel').keys;
+  check('a custom page\'s controls keep the shape each was given: square corners stay square', custom[0].radius === undefined && custom[0].shape === 'square' && custom[1].shape === 'round' && custom[2].radius === 5, JSON.stringify(custom));
+  check('a grid\'s key given a shape or a radius of its own keeps it', fixed[0].radius === 20 && fixed[1].shape === 'round' && fixed[1].radius === undefined && fixed[2].radius === 5, JSON.stringify(fixed));
+}
 
 console.log('sizes: Small, Medium, Large, Custom');
 const { gridFor, makePanel, plausibleSize } = await import(path.join(REPO, 'dist/panel-presets.js'));
@@ -129,7 +141,7 @@ check('Custom: the rows chosen, columns worked out so keys stay square', custom.
 const customBoth = gridFor(PANEL, 'custom', { rows: 2, columns: 12 });
 check('Custom with columns too: keys as large as fit both ways, still square', customBoth.rows === 2 && customBoth.columns === 12 && customBoth.pitch === 160, JSON.stringify(customBoth));
 check('Custom is capped: at most 12 rows and 24 columns', (() => { const g = gridFor(PANEL, 'custom', { rows: 40, columns: 99 }); return g.rows === 12 && g.columns === 24; })());
-check('very small keys are flagged, never refused', gridFor(PANEL, 'custom', { rows: 8 }).verySmall === true && gridFor(PANEL, 'small').verySmall === false && makePanel(PANEL, 'custom', { rows: 8 }).controls.length > 0);
+check('keys as small as anyone likes are never refused, nor remarked on', makePanel(PANEL, 'custom', { rows: 12, columns: 24 }).controls.length === 288 && !('verySmall' in gridFor(PANEL, 'custom', { rows: 12 })));
 const medium = makePanel(PANEL, 'medium');
 check('a panel: k1… in reading order, a 12% gap, centred, every key on the canvas', medium.controls.length === 24 && medium.controls[0].id === 'k1' && medium.controls[8].y > medium.controls[7].y && medium.controls[0].w === 211 && medium.controls.every((c) => c.x >= 0 && c.y >= 0 && c.x + c.w <= 1920 && c.y + c.h <= 720), JSON.stringify(medium.controls.slice(0, 2)));
 check('…which the config accepts', !refused(base({ ...medium })) && ['small', 'large'].every((size) => !refused(base(makePanel(XENEON, size)))));
@@ -213,10 +225,10 @@ await settle('opening', async () => {
   const firstCanvas = all.findIndex((f) => f.type === 'K');
   const images = all.filter((f) => f.type === 'I');
   check('the canvas first, at the panel\'s size', firstCanvas >= 0 && all[firstCanvas].width === 1920 && all[firstCanvas].height === 720 && all.findIndex((f) => f.type === 'I') > firstCanvas);
-  // Every key of a virtual deck carries its outline (Ryan, 2026-11-20): a square key's first pixel, its
-  // top-left corner, is the light line, never the key's own fill.
+  // A grid's keys have rounded corners, as a Stream Deck's do: a key's first pixel, its top-left corner, is clear.
+  // Its outline inside its edge is smoke-panel's to see, on the screen.
   const firsts = images.map((f) => f.first);
-  check('each key\'s outline: its corner pixel is a light line over the key colour, the same on every key', firsts.length === 6 && firsts.every((p) => p.join() === firsts[0].join()) && firsts[0][0] > 40 && firsts[0][3] === 255, JSON.stringify(firsts));
+  check('each key of a grid has rounded corners: its corner pixel is clear, on every key', firsts.length === 6 && firsts.every((p) => p[3] === 0), JSON.stringify(firsts));
   check('one image per key, at its place and size', images.length === 6 && images.some((f) => f.x === 252 && f.y === 252 && f.w === 216 && f.h === 216 && f.bytes === 216 * 216 * 4), JSON.stringify(images.map((f) => [f.x, f.y, f.w])));
 });
 
@@ -320,6 +332,7 @@ await settle('background', async () => {
               clear: page({ opacity: 0 }, 'clear'),
               fill: page({ image: picture }, 'fill'),
               fit: page({ image: picture, fit: 'fit', color: '#00ff00', opacity: 80 }, 'fit'),
+              texture: page({ texture: 'builtin:brushed-aluminium' }, 'texture'),
               huge: page({ image: huge, color: '#123456' }, 'huge'),
               tiff: page({ image: tiff }, 'tiff'),
               gone: page({ image: path.join(TMP, 'nowhere.png') }, 'gone'),
@@ -368,6 +381,12 @@ await settle('background', async () => {
     check('an image as Fit, at 80%: the colour either side of it, the whole image between (1440 wide, centred), every pixel at 204',
       ground?.samples['10,360'].join() === '0,255,0,204' && ground.samples['480,360'].join() === '255,0,0,204' && ground.samples['1440,360'].join() === '0,0,255,204' && ground.alpha === 204 && ground.samples['1909,360'].join() === '0,255,0,204',
       JSON.stringify(ground?.samples));
+
+    sent = await visit('texture', true);
+    ground = sent.find((f) => f.type === 'G');
+    const tile = await sharp(path.join(REPO, 'assets/textures/brushed-aluminium.png')).raw().toBuffer({ resolveWithObject: true });
+    const ofTile = (x, y) => [...tile.data.subarray(((y % tile.info.height) * tile.info.width + (x % tile.info.width)) * 3).subarray(0, 3), 255].join();
+    check('a texture: a picture the screen\'s size, the tile repeated across it', ground?.w === 1920 && ground.h === 720 && ground.samples['1919,719'].join() === ofTile(1919, 719) && ground.samples['480,360'].join() === ofTile(480, 360), JSON.stringify(ground?.samples));
 
     errors.length = 0;
     sent = await visit('huge', true);

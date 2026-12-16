@@ -12,6 +12,11 @@
 //   chosen like an icon — refused with its reason above 10 MB or 4096 px,
 //   dimmed and not chosen — as Fill or Fit, and removed. Each saved on the
 //   page, each sent to the deck. Black, Fill and 100% stores nothing.
+// - Textures: a built-in one in place of the image, each clearing the other; one
+//   of the person's own added by +, on the list and the page at once, then offered
+//   on another page; Remove… asking first only when other pages have it, with the
+//   count, and leaving each its colour; the file gone, and put back; Tile for an
+//   image. Drawn repeated in the editor at the deck's own proportions.
 // - Each page its own: another page keeps black; a new page starts black.
 // - Drawn behind the keys in the editor, with a checker below 100%; in Edit
 //   layout the icon is dimmed and the background stays behind the controls.
@@ -213,8 +218,11 @@ r.startGround = await groundOf();
 
 // ---- THE PANEL ----
 let from = (await frames()).length;
+// Opened as from an icon half way down the window: room under it for the panel, not for its colours too.
+await inEditor(`(() => { document.querySelector(${JSON.stringify(icon(KEY))}).getBoundingClientRect = () => new DOMRect(700, window.innerHeight - 460, 30, 30); return true; })()`);
 await click(icon(KEY));
 await until(panelOpen);
+r.opensUnder = await inEditor(`document.querySelector('[data-background-panel]').getBoundingClientRect().top === window.innerHeight - 424`);
 r.opened = { page: await attr('[data-background-panel]', 'data-background-panel'), lit: await attr(icon(KEY), 'aria-pressed') };
 // A swatch, then typed hex.
 await click('[data-background-swatch]');
@@ -223,6 +231,8 @@ await click('[data-background-chip="#2b2350"]');
 await until(async () => (await backgroundOnDisk())?.color === '#2b2350');
 await until(async () => (await lastGround(from))?.color.join() === '43,35,80');
 r.swatch = { disk: await backgroundOnDisk(), frame: await lastGround(from), ground: await groundOf() };
+// The colours open: the panel taller than when it was placed.
+r.inWindow = await inEditor(`(() => { const b = document.querySelector('[data-background-panel]').getBoundingClientRect(); return { top: b.top >= 0, bottom: b.bottom <= window.innerHeight, room: window.innerHeight }; })()`);
 await typeInto('[data-background-hex]', '#102030');
 await until(async () => (await backgroundOnDisk())?.color === '#102030');
 r.hex = await backgroundOnDisk();
@@ -289,6 +299,100 @@ await until(async () => !(await exists('[data-background-refused]')) && (await g
 r.putBack = { refusedGone: !(await exists('[data-background-refused]')), ground: (await groundOf()).image };
 await click('[data-background-remove]');
 await until(async () => (await backgroundOnDisk())?.image === undefined);
+
+// ---- TEXTURES ----
+const texture = (t) => `[data-background-texture="${t}"]`;
+const row = () =>
+  inEditor(`(() => { const tiles = [...document.querySelectorAll('.background-textures [role=radio]')]; return { names: tiles.map((t) => t.getAttribute('aria-label')), chosen: tiles.filter((t) => t.getAttribute('aria-checked') === 'true').map((t) => t.getAttribute('aria-label')), name: document.querySelector('[data-background-texture-name]')?.textContent ?? null, remove: document.querySelector('[data-background-remove-texture]')?.textContent ?? null }; })()`);
+const tiling = () => inEditor(`(() => { const s = getComputedStyle(document.querySelector('${ground()} .page-ground-layer')); return { repeat: s.backgroundRepeat, size: s.backgroundSize, at: s.backgroundPosition }; })()`);
+await inEditor(`window.deckhand.apply({ kind: 'setPageBackground', profile: 'default', serial: '${KEY}', page: 'main', background: { color: '#102030', opacity: 60, image: '~/Pictures/dusk.png', fit: 'fit' } }).then(() => true)`);
+await mustSee('the image back', async () => (await backgroundOnDisk())?.image === '~/Pictures/dusk.png');
+await mustSee('the Texture row', () => exists(texture('builtin:carbon-fibre')));
+r.textureRow = await row();
+from = (await frames()).length;
+await click(texture('builtin:carbon-fibre'));
+await until(async () => (await backgroundOnDisk())?.texture === 'builtin:carbon-fibre');
+await until(async () => (await lastGround(from))?.w === 1920, 10000);
+await until(async () => (await groundOf()).image === 'builtin:carbon-fibre');
+r.builtIn = { disk: await backgroundOnDisk(), frame: await lastGround(from), row: await row(), ground: await groundOf(), tiling: await tiling(), imageRow: await exists('[data-background-choose]') };
+// How large the deck is drawn: the tile is drawn in the same proportion.
+r.tileScale = await inEditor(`document.querySelector('.grid[data-deck="${KEY}"]').offsetWidth / 1920`);
+if (process.env.DECKHAND_TEXTURE_SHOT) {
+  await sleep(500);
+  console.log(`shot: ${(await capture(editor, process.env.DECKHAND_TEXTURE_SHOT)) ? 'saved' : 'FAILED'}`);
+}
+// One of the person's own, by the + tile.
+const weave = path.join(pictures, 'weave.png');
+await fs.copyFile(path.join(pictures, 'dusk.png'), weave);
+await click('[data-background-add-texture]');
+await mustSee('the chooser for a texture', () => exists(tile('weave.png')));
+r.textureChooser = await attr('[data-image-chooser]', 'aria-label');
+await click(tile('weave.png'));
+await until(async () => (await backgroundOnDisk())?.texture === '~/Pictures/weave.png');
+await mustSee('weave.png chosen', async () => (await row()).name === 'weave.png');
+r.added = { list: (await onDisk()).textures, disk: await backgroundOnDisk(), row: await row() };
+// Offered on another page, and chosen there: Remove… then says how many.
+await keyOn('[data-background-panel]', 'Escape');
+await tab('Big');
+await openPanel();
+await mustSee('weave.png on the other page', () => exists(texture('~/Pictures/weave.png')));
+r.offered = await row();
+await click(texture('~/Pictures/weave.png'));
+await until(async () => (await backgroundOnDisk('big'))?.texture === '~/Pictures/weave.png');
+await mustSee('Remove…', () => exists('[data-background-remove-texture]'));
+await click('[data-background-remove-texture]');
+await mustSee('the count', () => exists('[data-background-used]'));
+r.used = { line: await inEditor(`document.querySelector('[data-background-used]').textContent`), list: (await onDisk()).textures };
+await click('[data-background-cancel-remove]');
+r.kept = await row();
+// Its file gone: the colour, and why; put back: shown again.
+await fs.rename(weave, `${weave}.away`);
+await mustSee('the missing texture refused', async () => /weave\.png isn't there any more/.test((await inEditor(`document.querySelector('[data-background-refused]')?.textContent ?? ''`)) ?? ''));
+r.textureGone = (await groundOf()).image;
+await fs.rename(`${weave}.away`, weave);
+r.textureBack = await until(async () => !(await exists('[data-background-refused]')) && (await groundOf()).image === '~/Pictures/weave.png', 8000);
+// Removed for good: off the list and off both pages.
+await click('[data-background-remove-texture]');
+await mustSee('the count again', () => exists('[data-background-confirm-remove]'));
+await click('[data-background-confirm-remove]');
+await until(async () => (await onDisk()).textures === undefined);
+await sleep(300);
+r.removedTexture = { list: (await onDisk()).textures ?? null, main: await backgroundOnDisk(), big: await backgroundOnDisk('big'), row: await row(), file: await fs.stat(weave).then(() => true) };
+// On this page alone: removed at once. Then an image as Tile, which takes a texture's place.
+await click('[data-background-add-texture]');
+await mustSee('the chooser again', () => exists(tile('weave.png')));
+await click(tile('weave.png'));
+await until(async () => (await backgroundOnDisk('big'))?.texture === '~/Pictures/weave.png');
+await mustSee('Remove… again', () => exists('[data-background-remove-texture]'));
+await click('[data-background-remove-texture]');
+await until(async () => (await onDisk()).textures === undefined);
+r.removedAtOnce = { asked: await exists('[data-background-used]'), big: await backgroundOnDisk('big') };
+await mustSee('the row again', () => exists(texture('builtin:brushed-dark')));
+await click(texture('builtin:brushed-dark'));
+await until(async () => (await backgroundOnDisk('big'))?.texture === 'builtin:brushed-dark');
+await click('[data-background-choose]');
+await mustSee('the image chooser', () => exists(tile('dusk.png')));
+await click(tile('dusk.png'));
+await until(async () => (await backgroundOnDisk('big'))?.image === '~/Pictures/dusk.png');
+r.imageOverTexture = { disk: await backgroundOnDisk('big'), row: await row() };
+from = (await frames()).length;
+await click('[data-background-fit="tile"]');
+await until(async () => (await backgroundOnDisk('big'))?.fit === 'tile');
+await until(async () => (await lastGround(from))?.w === 1920, 10000);
+await until(async () => (await groundOf()).fit === 'tile');
+r.tile = { disk: await backgroundOnDisk('big'), frame: await lastGround(from), tiling: await tiling() };
+await click('[data-background-remove]');
+await until(async () => (await backgroundOnDisk('big')) === null);
+r.tileRemoved = await backgroundOnDisk('big');
+// A long list of them (Codex, PR #20): the row scrolls, and everything under it stays in the window.
+await inEditor(`(async () => { for (let i = 0; i < 100; i++) await window.deckhand.apply({ kind: 'addTexture', texture: '~/Pictures/many-' + i + '.png', profile: 'default', serial: '${KEY}', page: 'big', background: { texture: '~/Pictures/many-' + i + '.png' } }); return true; })()`);
+await mustSee('a hundred textures', async () => (await row()).names.length === 104);
+r.many = await inEditor(`(() => { const hit = (el) => { const b = el.getBoundingClientRect(); const at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return at !== null && (at === el || el.contains(at)); }; const add = document.querySelector('[data-background-add-texture]'); const under = [hit(document.querySelector('[data-background-panel] [role=slider]')), hit(document.querySelector('[data-background-remove-texture]'))]; add.scrollIntoView({ block: 'nearest' }); return { under, add: hit(add) }; })()`);
+await inEditor(`(async () => { for (let i = 0; i < 100; i++) await window.deckhand.apply({ kind: 'removeTexture', texture: '~/Pictures/many-' + i + '.png' }); return true; })()`);
+await until(async () => (await onDisk()).textures === undefined && (await backgroundOnDisk('big')) === null);
+await keyOn('[data-background-panel]', 'Escape');
+await tab('Main');
+await openPanel();
 
 // ---- A PICK CANCELLED WHILE IT IS CHECKED (Codex, PR #10): nothing saved ----
 await click('[data-background-choose]');
@@ -383,12 +487,13 @@ check('a swatch: saved on the page, sent to the deck, drawn behind the keys', ()
   assert.equal(r.swatch.frame.alpha, 255);
   assert.equal(r.swatch.ground.color, '#2b2350');
 });
+check('the panel opens under its icon, and stays inside the window once its colours are open', () => assert.deepEqual([r.opensUnder, r.inWindow.top, r.inWindow.bottom], [true, true, true], JSON.stringify(r.inWindow)));
 check('typed hex: saved', () => assert.deepEqual(r.hex, { color: '#102030' }));
 check('at 100%, no see-through line', () => assert.equal(r.noLineAt100, true));
 check('fully clear: saved as 0, sent with alpha 0, the one line, a checker behind it; no GNOME note on a layer-shell screen', () => {
   assert.equal(r.clear.disk.opacity, 0);
   assert.equal(r.clear.alpha, 0);
-  assert.equal(r.clear.line, 'Whatever is on that screen behind the deck shows through, and can’t be touched.');
+  assert.equal(r.clear.line, 'Shows what’s behind it.');
   assert.equal(r.clear.gnome, false);
   assert.equal(r.clear.ground.checker, true);
   assert.equal(r.clear.ground.layerOpacity, '0');
@@ -425,6 +530,44 @@ check('a background naming a missing picture says so; once the picture is back, 
   assert.match(r.missingRefused ?? '', /later\.png isn't there any more\./);
   assert.deepEqual(r.putBack, { refusedGone: true, ground: '~/Pictures/later.png' });
 });
+const ROW = ['None', 'Carbon fibre', 'Brushed aluminium', 'Brushed dark'];
+check('the Texture row: None, the three built in; an image chosen is None there, its name under it', () =>
+  assert.deepEqual(r.textureRow, { names: ROW, chosen: ['None'], name: 'None', remove: null }));
+check('a built-in texture: saved in place of the image and its fit, sent as a picture the screen\'s size, no Remove…', () => {
+  assert.deepEqual(r.builtIn.disk, { color: '#102030', texture: 'builtin:carbon-fibre', opacity: 60 });
+  assert.equal(r.builtIn.frame.alpha, 153);
+  assert.deepEqual(r.builtIn.row, { names: ROW, chosen: ['Carbon fibre'], name: 'Carbon fibre', remove: null });
+  assert.equal(r.builtIn.imageRow, true, 'Choose image… is back');
+});
+check('…drawn repeated in the editor, as large as the deck is drawn', () => {
+  const [w, h] = r.builtIn.tiling.size.split(' ').map(parseFloat);
+  assert.equal(r.builtIn.tiling.repeat, 'repeat');
+  assert.equal(r.builtIn.tiling.at, '0px 0px');
+  assert.ok(Math.abs(w - 96 * r.tileScale) < 0.2 && Math.abs(h - 96 * r.tileScale) < 0.2, JSON.stringify([r.builtIn.tiling, r.tileScale]));
+});
+check('+ adds one of the person\'s own: a path on the list, chosen on this page, with Remove…', () => {
+  assert.equal(r.textureChooser, 'Add a texture');
+  assert.deepEqual(r.added, { list: ['~/Pictures/weave.png'], disk: { color: '#102030', texture: '~/Pictures/weave.png', opacity: 60 }, row: { names: [...ROW, 'weave.png'], chosen: ['weave.png'], name: 'weave.png', remove: 'Remove…' } });
+});
+check('…offered on every other page, chosen on none of them', () => assert.deepEqual(r.offered, { names: [...ROW, 'weave.png'], chosen: ['None'], name: 'None', remove: null }));
+check('Remove… on one other pages have: how many, and nothing done until Remove; Cancel keeps it', () => {
+  assert.deepEqual(r.used, { line: 'Used on 2 pages.', list: ['~/Pictures/weave.png'] });
+  assert.equal(r.kept.remove, 'Remove…');
+});
+check('a texture whose file is gone: the colour, and why; shown again once it is back', () => {
+  assert.equal(r.textureGone, '');
+  assert.equal(r.textureBack, true);
+});
+check('removed: off the list, each page left with its colour, the file not touched', () =>
+  assert.deepEqual(r.removedTexture, { list: null, main: { color: '#102030', opacity: 60 }, big: null, row: { names: ROW, chosen: ['None'], name: 'None', remove: null }, file: true }));
+check('…on this page alone: removed at once', () => assert.deepEqual(r.removedAtOnce, { asked: false, big: null }));
+check('an image chosen clears the texture; as Tile it is saved, sent and drawn repeated; ✕ clears it all', () => {
+  assert.deepEqual(r.imageOverTexture, { disk: { image: '~/Pictures/dusk.png' }, row: { names: ROW, chosen: ['None'], name: 'None', remove: null } });
+  assert.deepEqual(r.tile.disk, { image: '~/Pictures/dusk.png', fit: 'tile' });
+  assert.equal(r.tile.tiling.repeat, 'repeat');
+  assert.equal(r.tileRemoved, null);
+});
+check('a hundred textures: Remove…, the opacity and + can all still be pressed (Codex, PR #20)', () => assert.deepEqual(r.many, { under: [true, true], add: true }));
 check('a picture picked and cancelled while it was being checked is not saved (Codex, PR #10)', () =>
   assert.deepEqual(r.cancelled, { chooserGone: true, image: null }));
 check('Esc closes the panel, the icon no longer lit; a click outside closes it', () => {

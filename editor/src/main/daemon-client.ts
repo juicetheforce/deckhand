@@ -1,5 +1,5 @@
 import net from 'node:net';
-import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, ReloadResult, ScreensReply, StateSnapshot, StatusResult, SwitchResult, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
+import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, PlaceReply, ReloadResult, ScreensReply, StateSnapshot, StatusResult, SwitchResult, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
 import type { ActionDef, ButtonDef } from '../../../src/types.js';
 import type { DaemonView, ObsForm } from '../shared/bridge.js';
 
@@ -509,6 +509,19 @@ export class DaemonClient {
  * so `signal` aborting ends it on both sides.
  */
 export function pairScreen(socketPath: string, output: string, signal: AbortSignal): Promise<PairReply> {
+  return byHand<PairReply>(socketPath, 'virtual.pair', { output }, signal, 'Pairing');
+}
+
+/** Reposition… (`virtual.place`): resolves with where each deck moved was put, once Done is clicked on a screen. */
+export function placeDecks(socketPath: string, signal: AbortSignal): Promise<PlaceReply> {
+  return byHand<PlaceReply>(socketPath, 'virtual.place', {}, signal, 'Placing');
+}
+
+/**
+ * A request that waits for a person, however long they take, on a connection
+ * of its own: closing it is how the daemon is told to give up.
+ */
+function byHand<T>(socketPath: string, cmd: string, args: Record<string, unknown>, signal: AbortSignal, what: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const socket = net.connect(socketPath);
     let buffer = '';
@@ -517,23 +530,23 @@ export function pairScreen(socketPath: string, output: string, signal: AbortSign
       socket.destroy();
       fn();
     };
-    const onAbort = () => done(() => reject(new DaemonError('cancelled', 'Pairing was cancelled.')));
+    const onAbort = () => done(() => reject(new DaemonError('cancelled', `${what} was cancelled.`)));
     if (signal.aborted) return onAbort();
     signal.addEventListener('abort', onAbort);
     socket.setEncoding('utf8');
-    socket.on('connect', () => socket.write(JSON.stringify({ id: 1, cmd: 'virtual.pair', args: { output } }) + '\n'));
+    socket.on('connect', () => socket.write(JSON.stringify({ id: 1, cmd, args }) + '\n'));
     socket.on('data', (chunk: string) => {
       buffer += chunk;
       const nl = buffer.indexOf('\n');
       if (nl < 0) return;
-      let reply: { ok?: boolean; result?: PairReply; error?: { code: string; message: string } };
+      let reply: { ok?: boolean; result?: T; error?: { code: string; message: string } };
       try {
         reply = JSON.parse(buffer.slice(0, nl));
       } catch {
         done(() => reject(new DaemonError('bad_reply', 'The daemon sent something that is not JSON.')));
         return;
       }
-      done(() => (reply.ok && reply.result ? resolve(reply.result) : reject(new DaemonError(reply.error?.code ?? 'internal', reply.error?.message ?? 'Pairing failed.'))));
+      done(() => (reply.ok && reply.result ? resolve(reply.result) : reject(new DaemonError(reply.error?.code ?? 'internal', reply.error?.message ?? `${what} failed.`))));
     });
     socket.on('error', (err) => done(() => reject(new DaemonError('not_connected', `Cannot reach the daemon: ${err.message}`))));
     socket.on('close', () => done(() => reject(new DaemonError('not_connected', 'The daemon closed the connection.'))));

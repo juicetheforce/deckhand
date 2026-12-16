@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ButtonDef, Config } from '../../../../src/types.js';
-import { anglesOf, ANGLE_LIMIT, artColour, LEVEL_COLOURS, builtinLayerSvg, DEFAULT_ANGLES, LAYER_LABELS, LAYERS, LAYERS_WITHOUT_BUILTIN, LEVEL_LABELS, levelOf, levelSvg, MIN_SWEEP, takesValue, type LayerName } from '../../../../src/value-controls.js';
+import { anglesOf, ANGLE_LIMIT, artColour, LEVEL_COLOURS, builtinLayerSvg, DEFAULT_ANGLES, LAYER_LABELS, LAYERS, LAYERS_WITHOUT_BUILTIN, LEVEL_LABELS, levelOf, levelSvg, MIN_SWEEP, STEP, stepOf, takesValue, type LayerName } from '../../../../src/value-controls.js';
 import type { ButtonLocation, Edit } from '../../shared/edits.js';
 import { iconUrl } from '../../shared/icons.js';
 import { actionName } from '../catalogue.js';
@@ -8,13 +8,13 @@ import { ColourPicker } from '../ColourPicker.js';
 import { IconPicker, type PickerPlace } from '../IconPicker.js';
 import { describeAction, keyKind } from '../model.js';
 import type { AudioLists } from './DeviceForms.js';
-import { Checkbox } from './controls.js';
+import { Checkbox, NumberSetting, Row as FormRow } from './controls.js';
 import { LabelField, LabelStyle } from './LabelFields.js';
 import { ValueActionForm } from './ValueForms.js';
 
 /**
  * The inspector for a slider or dial (round 5; boards 26d, 26f): the Key tab
- * names what it sets and on what, its label, and its background, which is
+ * names what it sets and on what, how far a notch of the wheel moves it (Step), its label, and its background, which is
  * None unless set — the page shows around its art; the Icon tab picks each
  * of its image layers like an icon, in a chip each (26f), and the level — a
  * slider's fill, a dial's ring, drawn by Deckhand — has a chip of its own:
@@ -112,6 +112,14 @@ export function ValueInspector({
         </section>
       )}
       {tab === 'key' && type && valued && <ValueActionForm type={type} at={at} button={button} disabled={editingBlocked} run={run} audio={audio} decks={decks} />}
+
+      {tab === 'key' && (
+        <section className="inspector-section" data-inspector-section="step">
+          <FormRow name="Step">
+            <NumberSetting label="Step" value={stepOf(button)} min={STEP.min} max={STEP.max} disabled={editingBlocked} onSave={(step) => void run({ kind: 'setStep', at, step })} />
+          </FormRow>
+        </section>
+      )}
 
       {tab === 'key' && (
         <section className="inspector-section">

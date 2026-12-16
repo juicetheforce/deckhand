@@ -177,8 +177,40 @@ check('the editor draws a virtual deck\'s page at that page\'s grid, not the one
   assert.equal(pageGeometry(config, daemon, KEY, 'default', first)?.keyCount, 24);
   assert.equal(pageGeometry(config, daemon, KEY, 'default', small.pageId)?.keyCount, 40, 'the page\'s own 4 × 10');
   assert.equal(pageGeometry(config, daemon, KEY, 'default', small.pageId)?.serial, KEY, 'still the deck\'s');
+  // A grid's keys have rounded corners on every virtual deck, drawn by the editor from the same geometry as the deck.
+  const keys = pageGeometry(config, daemon, KEY, 'default', first)?.keys ?? [];
+  assert.ok(keys.length === 24 && keys.every((k) => k.shape === 'rectangle' && Math.abs((k.radius ?? 0) - k.w * (2 / 9)) < 1e-9), 'rounded, in proportion');
   assert.equal(pageGeometry(config, daemon, 'XL', 'default', 'main')?.keyCount, 32, 'a Stream Deck: the daemon\'s');
   assert.equal(pageGeometry(config, { decks: [] } as unknown as DaemonView, KEY, 'default', first), null, 'not described by the daemon: nothing drawn');
+});
+
+check('Reposition…: the place saved as given, its fullscreen choice kept; over a later deck it goes last; only a size changes its pages', () => {
+  const size = { width: 482, height: 154 };
+  const grid = { size, preset: 'custom', controls: Array.from({ length: 12 }, (_, i) => ({ id: `k${i + 1}`, x: (i % 6) * 82, y: Math.floor(i / 6) * 82, w: 72, h: 72 })) };
+  const place = { screen: 'A', corner: 'top-left' as const, offset: { x: 1, y: 2 }, size };
+  const make = (): Config => ({
+    decks: { bar: { name: 'Bar', virtual: { output: 'DP-1', panel: structuredClone(grid), place: { ...place, aboveFullscreen: false } } }, pads: { virtual: { output: 'DP-1', panel: structuredClone(grid), place } }, XL: {} },
+    profiles: { p: { layouts: { bar: { pages: { one: { panel: structuredClone(grid), buttons: {} } } } } } },
+  });
+  let c = make();
+  const to = { ...place, screen: 'B', screenName: 'Side', offset: { x: 30, y: 40 } };
+  apply(c, { kind: 'placeVirtualDecks', decks: [{ deck: 'bar', output: 'DP-2', place: to }] });
+  assert.deepEqual(c.decks!.bar.virtual, { output: 'DP-2', panel: grid, place: { ...to, aboveFullscreen: false } });
+  assert.deepEqual(c.profiles.p.layouts.bar.pages.one.panel, grid, 'the same size: no page touched');
+  assert.deepEqual(Object.keys(c.decks!), ['bar', 'pads', 'XL'], 'nothing it lies over: where it was in the list');
+  c = make();
+  apply(c, { kind: 'placeVirtualDecks', decks: [{ deck: 'bar', output: 'DP-1', place, onTop: true }] });
+  assert.deepEqual(Object.keys(c.decks!), ['pads', 'XL', 'bar']);
+  // Several at once, in the order they were put down: the last of them is the last listed.
+  c = make();
+  apply(c, { kind: 'placeVirtualDecks', decks: [{ deck: 'pads', output: 'DP-1', place: to, onTop: true }, { deck: 'bar', output: 'DP-2', place: to, onTop: true }] });
+  assert.deepEqual(Object.keys(c.decks!), ['XL', 'pads', 'bar']);
+  assert.deepEqual([c.decks!.pads.virtual?.place, c.decks!.bar.virtual?.output], [to, 'DP-2']);
+  // All of them or none.
+  c = make();
+  assert.throws(() => apply(c, { kind: 'placeVirtualDecks', decks: [{ deck: 'bar', output: 'DP-2', place: to }, { deck: 'XL', output: 'DP-1', place }] }), /not a deck placed/);
+  assert.deepEqual(c, make(), 'one refused: none saved');
+  validateConfig(structuredClone(c));
 });
 
 check('the picker set from a Grid Size panel makes that same panel again, on a portrait screen too (Codex, PR #6)', () => {

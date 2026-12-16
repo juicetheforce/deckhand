@@ -53,6 +53,12 @@ export interface ButtonDef {
    * its pointer rests depends on the image.
    */
   angles?: { start: number; end: number };
+  /**
+   * How far one notch of the mouse wheel moves a slider or dial, in its
+   * action's own points: 1–50, 5 unless set. The wheel's alone: a drag follows
+   * the finger, and never goes by it.
+   */
+  step?: number;
   /** Override the automatic refresh interval for dynamic buttons, in ms. */
   refreshMs?: number;
 }
@@ -94,18 +100,24 @@ export interface PageDef {
 }
 
 /**
- * A page's background on a virtual deck: a colour, an optional image over it,
- * and one opacity for the whole layer. Controls are never faded, and the
+ * A page's background on a virtual deck: a colour, an optional texture or image
+ * over it, and one opacity for the whole layer. Controls are never faded, and the
  * background never shows through one.
  */
 export interface PageBackgroundDef {
   /** "#rrggbb". Black unless set. */
   color?: string;
+  /**
+   * A small image repeated over the whole page (src/textures.ts):
+   * `builtin:<name>`, or a path, as an icon's is (never copied). One layer with
+   * `image`, so a page has one of them at most.
+   */
+  texture?: string;
   /** An image file, a path as an icon's is (never copied); it covers the whole screen. */
   image?: string;
-  /** "fill" (the default): covers the screen, cropped. "fit": the whole image, the colour around it. */
-  fit?: 'fill' | 'fit';
-  /** 0–100, of the whole layer, colour and image together; 100 unless set. Below 100, what is behind the screen shows through. */
+  /** "fill" (the default): covers the screen, cropped. "fit": the whole image, the colour around it. "tile": repeated at its own size. */
+  fit?: 'fill' | 'fit' | 'tile';
+  /** 0–100, of the whole layer, colour and picture together; 100 unless set. Below 100, what is behind the screen shows through. */
   opacity?: number;
 }
 
@@ -143,6 +155,44 @@ export interface VirtualDeckDef {
    * config written before defaults existed, until migratePagePanels sets it.
    */
   panel?: PanelDef;
+  /**
+   * Present on a deck placed on a screen it does not fill, pressed with the
+   * mouse (src/deck-place.ts). Its key under "decks" is then its own, made up,
+   * never a screen's: a screen can hold several, and a deck can move to
+   * another screen. Never with `touch`.
+   */
+  place?: PlaceDef;
+  /** A placed deck's frame, the same on every page; each part as FRAME_DEFAULTS unless set. */
+  frame?: FrameDef;
+}
+
+/**
+ * Where a placed deck is, in its screen's own units (logical pixels, whatever
+ * its scaling), and in no desktop's terms.
+ */
+export interface PlaceDef {
+  /** What recognises its screen (src/screens.ts); `output` beside this tells identical ones apart. */
+  screen: string;
+  /** The screen's name when the deck was placed, to name it by while it is not connected. */
+  screenName?: string;
+  /** The corner it is placed from, so it stays there when the screen's resolution changes. */
+  corner: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+  /** How far in from that corner's two edges its outside is; a taskbar moves the edge in. */
+  offset: { x: number; y: number };
+  /** The page's area: the deck's outside is this and the frame's padding. */
+  size: { width: number; height: number };
+  /** Stay above fullscreen apps: on unless false; best effort. */
+  aboveFullscreen?: boolean;
+}
+
+export interface FrameDef {
+  /** A line at the deck's edge, inside its padding; null: none. */
+  border?: { width: number; color: string } | null;
+  /** Of its corners. */
+  radius?: number;
+  /** Between its edge and the page. */
+  padding?: number;
+  shadow?: boolean;
 }
 
 /** A touchscreen, as a pairing remembers it (src/touchscreens.ts): its serial when it has one, else its IDs and the port it hangs from. */
@@ -294,6 +344,12 @@ export interface Config {
    * fit it. The editor's alone; the daemon never reads them.
    */
   templates?: TemplateDef[];
+  /**
+   * The person's own background textures, paths as an icon's is, oldest first:
+   * offered on every page of every virtual deck. The editor's alone: a page
+   * names its own.
+   */
+  textures?: string[];
 }
 
 /**

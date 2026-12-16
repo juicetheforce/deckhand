@@ -49,6 +49,8 @@ export interface DeckDevice {
    * page shown; the same background again does nothing.
    */
   setBackground?(background: PageBackgroundDef | undefined): void;
+  /** Optional, with setBackground: every control of that page has been drawn, so a device that shows a page at once can. */
+  pageDrawn?(): void;
   /** Optional: the device asks for every control to be drawn again (its screen was resized, say). */
   onRedraw?(listener: () => void): void;
   /**
@@ -59,14 +61,23 @@ export interface DeckDevice {
    * stream).
    */
   onLetGo?(listener: (reason: string) => void): void;
+  /**
+   * Optional: a placed deck clicked where no control is. It presses nothing;
+   * a sleeping deck wakes.
+   */
+  onTouchElsewhere?(listener: () => void): void;
   /** Optional: whether its touches work now, for the control socket (a virtual deck: TouchState). */
   touchState?(): TouchState;
   /** Optional: told when touchState() may have changed, so the state the editor shows follows it. */
   onTouchState?(listener: () => void): void;
-  /** Optional: how a virtual deck's screen is shown — a layer-shell surface, or a full-screen window (control/protocol.ts). */
-  surfaceKind?(): 'layer-shell' | 'fullscreen-window';
+  /** Optional: whether a virtual deck's see-through background shows what is behind it (control/protocol.ts DeckStatus.seeThrough). */
+  seesThrough?(): boolean;
   /** Optional: the connector a virtual deck is shown on now (control/protocol.ts DeckStatus.output). */
   output?(): string;
+  /** Optional: what that screen is called (src/screen-name.ts). */
+  screenName?(): string;
+  /** Optional: how many of its screen's pixels one unit of a placed deck is (control/protocol.ts DeckStatus.scale). */
+  pixelScale?(): number | undefined;
 }
 
 
@@ -75,9 +86,11 @@ export interface ControlInput {
   /**
    * 'move': a finger on a slider or dial moved (a virtual deck's only; the
    * session asked for it by the control's kind). A button's touch is only
-   * ever down and up.
+   * ever down and up. 'wheel': the mouse wheel over a slider or dial.
    */
-  edge: 'down' | 'up' | 'move';
+  edge: 'down' | 'up' | 'move' | 'wheel';
+  /** 'wheel', over a slider or dial of a placed deck: how many notches, up above 0. */
+  notches?: number;
   /** Where the finger is, in the control's own box (0,0 its top-left, canvas pixels): on a slider's or dial's down and move. */
   at?: { x: number; y: number };
 }

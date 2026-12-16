@@ -146,6 +146,18 @@ check('the level: off, a colour, back to shown in the action\'s colour stores no
   assert.throws(() => apply(c, { kind: 'setLevel', at: at('b'), show: false, color: null }), /only a slider or dial/);
   assert.throws(() => apply(c, { kind: 'setLevel', at: at('s'), show: true, color: 'red' }), /#rrggbb/);
 });
+check('a step: 1 to 50, the default stored as nothing, kept when the action changes; never on a button', () => {
+  const c = config();
+  apply(c, { kind: 'setStep', at: at('d'), step: 12 });
+  assert.equal(buttons(c).d.step, 12);
+  apply(c, { kind: 'setAction', at: at('d'), action: { type: 'brightness' } });
+  apply(c, { kind: 'setAction', at: at('d'), action: { type: 'audio.volume' } });
+  assert.equal(buttons(c).d.step, 12, 'the control\'s, not the action\'s');
+  for (const step of [0, 51, 2.5]) assert.throws(() => apply(c, { kind: 'setStep', at: at('d'), step }), /from 1 to 50/);
+  apply(c, { kind: 'setStep', at: at('d'), step: 5 });
+  assert.deepEqual(buttons(c).d, { action: { type: 'audio.volume' } });
+  assert.throws(() => apply(c, { kind: 'setStep', at: at('b'), step: 10 }), /only a slider or dial/);
+});
 check('None only where the board allows it; no layer a button or the other kind lacks', () => {
   const c = config();
   assert.throws(() => apply(c, { kind: 'setLayer', at: at('s'), layer: 'thumb', icon: { kind: 'none' } }), /cannot be none/);

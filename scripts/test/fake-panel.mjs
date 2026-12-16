@@ -8,7 +8,10 @@
  *   FAKE_PANEL_SIZE      "1920x720" (default): the size it reports as ready
  *   FAKE_PANEL_ACK_MS    delay before each "drawn", so a test can pile up draws
  *   FAKE_PANEL_FAIL      "no-output": exits 2 at once, as the real one does for
- *                        an output it cannot find
+ *                        an output it cannot find; "unplaceable": exits 6, as
+ *                        the real one does for --place with no layer-shell
+ *   FAKE_PANEL_SCALE_FILE  file: read at each "ready" for the scaling a placed
+ *                        deck (--place) is drawn at ("1.25"); absent or empty, 1
  *
  *   FAKE_PANEL_INPUT_DIR directory: the fake listens on <dir>/<output>.sock,
  *                        and every line a test writes there it says on
@@ -25,6 +28,14 @@
  *                        reports ("fullscreen-window", as on GNOME); absent or
  *                        empty, "layer-shell"
  *
+ *   FAKE_PANEL_DESKS     JSON: for a placing overlay (--overlay), each output's
+ *                        { screen: [x,y,w,h], room: [w,h], start: [x,y], scale,
+ *                        before: […] }, or { off: true }: plugged in, and
+ *                        turned off in the desktop's settings;
+ *                        `before` said ahead of "ready", `dimmed` as soon as
+ *                        it is dimmed; it listens on
+ *                        <dir>/overlay-<output>.sock
+ *
  * SIGUSR1: report a resize (ready again). SIGUSR2: the output goes away
  * ("output-lost"), as KWin does when a screen wakes; SIGHUP: it is back
  * (ready again). The real helper waits for its output rather than exiting.
@@ -35,18 +46,43 @@ import path from 'node:path';
 
 const log = process.env.FAKE_PANEL_LOG;
 const record = (entry) => {
-  if (log) fs.appendFileSync(log, JSON.stringify(entry) + '\n');
+  // An overlay's frames say which screen's: several helpers share one log.
+  if (log) fs.appendFileSync(log, JSON.stringify(process.argv.includes('--overlay') ? { ...entry, of: output } : entry) + '\n');
 };
-const output = process.argv[process.argv.indexOf('--output') + 1];
+let output = process.argv[process.argv.indexOf('--output') + 1];
 const [width, height] = (process.env.FAKE_PANEL_SIZE ?? '1920x720').split('x').map(Number);
 const ackMs = Number(process.env.FAKE_PANEL_ACK_MS ?? 0);
 const say = (event) => process.stdout.write(JSON.stringify(event) + '\n');
 
-record({ type: 'start', output, pid: process.pid });
+if (process.argv.includes('--can-place')) {
+  say({ ev: process.env.FAKE_PANEL_FAIL === 'unplaceable' ? 'unplaceable' : 'can-place' });
+  process.exit(0);
+}
+const overlay = process.argv.includes('--overlay');
+let place = process.argv.includes('--place') ? process.argv[process.argv.indexOf('--place') + 1] : null;
+record({ type: 'start', output, pid: process.pid, ...(place ? { place } : {}), ...(overlay ? { overlay, keyboard: process.argv.includes('--keyboard') } : {}) });
 if (process.env.FAKE_PANEL_FAIL === 'no-output') {
   say({ ev: 'error', message: `no output named ${output}` });
   process.exit(2);
 }
+if (overlay && JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output]?.off) {
+  say({ ev: 'error', message: `no output named ${output}` });
+  process.exit(2);
+}
+if (process.env.FAKE_PANEL_FAIL === 'unplaceable' && (place || overlay)) {
+  say({ ev: 'unplaceable' });
+  process.exit(6);
+}
+const scaling = () => {
+  const file = process.env.FAKE_PANEL_SCALE_FILE;
+  return (file && (() => { try { return Number(fs.readFileSync(file, 'utf8')); } catch { return 0; } })()) || 1;
+};
+/** A placed deck's picture: its outside and its shadow's room, in pixels, as the real helper works it out. */
+const pictureOf = (text) => {
+  const [, , , w, h, left, top, right, bottom] = text.split(',').map(Number);
+  const pixels = (units) => Math.floor((units * Math.round(scaling() * 120) + 60) / 120);
+  return [pixels(left + w + right), pixels(top + h + bottom)];
+};
 const surface = () => {
   const file = process.env.FAKE_PANEL_SURFACE_FILE;
   const said = file ? (() => { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; } })() : '';
@@ -57,9 +93,16 @@ const size = () => {
   const said = file ? (() => { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; } })() : '';
   return /^\d+x\d+$/.test(said) ? said.split('x').map(Number) : [width, height];
 };
+/** The placing overlay's screen: FAKE_PANEL_DESKS, as JSON, gives each output's { screen, room, scale }. */
 const ready = () => {
-  const [w, h] = size();
-  say({ ev: 'ready', output, width: w, height: h, scale: 1, transform: 0, surface: surface() });
+  if (overlay) {
+    const desk = JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output] ?? { screen: [0, 0, 1920, 1080], room: [1920, 1080], scale: 1 };
+    for (const event of desk.before ?? []) say(event);
+    say({ ev: 'ready', output, width: Math.round(desk.room[0] * desk.scale), height: Math.round(desk.room[1] * desk.scale), scale: desk.scale, transform: 0, surface: 'layer-shell', screen: desk.screen, room: desk.room, start: desk.start ?? [0, 0] });
+    return;
+  }
+  const [w, h] = place ? pictureOf(place) : size();
+  say({ ev: 'ready', output, width: w, height: h, scale: place ? scaling() : 1, transform: 0, surface: surface() });
 };
 ready();
 
@@ -67,7 +110,8 @@ process.on('SIGUSR1', ready);
 
 let server = null;
 if (process.env.FAKE_PANEL_INPUT_DIR) {
-  const sock = path.join(process.env.FAKE_PANEL_INPUT_DIR, `${output}.sock`);
+  // A screen's overlay and a deck on it are two helpers on one output, each spoken to by itself.
+  const sock = path.join(process.env.FAKE_PANEL_INPUT_DIR, `${overlay ? 'overlay-' : ''}${output}.sock`);
   fs.rmSync(sock, { force: true });
   server = net.createServer((conn) => {
     let text = '';
@@ -108,7 +152,7 @@ process.stdin.on('data', (chunk) => {
       const samples = w > 0 && h > 0
         ? Object.fromEntries([[0, 0], [w - 1, h - 1], [10, Math.floor(h / 2)], [Math.floor(w / 4), Math.floor(h / 2)], [Math.floor(w / 2), Math.floor(h / 2)], [Math.floor((3 * w) / 4), Math.floor(h / 2)], [w - 11, Math.floor(h / 2)]].map(([x, y]) => [`${x},${y}`, at(x, y)]))
         : {};
-      record({ type, color: [body[0], body[1], body[2]], alpha: body[3], w, h, bytes: pixels.length, samples });
+      record({ type, color: [body[0], body[1], body[2]], alpha: body[3], w, h, bytes: pixels.length, samples, ...(place ? { rgba: pixels.toString('base64') } : {}) });
     } else if (type === 'I') {
       const w = body.readUInt32LE(8);
       const h = body.readUInt32LE(12);
@@ -137,6 +181,32 @@ process.stdin.on('data', (chunk) => {
     } else if (type === 'M') {
       // Follow a contact: the real helper reports its moves from then on; a test says them itself.
       record({ type, contact: body.readUInt32LE(0) });
+    } else if (type === 'H') {
+      record({ type, on: body[0] === 1, by: process.pid });
+    } else if (type === 'W') {
+      // Taken down, or shown on an output: "ready" again there, as the real one.
+      const where = body.toString('latin1');
+      record({ type, output: where, by: process.pid });
+      if (where) {
+        output = where;
+        ready();
+      }
+    } else if (type === 'D') {
+      record({ type, color: [body[0], body[1], body[2]], alpha: body[3] });
+      if (body[3] > 0) for (const event of JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output]?.dimmed ?? []) say(event);
+    } else if (type === 'S') {
+      record({ type, id: body[0], w: body.readUInt32LE(1), h: body.readUInt32LE(5), bytes: body.length - 9, middle: [...body.subarray(9 + (Math.floor(body.readUInt32LE(5) / 2) * body.readUInt32LE(1) + Math.floor(body.readUInt32LE(1) / 2)) * 4).subarray(0, 4)] });
+      say({ ev: 'drawn' });
+    } else if (type === 'A') {
+      const entries = [];
+      for (let at = 0; at < body.length; at += 17) entries.push({ id: body[at], x: body.readInt32LE(at + 1), y: body.readInt32LE(at + 5), w: body.readUInt32LE(at + 9), h: body.readUInt32LE(at + 13) });
+      record({ type, entries });
+    } else if (type === 'P') {
+      const before = place;
+      place = body.toString('latin1');
+      record({ type, place });
+      // As the real one: a picture of another size is "ready" again; a move is not.
+      if (String(pictureOf(before)) !== String(pictureOf(place))) ready();
     } else if (type === 'C') {
       record({ type });
     } else if (type === 'Q') {

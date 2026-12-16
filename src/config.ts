@@ -8,7 +8,8 @@ import { Recovery } from './recovery.js';
 import { migrateStateIcons } from './state-icons.js';
 import { migratePagePanels } from './panel-presets.js';
 import type { Config, LayoutDef } from './types.js';
-import { LAYERS, LAYERS_THAT_MAY_BE_NONE, migrateValueControls, validAngles, type LayerName } from './value-controls.js';
+import { FRAME_LIMITS } from './deck-place.js';
+import { LAYERS, LAYERS_THAT_MAY_BE_NONE, migrateValueControls, STEP, validAngles, validStep, type LayerName } from './value-controls.js';
 
 // Defaults and reference resolution live in config-common.ts, which needs no
 // file system, so the editor's renderer can import them. Re-exported here so
@@ -136,6 +137,9 @@ function validateValueArt(button: Record<string, unknown>, where: string): void 
     if (level.show !== undefined && typeof level.show !== 'boolean') throw new Error(`${where}: "level.show" must be true or false`);
     if (level.color !== undefined && (typeof level.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(level.color))) throw new Error(`${where}: "level.color" must be a colour like "#1a2b3c"`);
   }
+  if (button.step !== undefined && !validStep(button.step)) {
+    throw new Error(`${where}: "step" must be a whole number from ${STEP.min} to ${STEP.max}: how far a notch of the wheel moves a slider or dial`);
+  }
   if (button.angles !== undefined && !validAngles(button.angles)) {
     throw new Error(`${where}: "angles" must be { "start", "end" }, degrees from straight up between −360 and 360, the end at least 10° and at most one turn after the start`);
   }
@@ -148,7 +152,9 @@ function validateBackground(bg: unknown, where: string): void {
     throw new Error(`${where}: "background.color" must be a colour like "#1a2b3c"`);
   }
   if (bg.image !== undefined && (typeof bg.image !== 'string' || bg.image === '')) throw new Error(`${where}: "background.image" must be a path`);
-  if (bg.fit !== undefined && bg.fit !== 'fill' && bg.fit !== 'fit') throw new Error(`${where}: "background.fit" must be "fill" or "fit"`);
+  if (bg.texture !== undefined && (typeof bg.texture !== 'string' || bg.texture === '')) throw new Error(`${where}: "background.texture" must be a path or a built-in texture's name`);
+  if (bg.texture !== undefined && bg.image !== undefined) throw new Error(`${where}: "background" has a texture or an image, not both`);
+  if (bg.fit !== undefined && bg.fit !== 'fill' && bg.fit !== 'fit' && bg.fit !== 'tile') throw new Error(`${where}: "background.fit" must be "fill", "fit" or "tile"`);
   if (bg.opacity !== undefined && (typeof bg.opacity !== 'number' || !Number.isInteger(bg.opacity) || bg.opacity < 0 || bg.opacity > 100)) {
     throw new Error(`${where}: "background.opacity" must be a whole number from 0 to 100`);
   }
@@ -174,6 +180,46 @@ function validateTemplates(templates: unknown): void {
     validatePanel(t.panel, `template "${t.name}"`);
     if ((t.panel as { controls: unknown[] }).controls.length === 0) throw new Error(`template "${t.name}" has no controls`);
   }
+}
+
+const CORNERS = new Set(['top-left', 'top-right', 'bottom-left', 'bottom-right']);
+/** A placed deck's page area is at least one very small key. */
+const MIN_PLACED_SIDE = 32;
+
+/** A placed deck's place and frame (types.ts PlaceDef, FrameDef). */
+function validatePlace(virtual: Record<string, unknown>, where: string): void {
+  const whole = (v: unknown, min: number, max: number) => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+  const { place, frame } = virtual;
+  if (place !== undefined) {
+    if (!isObject(place)) throw new Error(`${where}: "place" must be an object`);
+    if (virtual.touch !== undefined) throw new Error(`${where}: a deck with a "place" is pressed with the mouse, and cannot have a "touch"`);
+    if (typeof place.screen !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(place.screen)) throw new Error(`${where}: "place.screen" must be a screen's key, such as "GRA-6e4e"`);
+    if (place.screenName !== undefined && typeof place.screenName !== 'string') throw new Error(`${where}: "place.screenName" must be a string`);
+    if (!CORNERS.has(place.corner as string)) throw new Error(`${where}: "place.corner" must be "top-left", "top-right", "bottom-left" or "bottom-right"`);
+    if (!isObject(place.offset) || !whole(place.offset.x, 0, 8191) || !whole(place.offset.y, 0, 8191)) {
+      throw new Error(`${where}: "place.offset" must be { "x", "y" }, whole numbers from 0 to 8191`);
+    }
+    if (!isObject(place.size) || !whole(place.size.width, MIN_PLACED_SIDE, 8000) || !whole(place.size.height, MIN_PLACED_SIDE, 8000)) {
+      throw new Error(`${where}: "place.size" must be { "width", "height" }, whole numbers from ${MIN_PLACED_SIDE} to 8000`);
+    }
+    if (place.aboveFullscreen !== undefined && typeof place.aboveFullscreen !== 'boolean') throw new Error(`${where}: "place.aboveFullscreen" must be true or false`);
+  }
+  if (frame === undefined) return;
+  if (!isObject(frame)) throw new Error(`${where}: "frame" must be an object`);
+  const { border, radius, padding, shadow } = frame;
+  const within = (name: 'radius' | 'padding', v: unknown) => {
+    const { min, max } = FRAME_LIMITS[name];
+    if (v !== undefined && !whole(v, min, max)) throw new Error(`${where}: "frame.${name}" must be a whole number from ${min} to ${max}`);
+  };
+  if (border !== undefined && border !== null) {
+    const { min, max } = FRAME_LIMITS.border;
+    if (!isObject(border) || !whole(border.width, min, max) || typeof border.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(border.color)) {
+      throw new Error(`${where}: "frame.border" must be { "width", "color" }, ${min} to ${max} and a colour like "#1a2b3c", or null for none`);
+    }
+  }
+  within('radius', radius);
+  within('padding', padding);
+  if (shadow !== undefined && typeof shadow !== 'boolean') throw new Error(`${where}: "frame.shadow" must be true or false`);
 }
 
 function validateLayout(layout: unknown, where: string): void {
@@ -229,6 +275,7 @@ export function validateConfig(config: unknown): Config {
           }
         }
         if (deck.virtual.panel !== undefined) validatePanel(deck.virtual.panel, `deck "${serial}": "virtual"`);
+        validatePlace(deck.virtual, `deck "${serial}": "virtual"`);
       }
     }
   }
@@ -291,6 +338,9 @@ export function validateConfig(config: unknown): Config {
   }
 
   if (config.templates !== undefined) validateTemplates(config.templates);
+  if (config.textures !== undefined && !(Array.isArray(config.textures) && config.textures.every((t) => typeof t === 'string' && t !== ''))) {
+    throw new Error('"textures" must be a list of paths');
+  }
 
   if (config.startProfile !== undefined) {
     const valid = config as unknown as Config;

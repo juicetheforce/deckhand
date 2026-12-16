@@ -1,18 +1,20 @@
 import { promises as fs } from 'node:fs';
 import sharp from 'sharp';
+import { BUILTIN_PREFIX, builtinTexturePath } from './builtin-icons.js';
 import { expandPath } from './config.js';
 import { isInStateDir } from './icon-file.js';
 import { IMAGE_FORMATS, MAX_IMAGE_BYTES, refusalText, sideRefusal, type ImageRefusal } from './image-limits.js';
 import type { PageBackgroundDef } from './types.js';
-import { backgroundOf } from './background-def.js';
+import { backgroundOf, pictureOf } from './background-def.js';
 
-export { backgroundOf, isPlainBlack } from './background-def.js';
+export { backgroundOf, isPlainBlack, pictureOf } from './background-def.js';
 
 /**
  * A virtual deck page's background (types.ts PageBackgroundDef), made into
  * what the display helper takes (panel/panel.c's 'G'): a colour with the
- * layer's opacity, and — with an image — a picture of the whole layer at the
- * screen's size, the image fitted over the colour and the opacity applied.
+ * layer's opacity, and — with a texture or an image — a picture of the whole
+ * layer at the screen's size, that fitted or repeated over the colour and the
+ * opacity applied.
  *
  * Drawn once per page change, a background edit or the
  * screen coming back — never on a clock — and kept by the driver until one of
@@ -24,7 +26,7 @@ export interface Ground {
   /** The layer's opacity, 0–255. */
   alpha: number;
   picture?: { width: number; height: number; rgba: Buffer };
-  /** The image was refused: why, said once in the log. The colour is still drawn. */
+  /** The texture or image was refused: why, said once in the log. The colour is still drawn. */
   refused?: string;
 }
 
@@ -57,18 +59,44 @@ async function readImage(filePath: string): Promise<{ data: Buffer } | { refusal
   }
 }
 
-/** A background's colour and opacity alone, at once: all there is to one with no image. */
+/** A background's colour and opacity alone, at once: all there is to one with no picture. */
 export function colorGround(bg: PageBackgroundDef | undefined): Ground {
   const b = backgroundOf(bg);
   return { color: rgbOf(b.color), alpha: alphaOf(b.opacity) };
+}
+
+/**
+ * A small image repeated over width × height from the top left corner, pixel for
+ * pixel: never scaled, so a texture looks the same on a small deck and a large one.
+ */
+function tiled(tile: Buffer, tileWidth: number, tileHeight: number, width: number, height: number): Buffer {
+  const out = Buffer.allocUnsafe(width * height * 4);
+  const stride = width * 4;
+  const row = tileWidth * 4;
+  for (let y = 0; y < Math.min(tileHeight, height); y++) {
+    // The tile's row once, then what is there doubled until it is full: a copy for each repeat
+    // of a tile a pixel wide held the daemon for most of a second (Codex, PR #20).
+    const start = y * stride;
+    let filled = tile.copy(out, start, y * row, y * row + Math.min(row, stride));
+    while (filled < stride) {
+      out.copyWithin(start + filled, start, start + Math.min(filled, stride - filled));
+      filled *= 2;
+    }
+  }
+  for (let y = tileHeight; y < height; y++) out.copyWithin(y * stride, (y - tileHeight) * stride, (y - tileHeight + 1) * stride);
+  return out;
 }
 
 /** Draw a page's background for a screen of width × height pixels. */
 export async function renderGround(bg: PageBackgroundDef | undefined, width: number, height: number): Promise<Ground> {
   const b = backgroundOf(bg);
   const { color, alpha } = colorGround(bg);
-  if (b.image === null || width <= 0 || height <= 0) return { color, alpha };
-  const filePath = expandPath(b.image);
+  const chosen = pictureOf(b);
+  if (chosen === null || width <= 0 || height <= 0) return { color, alpha };
+  const builtin = chosen.source.startsWith(BUILTIN_PREFIX);
+  const filePath = builtin ? builtinTexturePath(chosen.source) : expandPath(chosen.source);
+  // A built-in texture this version does not have: from a newer one's config.
+  if (filePath === null) return { color, alpha, refused: refusalText(chosen.source, { kind: 'missing' }) };
   const read = await readImage(filePath);
   if ('refusal' in read) return { color, alpha, refused: refusalText(filePath, read.refusal) };
   try {
@@ -79,14 +107,14 @@ export async function renderGround(bg: PageBackgroundDef | undefined, width: num
     const side = sideRefusal(meta.width ?? 0, meta.height ?? 0);
     if (side) return { color, alpha, refused: refusalText(filePath, side) };
     const background = { r: color[0], g: color[1], b: color[2], alpha: 1 };
-    const { data } = await image
-      .resize(width, height, { fit: b.fit === 'fit' ? 'contain' : 'cover', position: 'centre', background })
+    const drawn = await (chosen.tiled ? image : image.resize(width, height, { fit: b.fit === 'fit' ? 'contain' : 'cover', position: 'centre', background }))
       // Where the image itself is transparent, the colour shows.
       .flatten({ background })
       .ensureAlpha()
       .raw()
       .toBuffer({ resolveWithObject: true });
-    // One opacity over the whole layer, colour and image alike.
+    const data = chosen.tiled ? tiled(drawn.data, drawn.info.width, drawn.info.height, width, height) : drawn.data;
+    // One opacity over the whole layer, colour and picture alike.
     for (let i = 3; i < data.length; i += 4) data[i] = alpha;
     return { color, alpha, picture: { width, height, rgba: data } };
   } catch {

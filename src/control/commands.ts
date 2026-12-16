@@ -18,7 +18,7 @@ import { preview as previewSound } from '../actions/sound.js';
 import { pickableDevices, type AudioState } from '../services/audio.js';
 import { resolveIcon } from '../services/icon-theme.js';
 import type { ActionDef, ButtonDef } from '../types.js';
-import type { AppListing, AudioList, BackupStatus, DeckStatus, ObsStatus, ReloadResult, ScreensReply, StateSnapshot, VtsStatus } from './protocol.js';
+import type { AppListing, AudioList, BackupStatus, DeckStatus, ObsStatus, PlaceReply, ReloadResult, ScreensReply, StateSnapshot, VtsStatus } from './protocol.js';
 import {
   ControlError,
   EVENT_NAMES,
@@ -58,7 +58,7 @@ export interface ControlDeps {
   /** The audio cache (services/audio.ts cachedState), or null before its first refresh. */
   audioState: () => AudioState | null;
   /** Virtual decks' screens and pairing; absent in tests that have none. */
-  virtual?: Pick<VirtualDriver, 'screens' | 'pair'>;
+  virtual?: Pick<VirtualDriver, 'screens' | 'pair' | 'place' | 'inUse' | 'canPlace'>;
 }
 
 /**
@@ -138,6 +138,7 @@ export function stateSnapshot(deps: ControlDeps): StateSnapshot {
     };
     // A virtual deck turned off: not connected, on purpose (services/virtual-power.ts).
     if (virtualPower.isOff(serial)) entry.off = true;
+    else if (deps.virtual?.inUse(serial)) entry.inUse = true;
     if (session) {
       entry.profile = profiles?.shownProfileFor(serial);
       entry.page = session.currentPage();
@@ -152,10 +153,14 @@ export function stateSnapshot(deps: ControlDeps): StateSnapshot {
       entry.failed = session.failedKeys();
       const touch = session.touchState();
       if (touch !== undefined) entry.touch = touch;
-      const surface = session.surfaceKind();
-      if (surface !== undefined) entry.surface = surface;
+      const seeThrough = session.seesThrough();
+      if (seeThrough !== undefined) entry.seeThrough = seeThrough;
       const output = session.outputName();
       if (output !== undefined) entry.output = output;
+      const screenName = session.screenName();
+      if (screenName !== undefined) entry.screenName = screenName;
+      const scale = session.pixelScale();
+      if (scale !== undefined) entry.scale = scale;
     }
     return entry;
   });
@@ -233,6 +238,7 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
           builtIn: s.builtIn,
           deck: decks.has(s.key) ? s.key : null,
         })),
+        canPlace: (await deps.virtual?.canPlace()) ?? null,
         touchscreens: found.touchscreens.map((n) => ({ device: n.devnode, name: n.name, vendor: n.vendor, product: n.product, serial: n.serial, path: n.idPath })),
       };
     },
@@ -250,6 +256,27 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
       connection.onClose(() => abort.abort());
       try {
         return await deps.virtual.pair(output, abort.signal);
+      } catch (err) {
+        if (err instanceof PairingError) throw new ControlError(err.code, err.message);
+        throw err;
+      }
+    },
+
+    /**
+     * Reposition… : put the placed decks somewhere else, by hand, on any
+     * screen — every one that is on, at once. The reply comes when Done is
+     * clicked, with the `output` and `place` of each that was moved or resized,
+     * for `decks[deck].virtual` — and `onTop` when it now lies over a deck
+     * listed after it. `cancelled` on Esc, a lock, or a change of screens; and,
+     * with every deck back where it was, when this connection closes. The
+     * daemon writes nothing: the caller saves it.
+     */
+    async 'virtual.place'(_args, connection) {
+      if (!deps.virtual) throw new ControlError('not_found', 'virtual decks are not available');
+      const abort = new AbortController();
+      connection.onClose(() => abort.abort());
+      try {
+        return { decks: await deps.virtual.place(abort.signal) } satisfies PlaceReply;
       } catch (err) {
         if (err instanceof PairingError) throw new ControlError(err.code, err.message);
         throw err;

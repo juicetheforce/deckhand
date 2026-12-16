@@ -21,11 +21,11 @@ export const CONFIG_ENTRY = 'config.json';
  * state's (PAIR_ICON_FIELDS), the fields of the old shape, one per state
  * (src/state-icons.ts) — a bundle made before the change still carries its
  * files, and the import's config is migrated when it is opened — and a
- * virtual deck page's background `image` (types.ts PageBackgroundDef), which
- * no other config field is called. An export collects these wherever they
+ * virtual deck page's background `image` and `texture` (types.ts
+ * PageBackgroundDef), which no other config field is called. An export collects these wherever they
  * appear, not only where the editor shows them.
  */
-export const ICON_FIELDS = ['icon', ...PAIR_ICON_FIELDS, ...LEGACY_STATE_ICON_FIELDS, 'image'] as const;
+export const ICON_FIELDS = ['icon', ...PAIR_ICON_FIELDS, ...LEGACY_STATE_ICON_FIELDS, 'image', 'texture'] as const;
 
 /**
  * A slider's or dial's art (types.ts ButtonDef.layers): every string in an
@@ -33,6 +33,14 @@ export const ICON_FIELDS = ['icon', ...PAIR_ICON_FIELDS, ...LEGACY_STATE_ICON_FI
  * `base`, `ring` and `knob`, names too ordinary to look for anywhere else.
  */
 export const LAYERS_FIELD = 'layers';
+
+/** The person's own background textures (types.ts Config.textures): a list of image paths. */
+export const TEXTURES_FIELD = 'textures';
+
+/** Whether a config field holds a list of image paths. */
+export function holdsIconList(key: string, value: unknown): value is string[] {
+  return key === TEXTURES_FIELD && Array.isArray(value) && value.every((v) => typeof v === 'string');
+}
 
 /** Whether a config field holds an image path: one of ICON_FIELDS, or any field of a `layers` object. */
 export function holdsIcon(key: string, parent: string | null): boolean {

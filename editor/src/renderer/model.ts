@@ -9,6 +9,7 @@ import { DEFAULTS, fontFamily, startPageOf } from '../../../src/config-common.js
 import { geometryOfPanel, type DeckGeometry } from '../../../src/geometry.js';
 import type { ShapeBox } from '../../../src/shapes.js';
 import { pagePanelIn } from '../../../src/panel-presets.js';
+import { backgroundOf, pictureOf } from '../../../src/background-def.js';
 import { defaultIconFor, warningIconFor } from '../../../src/default-icons.js';
 import type { AppListing, DecksResult, LiveFace } from '../../../src/control/protocol.js';
 import type { ActionDef, ButtonDef, Config, LayoutDef, PageDef } from '../../../src/types.js';
@@ -1070,7 +1071,7 @@ export function keyBoxOf(geometry: Pick<DeckGeometry, 'units' | 'keys'> | null, 
  * stamp (IconFiles.watchFiles): a file put back or replaced gets a new stamp,
  * so the grid fetches it again. Both faces of a key with states — its default
  * and its active state's, which the daemon's live state flips it to — and a
- * virtual deck page's background image (Codex, PR #10), and a slider's or
+ * virtual deck page's background image or texture (Codex, PR #10), and a slider's or
  * dial's chosen layer images (Codex, PR #12).
  */
 export function watchedImages(pages: ReadonlyArray<PageDef>, appIcons: AppIcons = {}): string[] {
@@ -1084,7 +1085,7 @@ export function watchedImages(pages: ReadonlyArray<PageDef>, appIcons: AppIcons 
           return [faceIcon(b, null, appIcons), states ? faceIcon(b, { state: states.activeState, active: true }, appIcons) : null];
         })
         .filter((i): i is string => i !== null)
-        .concat(pages.flatMap((p) => (p.background?.image ? [p.background.image] : [])))
+        .concat(pages.flatMap((p) => pictureOf(backgroundOf(p.background))?.source ?? []))
         // A slider's or dial's chosen layer images: replaced on disk, the grid draws the new one (Codex, PR #12).
         .concat(pages.flatMap((p) => Object.values(p.buttons).flatMap((b) => Object.values(b.layers ?? {}).filter((l): l is string => typeof l === 'string' && l !== '')))),
     ),

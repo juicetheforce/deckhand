@@ -12,5 +12,7 @@ import fs from 'node:fs';
 const args = process.argv.slice(2);
 if (process.env.FAKE_UDEVADM_LOG) fs.appendFileSync(process.env.FAKE_UDEVADM_LOG, args.join(' ') + '\n');
 if (args[0] !== 'monitor') process.exit(0);
-// Up until stopped, as the real monitor is; silent.
-setInterval(() => {}, 1 << 30);
+// Up until stopped, as the real monitor is; silent. A test that just exits
+// leaves it behind, so it goes when the one that started it has gone.
+const parent = process.ppid;
+setInterval(() => { if (process.ppid !== parent) process.exit(0); }, 500);
