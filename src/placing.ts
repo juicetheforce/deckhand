@@ -28,7 +28,7 @@ export interface Desk {
   screen: Box;
   /** What other panels leave of it. */
   room: { w: number; h: number };
-  /** Where that starts on the screen: {0, 0} until the pointer has told (roomStart). */
+  /** Where that starts on the screen: as the desktop says, else {0, 0} until the pointer has told (roomStart). */
   start: { x: number; y: number };
 }
 

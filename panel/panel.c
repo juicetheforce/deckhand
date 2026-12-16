@@ -120,7 +120,9 @@
  *   {"ev":"wheel","x":…,"y":…,"notches":…}  a placed deck: the wheel turned over
  *        it, up above 0, in canvas units
  *   --overlay: "ready" also has "screen":[x,y,w,h], the screen on the desktop,
- *        and "room":[w,h], the size of what is left of it, in its own units;
+ *        "room":[w,h], the size of what other panels leave of it, and
+ *        "start":[x,y], where that is on the screen, or 0, 0 where the desktop
+ *        does not say; all in the screen's own units
  *   {"ev":"enter","dimmed":true|false,"x":…,"y":…}  the pointer came onto the
  *        dimming (the whole screen) or the overlay (the room), in those units
  *   {"ev":"esc"}
@@ -270,10 +272,11 @@ static void emit_device(const char *ev, const char *path, const char *message) {
 static void emit_ready(void) {
   char line[500];
   if (place.overlay) {
-    int x, y, w, h, room_w, room_h;
+    int x, y, w, h, room_w, room_h, start_x, start_y;
     platform_layout(&x, &y, &w, &h, &room_w, &room_h);
-    snprintf(line, sizeof line, "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%.10g,\"transform\":%d,\"surface\":\"%s\",\"screen\":[%d,%d,%d,%d],\"room\":[%d,%d]}",
-             out.name, out.width, out.height, out.scale, out.transform, out.surface_kind, x, y, w, h, room_w, room_h);
+    platform_room_start(&start_x, &start_y);
+    snprintf(line, sizeof line, "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%.10g,\"transform\":%d,\"surface\":\"%s\",\"screen\":[%d,%d,%d,%d],\"room\":[%d,%d],\"start\":[%d,%d]}",
+             out.name, out.width, out.height, out.scale, out.transform, out.surface_kind, x, y, w, h, room_w, room_h, start_x, start_y);
     emit(line);
     return;
   }

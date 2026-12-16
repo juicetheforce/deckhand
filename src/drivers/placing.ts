@@ -158,6 +158,9 @@ class Overlay implements Desk {
     const [rw, rh] = event.room as number[];
     this.screen = { x, y, w, h };
     this.room = { w: rw, h: rh };
+    // Where the desktop says the room starts; 0, 0 where it does not, until the pointer tells (entered).
+    const [sx, sy] = (event.start as number[] | undefined) ?? [0, 0];
+    this.start = { x: Math.max(0, Math.min(sx, w - rw)), y: Math.max(0, Math.min(sy, h - rh)) };
     this.scale = Number(event.scale);
     this.mm = mmPerUnit({ width: w, height: h, widthMm: this.info.widthMm, heightMm: this.info.heightMm });
     this.deckSent = this.cardSent = null;

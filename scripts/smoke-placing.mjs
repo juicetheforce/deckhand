@@ -307,11 +307,14 @@ await sleep(Number(process.env.DECKHAND_PLACED_HOLD_MS) + 200);
 check('…and it is not taken back later', sessions.get(KEY).outputName() === 'Virtual-1');
 
 console.log('placed, and never saved');
+// This time the desktop says where the room of the screen it is on starts: 30 down.
+await useHelper(FAKE.replace('exec ', `FAKE_PANEL_DESKS='${JSON.stringify({ ...DESKS, 'Virtual-1': { ...DESKS['Virtual-1'], start: [0, 30] } })}' exec `));
 run = await begin();
 seen = await last(run.from, 'Virtual-1');
 const here = deckOn(seen, 1);
 await down('Virtual-1', here.x + 30, here.y + 30);
 await move('Virtual-1', 30 - 1536, 400);
+check('where a room starts, said by the desktop, is used at once: the first drag is exact', deckOn(await last(run.from, 'Virtual-0'), 1.25)?.y === 400 + 30 - 30, deckOn(await last(run.from, 'Virtual-0'), 1.25));
 await up('Virtual-1');
 await sleep(250);
 const c2 = shows(await last(run.from, 'Virtual-0'), 'card')[0];

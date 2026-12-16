@@ -62,6 +62,9 @@ int platform_open(const char *output, const struct panel_place *place, struct pa
 /* The output's place and size on the desktop, and the size of the surface on it, in its own units. */
 void platform_layout(int *x, int *y, int *w, int *h, int *surface_w, int *surface_h);
 
+/* Where the room the overlay covers starts on the output, in its own units, as far as the desktop says: 0, 0 when it does not. */
+void platform_room_start(int *x, int *y);
+
 /* The overlay's dimming: a premultiplied colour over the whole output. Returns 0 where this desktop cannot
  * stretch one pixel over it, and the caller has to draw the dimming itself. */
 int platform_dim(uint32_t colour);

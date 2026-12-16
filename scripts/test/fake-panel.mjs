@@ -29,7 +29,8 @@
  *                        empty, "layer-shell"
  *
  *   FAKE_PANEL_DESKS     JSON: for a placing overlay (--overlay), each output's
- *                        { screen: [x,y,w,h], room: [w,h], scale, before: […] },
+ *                        { screen: [x,y,w,h], room: [w,h], start: [x,y], scale,
+ *                        before: […] },
  *                        `before` said ahead of "ready"; it listens on
  *                        <dir>/overlay-<output>.sock
  *
@@ -91,7 +92,7 @@ const ready = () => {
   if (overlay) {
     const desk = JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output] ?? { screen: [0, 0, 1920, 1080], room: [1920, 1080], scale: 1 };
     for (const event of desk.before ?? []) say(event);
-    say({ ev: 'ready', output, width: Math.round(desk.room[0] * desk.scale), height: Math.round(desk.room[1] * desk.scale), scale: desk.scale, transform: 0, surface: 'layer-shell', screen: desk.screen, room: desk.room });
+    say({ ev: 'ready', output, width: Math.round(desk.room[0] * desk.scale), height: Math.round(desk.room[1] * desk.scale), scale: desk.scale, transform: 0, surface: 'layer-shell', screen: desk.screen, room: desk.room, start: desk.start ?? [0, 0] });
     return;
   }
   const [w, h] = place ? pictureOf(place) : size();

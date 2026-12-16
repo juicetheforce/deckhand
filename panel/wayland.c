@@ -57,7 +57,12 @@
  * drawn. A position on that one is already what a placed deck's offset is
  * measured in. **The dimming is on the layer below**: two surfaces of one layer
  * are stacked as they came, but KWin now and then put the dimming over the
- * overlay while it gave another of these overlays the keyboard. Where the room starts Wayland does not say, but the same still
+ * overlay while it gave another of these overlays the keyboard.
+ *
+ * Where the room starts Wayland does not say, so it is found in two ways. A
+ * popup asked for at the screen's corner, to slide to where popups may be, is
+ * told where that is (ask_start), and is never shown: KWin keeps popups off a
+ * taskbar. A compositor that does not says the corner. And the same still
  * pointer is told its place on the first surface and then on the second: both
  * are passed on.
  *
@@ -154,6 +159,11 @@ static struct wl_buffer *dim_buffer;
 static struct wl_callback *dim_frame;
 static uint32_t *dim_pixel, dim_colour;
 static int dim_w, dim_h, dim_shown;
+/* The popup that is told where the room starts, and what it was told. */
+static struct wl_surface *ask_surface;
+static struct xdg_surface *ask_xdg;
+static struct xdg_popup *ask_popup;
+static int start_x, start_y;
 /* The surface is taken down until platform_show() names an output. */
 static int hidden;
 
@@ -805,6 +815,49 @@ static void dim_frame_done(void *data, struct wl_callback *cb, uint32_t time) {
 }
 static const struct wl_callback_listener dim_frame_listener = { dim_frame_done };
 
+static void end_ask(void) {
+  if (ask_popup) xdg_popup_destroy(ask_popup);
+  if (ask_xdg) xdg_surface_destroy(ask_xdg);
+  if (ask_surface) wl_surface_destroy(ask_surface);
+  ask_popup = NULL;
+  ask_xdg = NULL;
+  ask_surface = NULL;
+}
+static void ask_configure(void *data, struct xdg_popup *p, int32_t x, int32_t y, int32_t w, int32_t h) {
+  (void)data; (void)p; (void)w; (void)h;
+  start_x = x > 0 ? x : 0;
+  start_y = y > 0 ? y : 0;
+}
+static void ask_done(void *data, struct xdg_popup *p) { (void)data; (void)p; }
+/* Designated: later versions have one more event, not asked for (bound at 1). */
+static const struct xdg_popup_listener ask_listener = { .configure = ask_configure, .popup_done = ask_done };
+/* After where it would be: all that was wanted. It never had a picture, so it was never there. */
+static void ask_told(void *data, struct xdg_surface *x, uint32_t serial) {
+  (void)data;
+  xdg_surface_ack_configure(x, serial);
+  end_ask();
+}
+static const struct xdg_surface_listener ask_xdg_listener = { ask_told };
+
+/* Where the room starts on the output: a popup of one unit at the dimming's corner, which is the screen's, free to slide. */
+static void ask_start(void) {
+  if (!wm_base) return;
+  struct xdg_positioner *at = xdg_wm_base_create_positioner(wm_base);
+  xdg_positioner_set_size(at, 1, 1);
+  xdg_positioner_set_anchor_rect(at, 0, 0, 1, 1);
+  xdg_positioner_set_anchor(at, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+  xdg_positioner_set_gravity(at, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+  xdg_positioner_set_constraint_adjustment(at, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+  ask_surface = wl_compositor_create_surface(compositor);
+  ask_xdg = xdg_wm_base_get_xdg_surface(wm_base, ask_surface);
+  xdg_surface_add_listener(ask_xdg, &ask_xdg_listener, NULL);
+  ask_popup = xdg_surface_get_popup(ask_xdg, NULL, at);
+  xdg_popup_add_listener(ask_popup, &ask_listener, NULL);
+  zwlr_layer_surface_v1_get_popup(dim_layer, ask_popup);
+  xdg_positioner_destroy(at);
+  wl_surface_commit(ask_surface);
+}
+
 static void dim_configure(void *data, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t w, uint32_t h) {
   (void)data;
   zwlr_layer_surface_v1_ack_configure(s, serial);
@@ -820,6 +873,7 @@ static void dim_configure(void *data, struct zwlr_layer_surface_v1 *s, uint32_t 
     wl_callback_add_listener(dim_frame, &dim_frame_listener, NULL);
   }
   wl_surface_commit(dim_surface);
+  if (first) ask_start();
 }
 /* Its output went, which is heard of by itself. */
 static void dim_closed(void *data, struct zwlr_layer_surface_v1 *s) { (void)data; (void)s; }
@@ -841,7 +895,7 @@ static void make_dim(void) {
     dim_pixel = px;
     *dim_pixel = dim_colour;
   }
-  dim_w = dim_h = dim_shown = 0;
+  dim_w = dim_h = dim_shown = start_x = start_y = 0;
   dim_surface = wl_compositor_create_surface(compositor);
   dim_viewport = wp_viewporter_get_viewport(viewporter, dim_surface);
   dim_layer = zwlr_layer_shell_v1_get_layer_surface(layer_shell, dim_surface, target->wl, ZWLR_LAYER_SHELL_V1_LAYER_TOP, "deckhand-panel");
@@ -854,6 +908,7 @@ static void make_dim(void) {
   wl_surface_commit(dim_surface);
 }
 static void drop_dim(void) {
+  end_ask();
   if (dim_frame) wl_callback_destroy(dim_frame);
   if (dim_viewport) wp_viewport_destroy(dim_viewport);
   if (dim_layer) zwlr_layer_surface_v1_destroy(dim_layer);
@@ -1110,6 +1165,11 @@ void platform_show(const char *output) {
   waiting = !target;
   output_resized = 0;
   if (target) start_surface(current);
+}
+
+void platform_room_start(int *x, int *y) {
+  *x = start_x;
+  *y = start_y;
 }
 
 void platform_layout(int *x, int *y, int *w, int *h, int *surface_w, int *surface_h) {
