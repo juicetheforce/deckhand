@@ -1035,7 +1035,7 @@ function Editor({
                     // the value it started from, and the next change made here must not carry an unsaved one.
                     background={def.background}
                     iconStamps={iconStamps}
-                    fullscreenWindow={daemon.status?.decks.find((d) => d.serial === serial)?.surface === 'fullscreen-window'}
+                    fullscreenWindow={daemon.status?.decks.find((d) => d.serial === serial)?.seeThrough === false}
                     disabled={editingBlocked}
                     onPreview={(background) => setGroundPreview(background ? { serial, page: pageId, background } : null)}
                     onChange={(background) => void window.deckhand.apply({ kind: 'setPageBackground', profile: selection.profile, serial, page: pageId, background })}

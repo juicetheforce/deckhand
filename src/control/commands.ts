@@ -58,7 +58,7 @@ export interface ControlDeps {
   /** The audio cache (services/audio.ts cachedState), or null before its first refresh. */
   audioState: () => AudioState | null;
   /** Virtual decks' screens and pairing; absent in tests that have none. */
-  virtual?: Pick<VirtualDriver, 'screens' | 'pair'>;
+  virtual?: Pick<VirtualDriver, 'screens' | 'pair' | 'place' | 'canPlace'>;
 }
 
 /**
@@ -152,8 +152,8 @@ export function stateSnapshot(deps: ControlDeps): StateSnapshot {
       entry.failed = session.failedKeys();
       const touch = session.touchState();
       if (touch !== undefined) entry.touch = touch;
-      const surface = session.surfaceKind();
-      if (surface !== undefined) entry.surface = surface;
+      const seeThrough = session.seesThrough();
+      if (seeThrough !== undefined) entry.seeThrough = seeThrough;
       const output = session.outputName();
       if (output !== undefined) entry.output = output;
     }
@@ -233,6 +233,7 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
           builtIn: s.builtIn,
           deck: decks.has(s.key) ? s.key : null,
         })),
+        canPlace: (await deps.virtual?.canPlace()) ?? null,
         touchscreens: found.touchscreens.map((n) => ({ device: n.devnode, name: n.name, vendor: n.vendor, product: n.product, serial: n.serial, path: n.idPath })),
       };
     },
@@ -250,6 +251,27 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
       connection.onClose(() => abort.abort());
       try {
         return await deps.virtual.pair(output, abort.signal);
+      } catch (err) {
+        if (err instanceof PairingError) throw new ControlError(err.code, err.message);
+        throw err;
+      }
+    },
+
+    /**
+     * Reposition… : put a placed deck somewhere else, by hand, on any screen.
+     * The reply comes when Done is clicked, with its `output` and `place` for
+     * `decks[deck].virtual` — and `onTop` when it now lies over a deck listed
+     * after it. `cancelled` on Esc, a lock, or a change of screens; and, with
+     * the deck back where it was, when this connection closes. The daemon
+     * writes nothing: the caller saves it.
+     */
+    async 'virtual.place'(args, connection) {
+      const deck = requireString(args, 'deck');
+      if (!deps.virtual) throw new ControlError('not_found', 'virtual decks are not available');
+      const abort = new AbortController();
+      connection.onClose(() => abort.abort());
+      try {
+        return await deps.virtual.place(deck, abort.signal);
       } catch (err) {
         if (err instanceof PairingError) throw new ControlError(err.code, err.message);
         throw err;

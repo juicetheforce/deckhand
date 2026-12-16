@@ -53,6 +53,12 @@ export interface ButtonDef {
    * its pointer rests depends on the image.
    */
   angles?: { start: number; end: number };
+  /**
+   * How far one notch of the mouse wheel moves a slider or dial, in its
+   * action's own points: 1–50, 5 unless set. The wheel's alone: a drag follows
+   * the finger, and never goes by it.
+   */
+  step?: number;
   /** Override the automatic refresh interval for dynamic buttons, in ms. */
   refreshMs?: number;
 }

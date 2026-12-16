@@ -55,7 +55,9 @@
  * stretched over the whole output, dimming it and stopping clicks, and above it
  * a clear one the size of the room other panels leave, where everything is
  * drawn. A position on that one is already what a placed deck's offset is
- * measured in. Where the room starts Wayland does not say, but the same still
+ * measured in. **The dimming is on the layer below**: two surfaces of one layer
+ * are stacked as they came, but KWin now and then put the dimming over the
+ * overlay while it gave another of these overlays the keyboard. Where the room starts Wayland does not say, but the same still
  * pointer is told its place on the first surface and then on the second: both
  * are passed on.
  *
@@ -842,7 +844,7 @@ static void make_dim(void) {
   dim_w = dim_h = dim_shown = 0;
   dim_surface = wl_compositor_create_surface(compositor);
   dim_viewport = wp_viewporter_get_viewport(viewporter, dim_surface);
-  dim_layer = zwlr_layer_shell_v1_get_layer_surface(layer_shell, dim_surface, target->wl, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "deckhand-panel");
+  dim_layer = zwlr_layer_shell_v1_get_layer_surface(layer_shell, dim_surface, target->wl, ZWLR_LAYER_SHELL_V1_LAYER_TOP, "deckhand-panel");
   zwlr_layer_surface_v1_add_listener(dim_layer, &dim_listener, NULL);
   zwlr_layer_surface_v1_set_anchor(dim_layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
                                                   ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);

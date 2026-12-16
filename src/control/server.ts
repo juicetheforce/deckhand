@@ -39,6 +39,8 @@ export type ErrorCode =
   | 'deck_not_connected'
   | 'busy'
   | 'action_failed'
+  | 'cancelled'
+  | 'unplaceable'
   | 'render_failed'
   | 'line_too_long'
   | 'too_many_connections'

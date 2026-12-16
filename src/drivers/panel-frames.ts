@@ -84,6 +84,42 @@ export function followFrame(contact: number): Buffer {
 export const placeFrame = (place: string): Buffer => frame('P', Buffer.from(place, 'latin1'));
 /** Show nothing new until it is let go: what is sent between the two is seen at once. */
 export const holdFrame = (on: boolean): Buffer => frame('H', Buffer.from([on ? 1 : 0]));
+/** A placed deck's surface made on an output, above what is shown there; '' takes it down. */
+export const whereFrame = (output: string): Buffer => frame('W', Buffer.from(output, 'latin1'));
+
+/** The placing overlay's dimming: a colour and its opacity, 0–255. */
+export const dimFrame = (color: [number, number, number], alpha: number): Buffer => frame('D', Buffer.from([...color, alpha]));
+
+/** A picture for the placing overlay, RGBA, kept under `id` until another: shown by arrangeFrame(). Two chunks, the pixels not copied. */
+export function spriteFrameParts(id: number, width: number, height: number, rgba: Buffer): [Buffer, Buffer] {
+  if (rgba.length !== width * height * 4) throw new Error(`a picture of ${width}×${height} needs ${width * height * 4} bytes, not ${rgba.length}`);
+  const head = Buffer.alloc(9);
+  head[0] = id;
+  head.writeUInt32LE(width, 1);
+  head.writeUInt32LE(height, 5);
+  return [Buffer.concat([frameHead('S', head.length + rgba.length), head]), rgba];
+}
+
+export interface Arranged {
+  id: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** What the placing overlay shows, bottom first, in its pixels: these pictures, there, at those sizes, and no other. */
+export function arrangeFrame(entries: ReadonlyArray<Arranged>): Buffer {
+  const body = Buffer.alloc(entries.length * 17);
+  entries.forEach((e, i) => {
+    body[i * 17] = e.id;
+    body.writeInt32LE(Math.round(e.x), i * 17 + 1);
+    body.writeInt32LE(Math.round(e.y), i * 17 + 5);
+    body.writeUInt32LE(Math.max(1, Math.round(e.w)), i * 17 + 9);
+    body.writeUInt32LE(Math.max(1, Math.round(e.h)), i * 17 + 13);
+  });
+  return frame('A', body);
+}
 export const quitFrame = (): Buffer => frame('Q', Buffer.alloc(0));
 
 /**

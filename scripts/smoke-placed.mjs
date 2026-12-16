@@ -432,11 +432,13 @@ await fs.writeFile(SCALE_FILE, '');
 
 console.log('its screen');
 {
-  const { listed } = await edit({ output: 'Virtual-1', place: { ...PLACE, screen: B } });
-  check('on another screen in the config: left out of that scan, so its session closes', listed.length === 0);
-  await session.close();
-  check('…and a scan asked for, which shows it there', await until(() => rescans.some((w) => /moved/.test(w))));
-  check('…by a helper on that screen', (await attach()) && (await frames()).filter((f) => f.type === 'start').at(-1).output === 'Virtual-1');
+  before = await starts();
+  const page = session.currentPage();
+  const { at: from1, listed } = await edit({ output: 'Virtual-1', place: { ...PLACE, screen: B } });
+  await whole(from1);
+  all = (await frames()).slice(from1);
+  check('on another screen in the config: the same helper makes its surface there, and draws it whole', listed.length === 1 && (await starts()) === before && all.some((f) => f.type === 'W' && f.output === 'Virtual-1') && /H1 B K G I H0$/.test(shape(all)), shape(all));
+  check('…still on its page, and said to be there', session.currentPage() === page && device.output() === 'Virtual-1', device.output());
   await sysfs.plug('Virtual-1', 'disconnected');
   check('its screen unplugged: not listed, like an unplugged deck', (await driver.list()).length === 0);
   await session.close();

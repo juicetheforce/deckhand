@@ -2,7 +2,7 @@ import { sleep } from './sleep.js';
 import { DEFAULTS, resolvePage, startPageOf } from './config.js';
 import type { ResolvedDefaults } from './config-common.js';
 import { activeOf, attempt, attemptValue, defaultIconFileOf, describeAction, hasRelease, iconStateOf, isDynamic, runActionOrThrow, runRelease, valueOf, type ActionFailure } from './actions/index.js';
-import { anglesOf, angleAround, levelOf, alongAxis, clamp01, fractionOf, takesValue, travelLength, turnBetween, valueAtPoint, valueOfFraction } from './value-controls.js';
+import { anglesOf, angleAround, levelOf, alongAxis, stepOf, wheeled, clamp01, fractionOf, takesValue, travelLength, turnBetween, valueAtPoint, valueOfFraction } from './value-controls.js';
 import { composeValue, valueArt, type ValueArt } from './value-face.js';
 import { builtinIconRef } from './builtin-icons.js';
 import { defaultIconFor } from './default-icons.js';
@@ -201,7 +201,8 @@ export class DeckSession implements DeckHandle {
 
   async start(): Promise<void> {
     this.device.onInput((event) => {
-      if (this.valueKeys.has(event.control)) this.onValue(event.control, event.edge, event.at);
+      if (event.edge === 'wheel') this.onWheel(event.control, event.notches ?? 0);
+      else if (this.valueKeys.has(event.control)) this.onValue(event.control, event.edge, event.at);
       else if (event.edge !== 'move') this.onKey(event.control, event.edge);
     });
     this.device.onRedraw?.(() => void this.refit());
@@ -558,6 +559,30 @@ export class DeckSession implements DeckHandle {
     }
   }
 
+  /**
+   * The mouse wheel over a slider or dial: each notch its own step up or down,
+   * from where the level is or is being put, held to the range. Nothing while
+   * a finger has it, nothing on a deck asleep — only a click wakes one.
+   */
+  private onWheel(index: string, notches: number): void {
+    if (this.closed || notches === 0 || this.sleepLevel === 0 || this.drags.has(index) || this.previews.has(index)) return;
+    const button = this.currentButtons()[index];
+    const handler = this.valueKeys.has(index) ? valueOf(button?.action) : null;
+    const at = button?.action && handler ? this.valueFraction(index, button.action) : null;
+    // Not known yet, or its device is not there: a notch from nowhere would set a level nobody chose.
+    if (!handler || !button?.action || at === null) return;
+    const range = handler.range(button.action);
+    const value = valueOfFraction(at, range);
+    const next = wheeled(value, notches, stepOf(button), range);
+    if (next === Math.round(value)) return;
+    const writes = this.writes.get(index) ?? { inFlight: false, next: null, stopped: false };
+    writes.stopped = false;
+    this.writes.set(index, writes);
+    this.shownValue.set(index, fractionOf(next, range));
+    void this.drawValue(index, true);
+    this.queueWrite(index, fractionOf(next, range), true);
+  }
+
   /** A drag's new value: drawn at once, and written — the newest replacing any not yet started. */
   private moveTo(index: string, drag: ValueDrag, value: number): void {
     const next = clamp01(value);
@@ -777,9 +802,9 @@ export class DeckSession implements DeckHandle {
     await this.releaseLatches(reason);
   }
 
-  /** How a virtual deck's screen is shown (DeckDevice.surfaceKind); undefined for a Stream Deck. */
-  surfaceKind(): 'layer-shell' | 'fullscreen-window' | undefined {
-    return this.device.surfaceKind?.();
+  /** Whether a virtual deck's see-through background shows what is behind it (DeckDevice.seesThrough); undefined for a Stream Deck. */
+  seesThrough(): boolean | undefined {
+    return this.device.seesThrough?.();
   }
 
   /** The connector a virtual deck is shown on now (DeckDevice.output); undefined for a Stream Deck. */

@@ -1,0 +1,102 @@
+/**
+ * The rules of placing a deck (src/placing.ts): where a point on one screen is
+ * on the next, staying clear of the edges and going to them, the corner a deck
+ * is kept from, what a resize keeps, and a grid made again for another size.
+ * Pure: no helper and no compositor (scripts/smoke-placing.mjs has those).
+ *
+ *   npm run build:ts && node scripts/smoke-placing-rules.mjs
+ */
+import path from 'node:path';
+
+const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const { against, areaFor, boxOf, deskAt, HANDLES, inRoomOf, keepsOf, kept, KEY_SIDE, MIN_AREA, moved, onDesktop, placeFrom, remakeGrid, resized, roomStart, shrunk, verySmall } = await import(path.join(REPO, 'dist/placing.js'));
+const { frameOf } = await import(path.join(REPO, 'dist/deck-place.js'));
+const { makePanel } = await import(path.join(REPO, 'dist/panel-presets.js'));
+
+let failures = 0;
+const check = (name, ok, detail = '') => {
+  if (!ok) failures++;
+  console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${!ok && detail !== '' ? ` — ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : ''}`);
+};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+const grid = (columns, rows, key = 72) => {
+  const gap = Math.round((key * 0.12) / 0.88);
+  return { size: { width: columns * (key + gap) - gap, height: rows * (key + gap) - gap }, preset: 'custom', controls: Array.from({ length: columns * rows }, (_, i) => ({ id: `k${i + 1}`, x: (i % columns) * (key + gap), y: Math.floor(i / columns) * (key + gap), w: key, h: key })) };
+};
+// A laptop's own screen at 125% with a taskbar along its bottom, a monitor up and to the right of it with one along its top, and a gap between them.
+const laptop = { connector: 'eDP-1', screen: { x: 0, y: 1080, w: 2048, h: 1280 }, room: { w: 2048, h: 1236 }, start: { x: 0, y: 0 } };
+const monitor = { connector: 'DP-1', screen: { x: 2060, y: 560, w: 2560, h: 1080 }, room: { w: 2560, h: 1050 }, start: { x: 0, y: 30 } };
+const frame = frameOf(undefined);
+
+console.log('screens');
+check('a point in one room is the same point of the desktop in the next', same(inRoomOf(monitor, onDesktop(laptop, { x: 2100, y: 100 })), { x: 40, y: 590 }), inRoomOf(monitor, onDesktop(laptop, { x: 2100, y: 100 })));
+check('the screen a point is on; in a gap, or off them all, the nearest', deskAt([laptop, monitor], { x: 100, y: 1200 }) === laptop && deskAt([laptop, monitor], { x: 2300, y: 700 }) === monitor && deskAt([laptop, monitor], { x: 2050, y: 1300 }) === laptop && deskAt([laptop, monitor], { x: 2058, y: 1300 }) === monitor && deskAt([laptop, monitor], { x: 9999, y: 0 }) === monitor);
+check('a taskbar at the top: the room starts below it, a hand\'s wobble forgiven', same(roomStart(monitor, { x: 300.4, y: 331.5 }, { x: 300, y: 300 }), { x: 0, y: 30 }));
+check('…at the bottom: it starts at the screen\'s top', same(roomStart(laptop, { x: 300, y: 300 }, { x: 300, y: 301 }), { x: 0, y: 0 }));
+check('…one at each: where it was seen', roomStart({ screen: { x: 0, y: 0, w: 100, h: 1000 }, room: { w: 100, h: 900 } }, { x: 0, y: 340 }, { x: 0, y: 300 }).y === 40);
+
+console.log('a place and its box');
+const place = { screen: 'A', corner: 'bottom-right', offset: { x: 24, y: 24 }, size: { width: 482, height: 154 } };
+const box = boxOf(place, frame, laptop.room);
+check('from the bottom right: its outside, 24 in from the room\'s edges', same(box, { x: 2048 - 24 - 506, y: 1236 - 24 - 178, w: 506, h: 178 }), box);
+check('…and back to the same place', same(placeFrom(box, frame, laptop.room), { corner: place.corner, offset: place.offset, size: place.size }), placeFrom(box, frame, laptop.room));
+for (const [corner, at] of [['top-left', { x: 10, y: 20 }], ['top-right', { x: 1400, y: 20 }], ['bottom-left', { x: 10, y: 900 }], ['bottom-right', { x: 1400, y: 900 }]]) {
+  const p = placeFrom({ ...box, ...at }, frame, laptop.room);
+  check(`kept from the corner its middle is nearest: ${corner}`, p.corner === corner && same(boxOf({ ...place, ...p }, frame, laptop.room), { ...box, ...at }), p);
+}
+check('a place past the room\'s edge is brought inside it', same(boxOf({ ...place, offset: { x: 4000, y: 0 } }, frame, laptop.room), { x: 0, y: 1236 - 178, w: 506, h: 178 }));
+
+console.log('moving');
+check('an edge within 12 goes to the room\'s', same(moved({ ...box, x: 11, y: 1236 - 178 - 12 }, laptop.room), { ...box, x: 0, y: 1236 - 178 }));
+check('…one further away stays where it is', same(moved({ ...box, x: 13, y: 500 }, laptop.room), { ...box, x: 13, y: 500 }));
+check('never past the edge, nor over the taskbar', same(moved({ ...box, x: -300, y: 5000 }, laptop.room), { ...box, x: 0, y: 1236 - 178 }));
+check('which edges it is against', same(against({ ...box, x: 0, y: 1236 - 178 }, laptop.room), { left: true, top: false, right: false, bottom: true }));
+
+console.log('resizing a grid');
+const keeps = keepsOf(grid(6, 2));
+check('a grid keeps its rows, its columns and its gaps', keeps.columns === 6 && keeps.rows === 2 && keeps.key === 72 && keeps.tight && same(areaFor(keeps, 72), { width: 482, height: 154 }), keeps);
+const middle = { x: 700, y: 500, w: 506, h: 178 };
+const right = (n) => resized(middle, { x: 1, y: 0 }, { x: middle.x + n, y: 0 }, keeps, 12, laptop.room);
+check('its right edge dragged out: larger square keys, the left and top where they were', right(800).w > 506 && right(800).x === middle.x && right(800).y === middle.y && right(800).w <= 800, right(800));
+check('…at any point its area is one the key gives exactly', [300, 420, 506, 611, 733, 900].every((n) => { const b = right(n); return Array.from({ length: 129 }, (_, i) => areaFor(keeps, 32 + i)).some((a) => a.width + 24 === b.w && a.height + 24 === b.h); }));
+check('its top left corner dragged: the bottom right stays', (() => { const b = resized(middle, { x: -1, y: -1 }, { x: 500, y: 400 }, keeps, 12, laptop.room); return b.x + b.w === middle.x + middle.w && b.y + b.h === middle.y + middle.h && b.w > middle.w; })());
+check('never smaller than a 32 px key, nor larger than 160', right(1).w === areaFor(keeps, KEY_SIDE.min).width + 24 && resized({ ...middle, x: 0, y: 0 }, { x: 1, y: 1 }, { x: 9999, y: 9999 }, keeps, 12, { w: 9999, h: 9999 }).w === areaFor(keeps, KEY_SIDE.max).width + 24);
+check('never past the room: the key stops at what fits', HANDLES.every((h) => { const b = resized(middle, h, { x: h.x < 0 ? -500 : 5000, y: h.y < 0 ? -500 : 5000 }, keeps, 12, laptop.room); return b.x >= 0 && b.y >= 0 && b.x + b.w <= laptop.room.w && b.y + b.h <= laptop.room.h; }));
+
+console.log('resizing a custom page');
+const free = resized(middle, { x: 1, y: 1 }, { x: 1300.4, y: 900 }, null, 12, laptop.room);
+check('it goes where the handle goes, freely', same(free, { x: 700, y: 500, w: 600, h: 400 }), free);
+check('…its edge to the room\'s when near', resized(middle, { x: 0, y: 1 }, { x: 0, y: 1236 - 9 }, null, 12, laptop.room).h === 736);
+check('…never under one very small key', same(resized(middle, { x: 1, y: 1 }, { x: 0, y: 0 }, null, 12, laptop.room), { x: 700, y: 500, w: MIN_AREA + 24, h: MIN_AREA + 24 }));
+
+console.log('a screen too small for it');
+const tiny = { w: 400, h: 300 };
+const less = shrunk({ w: 506, h: 178 }, keeps, 12, tiny);
+check('a grid is made to fit by its key, the largest that does', less.w <= 400 && [58, 57, 56, 55, 54].some((k) => same(areaFor(keeps, k), { width: less.w - 24, height: less.h - 24 }) && areaFor(keeps, k + 1).width + 24 > 400), less);
+check('a custom page by its proportions', (() => { const s = shrunk({ w: 824, h: 224 }, null, 12, tiny); return s.w <= 400 && s.h <= 300 && Math.abs((s.w - 24) / (s.h - 24) - 4) < 0.1; })());
+check('one that fits is left alone', same(shrunk({ w: 300, h: 178 }, keeps, 12, tiny), { w: 300, h: 178 }));
+
+console.log('a grid made again');
+for (const key of [32, 57, 89, 100, 133, 160]) {
+  const area = areaFor(keeps, key);
+  const again = remakeGrid(grid(6, 2), area);
+  const b = again.controls;
+  check(`at ${key} px: its keys exactly that, edge to edge, its buttons' ids as they were`, b.every((c) => c.w === key && c.h === key) && b[0].x === 0 && b[11].x + key === area.width && b[11].y + key === area.height && b.map((c) => c.id).join() === grid(6, 2).controls.map((c) => c.id).join(), { area, last: b[11], first: b[0] });
+}
+check('resized down and back up, it is what it was', same(remakeGrid(remakeGrid(grid(6, 2), areaFor(keeps, 33)), areaFor(keepsOf(remakeGrid(grid(6, 2), areaFor(keeps, 33))), 72)), grid(6, 2)));
+check('another page\'s grid on the same deck: as large as fits, square, centred', (() => { const p = remakeGrid(grid(3, 3), { width: 670, height: 214 }); const [a, z] = [p.controls[0], p.controls[8]]; return a.w === a.h && z.y + z.h <= 214 && Math.abs(a.x - (670 - z.x - z.w)) <= 1 && a.w > 60; })());
+{
+  const wide = makePanel({ width: 482, height: 154 }, 'custom', { rows: 2, columns: 6 });
+  const again = remakeGrid(wide, { width: 964, height: 308 });
+  check('one that kept clear of its edges still does', again.controls[0].x > 0 && Math.abs(again.controls[0].w - 2 * wide.controls[0].w) <= 3, [wide.controls[0], again.controls[0]]);
+}
+const custom = { size: { width: 482, height: 154 }, preset: 'free', controls: [{ id: 'a', x: 0, y: 0, w: 60, h: 60, shape: 'round' }] };
+check('a custom page is left as it is', remakeGrid(custom, { width: 964, height: 308 }) === custom);
+
+console.log('very small keys');
+check('under 15 mm by the screen\'s size; by 57 units where it is not known', verySmall(72, 0.168) === 12 && verySmall(72, 0.274) === null && verySmall(56, null) === 0 && verySmall(57, null) === null);
+check('kept() moves, and never resizes', same(kept({ x: -5, y: 2000, w: 506, h: 178 }, laptop.room), { x: 0, y: 1058, w: 506, h: 178 }));
+
+console.log(failures === 0 ? '\nplacing rules: all checks passed' : `\n${failures} check(s) failed`);
+process.exit(failures === 0 ? 0 : 1);

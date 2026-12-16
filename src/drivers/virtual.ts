@@ -15,10 +15,14 @@ import type { PairReply } from '../control/protocol.js';
 import { defaultPanelOf, makePanel, pagePanelOf, showable } from '../panel-presets.js';
 import type { Config, LayoutDef, PageBackgroundDef, PanelDef, TouchDeviceDef, VirtualDeckDef } from '../types.js';
 import { renderAsleep, renderFramed } from '../deck-frame.js';
-import { deckBox, frameOf, placedGeometry, placeText, type DeckBox, type Frame } from '../deck-place.js';
+import { deckBox, frameOf, pixels, placedGeometry, placeText, type DeckBox, type Frame } from '../deck-place.js';
 import { colorGround, isPlainBlack, renderGround, type Ground } from '../page-background.js';
+import { ownName, screenName } from '../screen-name.js';
+import type { Drawn } from '../placing-art.js';
+import { remakeGrid } from '../placing.js';
+import { Placing, PlacingError, type PlacedOn, type PreviewDevice } from './placing.js';
 import { boxesOverlap, composeBox, type PlacedFace } from './panel-compose.js';
-import { brightnessFrame, canvasFrame, clearFrame, followFrame, groundFrame, imageFrame, imageFrameParts, holdFrame, placeFrame, quitFrame, touchFrame } from './panel-frames.js';
+import { brightnessFrame, canvasFrame, clearFrame, followFrame, groundFrame, imageFrame, imageFrameParts, holdFrame, placeFrame, quitFrame, touchFrame, whereFrame } from './panel-frames.js';
 
 /**
  * Virtual decks: a screen the config names as one — `decks["<screen key>"]`
@@ -55,6 +59,8 @@ export const PANEL_BIN = process.env.DECKHAND_PANEL_BIN ?? path.resolve(HERE, '.
 const READY_MS = 5000;
 /** How long a placed deck may take to show its first page before the next on its screen is opened regardless. */
 const SHOWN_MS = 1000;
+/** How long a deck just placed stays there without the config saying so: the editor saves it within a second. */
+const OVERRIDE_MS = 10_000;
 /** How long a helper may take to quit before it is stopped. */
 const QUIT_MS = 2000;
 /** After a helper failed, its deck is not listed again for this long, so a broken helper cannot respawn in a loop. */
@@ -110,7 +116,7 @@ function parseLine(line: string): ({ ev: string } & Record<string, unknown>) | n
   }
 }
 
-class PanelDevice implements DeckDevice {
+class PanelDevice implements DeckDevice, PreviewDevice {
   readonly driver = 'virtual';
   geometry: DeckGeometry;
   private rects = new Map<string, { x: number; y: number; w: number; h: number }>();
@@ -192,10 +198,19 @@ class PanelDevice implements DeckDevice {
   private hasShown: () => void = () => undefined;
   /** A placed deck's first page has been sent to its helper. */
   readonly shown = new Promise<void>((resolve) => (this.hasShown = resolve));
+  /**
+   * While it is being placed (drivers/placing.ts): its picture goes here, whole,
+   * each time it changes, and its own surface is taken down.
+   */
+  private sink: ((picture: Drawn, scale: number) => void) | null = null;
+  /** Its background in that picture. */
+  private sinkGround: Buffer | null = null;
+  private hasSettled: (() => void) | null = null;
+  private lastPanel: PanelDef | undefined;
 
   constructor(
     readonly id: string,
-    readonly connector: string,
+    public connector: string,
     private readonly proc: ChildProcessWithoutNullStreams,
     private readonly productName: string,
     private ready: Ready,
@@ -248,6 +263,8 @@ class PanelDevice implements DeckDevice {
         this.sendNext();
         break;
       case 'ready':
+        // Being placed: its surface is down, and this one was on its way when it was taken down.
+        if (this.sink) break;
         // A resize, or the output back: the helper's canvas is new and blank. Everything again.
         if (this.outputLost) {
           this.outputLost = false;
@@ -271,6 +288,12 @@ class PanelDevice implements DeckDevice {
       case 'touch':
         this.onTouch(event);
         break;
+      case 'wheel': {
+        // Over a slider or dial, and while a click would be taken: not locked.
+        const control = controlAt(this.controls, Number(event.x), Number(event.y));
+        if (control !== null && this.valueControls.has(control) && sessionLock.lockState() === 'open') this.emit({ control, edge: 'wheel', notches: Number(event.notches) });
+        break;
+      }
       case 'touch-open':
         if (event.device === this.touchscreen) {
           this.setTouch('ready');
@@ -381,6 +404,7 @@ class PanelDevice implements DeckDevice {
   }
 
   private sendNext(): void {
+    if (this.sink) return this.sendPicture();
     if (this.inFlight || (this.placed && (this.groundWaiting || this.pagesDrawing > 0 || this.brightness === 0))) return;
     const next = this.pending.values().next();
     if (next.done) {
@@ -514,6 +538,9 @@ class PanelDevice implements DeckDevice {
     if (this.placed) {
       const { place, frame } = this.placed;
       panel ??= makePanel(place.size, 'medium');
+      this.lastPanel = panel;
+      // A grid is made again for the deck's size, its labels as large as they were set; a custom page is scaled to it.
+      panel = remakeGrid(panel, place.size);
       return placedGeometry(geometryOfPanel(panel, this.productName), place, frame, this.ready);
     }
     if (!panel) {
@@ -607,8 +634,12 @@ class PanelDevice implements DeckDevice {
 
   /** Have the helper show nothing new, or all it has been sent since. */
   private hold(on: boolean): void {
+    if (this.sink) return;
     this.write(holdFrame(on));
     this.holding = on;
+    if (on) return;
+    this.hasSettled?.();
+    this.hasSettled = null;
   }
 
   /**
@@ -646,6 +677,16 @@ class PanelDevice implements DeckDevice {
    */
   private sendPlaced(): void {
     if (!this.groundDrawn || this.pagesDrawing > 0) return;
+    if (this.sink) {
+      // The picture's pixels, without the frame's head.
+      this.sinkGround = this.groundDrawn.subarray(this.groundDrawn.length - this.ready.width * this.ready.height * 4);
+      this.groundDrawn = null;
+      this.groundWaiting = false;
+      this.hasShown();
+      for (const id of this.faces.keys()) this.pending.add(id);
+      if (this.pending.size === 0) this.pending.add('');
+      return this.sendPicture();
+    }
     const asleep = this.brightness === 0;
     this.hold(true);
     this.write(brightnessFrame(asleep ? 100 : this.brightness));
@@ -658,6 +699,74 @@ class PanelDevice implements DeckDevice {
     if (asleep) return this.hold(false);
     for (const id of this.faces.keys()) this.pending.add(id);
     this.sendNext();
+  }
+
+  /** The whole deck as one picture, for where it is being placed: its background, and every control over it. */
+  private sendPicture(): void {
+    if (!this.sink || !this.sinkGround || this.groundWaiting || this.pagesDrawing > 0 || this.pending.size === 0) return;
+    this.pending.clear();
+    const { width: w, height: h, scale } = this.ready;
+    const layers: PlacedFace[] = [{ x: 0, y: 0, w, h, rgba: this.sinkGround }];
+    for (const c of this.brightness === 0 ? [] : this.controls) {
+      const face = this.faces.get(c.id);
+      const r = this.rects.get(c.id);
+      if (face && r) layers.push({ x: Math.round(r.x), y: Math.round(r.y), w: r.w, h: r.h, rgba: face });
+    }
+    this.sink({ width: w, height: h, rgba: composeBox({ x: 0, y: 0, w, h }, layers) }, scale);
+  }
+
+  /** Taken down to be placed: what is held is let go, and its picture goes to the sink from now on. */
+  startPreview(sink: (picture: Drawn, scale: number) => void): void {
+    this.sink = sink;
+    this.letGoAll('being placed');
+    this.write(whereFrame(''));
+    this.pending.clear();
+    this.inFlight = this.holding = false;
+  }
+
+  previewAt(virtual: VirtualDeckDef, scale: number): void {
+    const next = placedOf(virtual);
+    if (!this.sink || !next) return;
+    const { width, height, room } = next.box;
+    this.placed = next;
+    this.ready = { ...this.ready, scale, width: pixels(room.left + width + room.right, scale), height: pixels(room.top + height + room.bottom, scale) };
+    this.awaitPage();
+    for (const listener of this.redrawListeners) listener();
+  }
+
+  /** Placed, or put back: its surface made there, above the others. Resolves once its page is on it. */
+  endPreview(virtual: VirtualDeckDef, connector: string): Promise<void> {
+    const settled = new Promise<void>((resolve) => (this.hasSettled = resolve));
+    this.sink = this.sinkGround = null;
+    this.moveTo(virtual, connector, true);
+    return settled;
+  }
+
+  /** No longer placed, and nowhere to go: it is about to be closed. */
+  stopPreview(): void {
+    this.sink = null;
+  }
+
+  beingPlaced(): boolean {
+    return this.sink !== null;
+  }
+
+  shownPanel(): PanelDef | undefined {
+    return this.lastPanel;
+  }
+
+  /** Shown at a place on a screen: the same one, moved (setPlace), or another, on a surface made there. */
+  moveTo(virtual: VirtualDeckDef, connector: string, again = false): void {
+    if (connector === this.connector && !again) return this.setPlace(virtual);
+    const next = placedOf(virtual);
+    if (!next) return;
+    this.connector = connector;
+    this.placed = next;
+    this.outputLost = false;
+    this.letGoAll('being moved to another place');
+    this.awaitPage();
+    this.write(placeFrame(next.text));
+    this.write(whereFrame(connector));
   }
 
   /**
@@ -770,8 +879,9 @@ class PanelDevice implements DeckDevice {
     this.write(brightnessFrame(percent));
   }
 
-  surfaceKind(): 'layer-shell' | 'fullscreen-window' {
-    return this.ready.surface === 'fullscreen-window' ? 'fullscreen-window' : 'layer-shell';
+  /** Whether a background turned down shows what is behind the deck: not where it is a full-screen window, as far as is known (GNOME). */
+  seesThrough(): boolean {
+    return this.ready.surface !== 'fullscreen-window';
   }
 
   /** Whether it is a deck placed on its screen rather than one that fills it. */
@@ -878,7 +988,7 @@ export type Pairing = PairReply;
 /** Why a pairing did not pair. `code` is the control socket's. */
 export class PairingError extends Error {
   constructor(
-    readonly code: 'not_found' | 'busy' | 'action_failed',
+    readonly code: 'not_found' | 'busy' | 'action_failed' | 'cancelled' | 'unplaceable',
     message: string,
   ) {
     super(message);
@@ -888,6 +998,8 @@ export class PairingError extends Error {
 export interface VirtualDriver extends DeckDriver {
   /** The connected screens, and the touchscreens, for setting a virtual deck up. */
   screens(): { screens: Screen[]; touchscreens: InputNode[] };
+  /** Whether this desktop can place a deck on a screen; null when it cannot be asked. Asked once, of a helper that shows nothing. */
+  canPlace(): Promise<boolean | null>;
   /**
    * Show "Tap this screen" on a connector and wait for a touchscreen to be
    * touched: the one touched is that screen's — nothing else links a
@@ -895,6 +1007,13 @@ export interface VirtualDriver extends DeckDriver {
    * comes back after. Ends early, rejected, when `signal` aborts.
    */
   pair(connector: string, signal?: AbortSignal): Promise<Pairing>;
+  /**
+   * Let a placed deck be put somewhere else, on any screen, by hand
+   * (drivers/placing.ts): resolves with where, once Done is clicked, and shows
+   * it there at once. Rejects on Esc, or when `signal` aborts, with the deck
+   * back where it was. The daemon writes nothing: the caller saves it.
+   */
+  place(id: string, signal?: AbortSignal): Promise<PlacedOn & { onTop?: true }>;
 }
 
 /**
@@ -911,6 +1030,28 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
   const pairing = new Set<string>();
   const warnedAmbiguous = new Set<string>();
   let rescan: ((why: string) => void) | null = null;
+  let asked: Promise<boolean | null> | null = null;
+  /** The deck being placed, and what a device opened for it is given. */
+  let placing: { id: string; run: Placing; sink: (picture: Drawn, scale: number) => void; opened: (device: PanelDevice) => void } | null = null;
+  /**
+   * Where a deck just placed is, until the config says so too: the editor saves
+   * it a moment later. Any reload after ends it, and so does OVERRIDE_MS, so a
+   * save that failed shows what the config has.
+   */
+  const placedAt = new Map<string, { virtual: VirtualDeckDef; from: Config | null; deadline: NodeJS.Timeout | null }>();
+  const forgetPlaced = (id: string) => {
+    const held = placedAt.get(id);
+    if (held?.deadline) clearTimeout(held.deadline);
+    placedAt.delete(id);
+  };
+  /** What a deck's config says it is, or where it has just been placed. */
+  const virtualOf = (id: string, virtual: VirtualDeckDef): VirtualDeckDef => {
+    const held = placedAt.get(id);
+    if (!held) return virtual;
+    if (held.deadline === null || held.from === config()) return held.virtual;
+    forgetPlaced(id);
+    return virtual;
+  };
 
   /** Until every placed deck on a screen has been shown, or SHOWN_MS has passed: a deck that never is holds up no other. */
   async function shownOn(connector: string): Promise<void> {
@@ -938,37 +1079,45 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
             return found ? [found.touchscreen.devnode] : [];
           }),
         ));
+      // The deck being placed taken out of the config, or a screen gone or come: nothing left to place, or not where it was shown.
+      if (placing && !config()?.decks?.[placing.id]?.virtual?.place) placing.run.cancel('it is no longer in the config');
       for (const [id, deck] of Object.entries(config()?.decks ?? {})) {
         if (!deck.virtual) continue;
+        const virtual = virtualOf(id, deck.virtual);
         // Turned off (services/virtual-power.ts): left out, so its session
         // closes and its helper quits, as if its screen were unplugged.
         if (power.isOff(id)) continue;
-        const placed = placedOf(deck.virtual);
+        const placed = placedOf(virtual);
         if (placed && unplaceable) continue;
-        const screen = findScreen(screens, placed?.place.screen ?? id, deck.virtual.output);
+        const running = open.get(id);
+        // Its surface is down, and it is wherever it is being put.
+        if (running?.beingPlaced()) {
+          found.push({ id, open: async () => null });
+          continue;
+        }
+        const screen = findScreen(screens, placed?.place.screen ?? id, virtual.output);
         if (screen === 'ambiguous') {
           if (!warnedAmbiguous.has(id)) {
             warnedAmbiguous.add(id);
-            console.error(`[virtual] ${id}: several identical screens are connected and none is on ${deck.virtual.output}, where it was set up; showing it on none`);
+            console.error(`[virtual] ${id}: several identical screens are connected and none is on ${virtual.output}, where it was set up; showing it on none`);
           }
           continue;
         }
         warnedAmbiguous.delete(id);
         if (!screen || pairing.has(screen.connector)) continue;
-        const running = open.get(id);
         if (running) {
-          if (placed ? running.connector !== screen.connector || !running.isPlaced() : running.isPlaced()) {
-            // Moved to another screen, or made another kind of deck: closed by this scan, opened by the next.
-            void running.gone.then(() => rescan?.(`virtual deck ${id} moved`));
+          if (running.isPlaced() !== (placed !== null)) {
+            // Made another kind of deck: closed by this scan, opened by the next.
+            void running.gone.then(() => rescan?.(`virtual deck ${id} changed`));
             continue;
           }
-          if (placed) running.setPlace(deck.virtual);
-          else running.syncTouch(deck.virtual.touch, inputNodes, claimed);
+          if (placed) running.moveTo(virtual, screen.connector);
+          else running.syncTouch(virtual.touch, inputNodes, claimed);
           found.push({ id, open: async () => null });
           continue;
         }
         if (Date.now() - (failedAt.get(id) ?? -Infinity) < RETRY_AFTER_MS) continue;
-        const touch = deck.virtual.touch;
+        const touch = virtual.touch;
         found.push({
           id,
           open: async () => {
@@ -1002,6 +1151,10 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
             }, placed);
             open.set(id, device);
             if (!placed) device.syncTouch(touch, inputNodes, claimed);
+            if (placing?.id === id) {
+              device.startPreview(placing.sink);
+              placing.opened(device);
+            }
             return device;
           },
         });
@@ -1026,12 +1179,127 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
       return { screens: listScreens(), touchscreens: listInputNodes().filter((n) => n.touchscreen) };
     },
 
+    canPlace() {
+      asked ??= new Promise((resolve) => {
+        const proc = spawn(PANEL_BIN, ['--can-place'], { stdio: ['ignore', 'pipe', 'ignore'] });
+        let said = '';
+        proc.stdout.on('data', (chunk: Buffer) => (said += chunk));
+        const answer = (value: boolean | null) => {
+          clearTimeout(deadline);
+          // No compositor to ask yet, say: asked again the next time.
+          if (value === null) asked = null;
+          resolve(value);
+        };
+        const deadline = setTimeout(() => proc.kill('SIGKILL'), READY_MS);
+        proc.on('error', () => answer(null));
+        proc.on('close', () => answer(/"can-place"/.test(said) ? true : /"unplaceable"/.test(said) ? false : null));
+      });
+      return asked;
+    },
+
+    async place(id, signal) {
+      const deck = config()?.decks?.[id];
+      if (!deck?.virtual?.place) throw new PairingError('not_found', `"${id}" is not a deck placed on a screen`);
+      if (power.isOff(id)) throw new PairingError('not_found', 'it is turned off');
+      if (placing || pairing.size > 0) throw new PairingError('busy', placing ? 'a deck is being placed already' : 'a screen is being paired');
+      const virtual = virtualOf(id, deck.virtual);
+      const found = listScreens();
+      // Not on a screen that is a virtual deck itself, on or off.
+      const filled = new Set(
+        Object.entries(config()?.decks ?? {}).flatMap(([key, d]) => {
+          const s = d.virtual && !d.virtual.place ? findScreen(found, key, d.virtual.output) : null;
+          return s && s !== 'ambiguous' ? [s.connector] : [];
+        }),
+      );
+      const named = found.map((s) => ({ connector: s.connector, builtIn: s.builtIn, ...(s.edid?.name ? { name: s.edid.name } : {}) }));
+      const screens = found
+        .map((s, i) => ({ connector: s.connector, key: s.key, builtIn: s.builtIn, name: screenName(named[i], named), ownName: ownName(named[i]), widthMm: s.edid?.widthMm ?? 0, heightMm: s.edid?.heightMm ?? 0 }))
+        .filter((s) => !filled.has(s.connector));
+      if (screens.length === 0) throw new PairingError('not_found', 'no screen to put it on is connected');
+      const connected = JSON.stringify(found.map((s) => [s.connector, s.key]));
+
+      let opened: (device: PanelDevice) => void = () => undefined;
+      const run = new Placing({
+        virtual,
+        screens,
+        bin: PANEL_BIN,
+        bring: async (at, sink) => {
+          const running = open.get(id);
+          if (running) {
+            running.startPreview(sink);
+            return running;
+          }
+          // Its screen is not connected: brought up on the one it is being placed on, for as long as that takes.
+          const device = new Promise<PanelDevice>((resolve) => (opened = resolve));
+          placing = { ...placing!, sink, opened };
+          placedAt.set(id, { virtual: at, from: null, deadline: null });
+          failedAt.delete(id);
+          rescan?.(`placing virtual deck ${id}`);
+          let deadline: NodeJS.Timeout | undefined;
+          const got = await Promise.race([device, new Promise<null>((resolve) => (deadline = setTimeout(() => resolve(null), READY_MS)))]);
+          clearTimeout(deadline);
+          return got;
+        },
+      });
+      placing = { id, run, sink: () => undefined, opened };
+      const onAbort = () => run.cancel('the one who asked has gone');
+      signal?.addEventListener('abort', onAbort);
+      sessionLock.acquire();
+      const stopLock = sessionLock.onLockChange((state) => {
+        if (state === 'locked' || state === 'inactive') run.cancel(`the session is ${state}`);
+      });
+      const stopWatching = watchScreensAndTouch(() => {
+        if (JSON.stringify(listScreens().map((s) => [s.connector, s.key])) !== connected) run.cancel('the screens changed');
+      });
+      const wasShown = open.has(id);
+      try {
+        if (signal?.aborted) throw new PlacingError('cancelled', 'the one who asked has gone');
+        const at = await run.run();
+        const next = { ...virtual, output: at.output, place: at.place };
+        forgetPlaced(id);
+        const saved = config()?.decks?.[id]?.virtual;
+        if (JSON.stringify([saved?.output, saved?.place]) !== JSON.stringify([next.output, next.place])) {
+          const deadline = setTimeout(() => {
+            forgetPlaced(id);
+            rescan?.(`where virtual deck ${id} was placed was not saved`);
+          }, OVERRIDE_MS);
+          deadline.unref();
+          placedAt.set(id, { virtual: next, from: config(), deadline });
+        }
+        console.log(`[virtual] ${id}: placed on ${at.output}, ${at.place.corner} ${at.place.offset.x},${at.place.offset.y}, ${at.place.size.width} × ${at.place.size.height}`);
+        // The one placed last is on top. The config's order is what keeps it there the next time: said when it has to change.
+        const decks = Object.entries(config()?.decks ?? {});
+        const onTop = decks.slice(decks.findIndex(([key]) => key === id) + 1).some(([, d]) => d.virtual?.place?.screen === at.place.screen && run.covers(d.virtual));
+        void run.leave(open.get(id)?.endPreview(next, at.output) ?? Promise.resolve(), true);
+        return { ...at, ...(onTop ? { onTop: true as const } : {}) };
+      } catch (err) {
+        const device = open.get(id);
+        if (wasShown && device?.beingPlaced()) void run.leave(device.endPreview(virtual, device.connector), false);
+        else void run.leave(Promise.resolve(), false);
+        if (!wasShown) {
+          // Brought up only to be placed: its screen is still not connected, so it goes again.
+          forgetPlaced(id);
+          device?.stopPreview();
+        }
+        if (err instanceof PlacingError) throw new PairingError(err.code, err.message);
+        throw err;
+      } finally {
+        placing = null;
+        signal?.removeEventListener('abort', onAbort);
+        stopLock();
+        stopWatching();
+        sessionLock.release();
+        if (!wasShown) rescan?.(`placing virtual deck ${id} is over`);
+      }
+    },
+
     async pair(connector, signal) {
       const screen = listScreens().find((s) => s.connector === connector);
       if (!screen) throw new PairingError('not_found', `no screen is connected on ${connector}`);
       const touchscreens = listInputNodes().filter((n) => n.touchscreen);
       if (touchscreens.length === 0) throw new PairingError('not_found', 'no touchscreen is connected');
       if (pairing.has(connector)) throw new PairingError('busy', `${connector} is being paired already`);
+      if (placing) throw new PairingError('busy', 'a deck is being placed');
       pairing.add(connector);
       let proc: ChildProcessWithoutNullStreams | null = null;
       try {

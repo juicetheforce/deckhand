@@ -1,3 +1,4 @@
+import type { PlaceDef } from '../types.js';
 import type { DeckGeometry } from '../geometry.js';
 import type { IconState } from '../default-icons.js';
 
@@ -70,12 +71,11 @@ export interface DeckStatus {
   /** A virtual deck's touch: whether touches work now, and if not, why (TouchState). */
   touch?: TouchState;
   /**
-   * How a virtual deck's screen is shown (panel/wayland.c): "layer-shell" (KDE
-   * Plasma and others), or "fullscreen-window" where the compositor has no
-   * layer-shell (GNOME), whose window may not let a see-through background
-   * show what is behind it (untested).
+   * A virtual deck's: whether a page background turned down shows what is
+   * behind the deck. False where the desktop shows it as a full-screen window
+   * (GNOME), which may not (untested).
    */
-  surface?: 'layer-shell' | 'fullscreen-window';
+  seeThrough?: boolean;
   /**
    * The connector a virtual deck is shown on now. Its config's `output` is
    * where it was set up: another connector after a screen moves, or after a
@@ -127,6 +127,14 @@ export interface PairReply {
   name?: string;
 }
 
+/** `virtual.place`: where a deck was put, as its config has it (`decks[deck].virtual`). */
+export interface PlaceReply {
+  output: string;
+  place: PlaceDef;
+  /** It lies over a deck listed after it under "decks", so it has to be listed after that one to be on top the next time. */
+  onTop?: true;
+}
+
 /** `screens`: the connected screens, by what recognises each (src/screens.ts), and the touchscreens. */
 export interface ScreensReply {
   screens: Array<{
@@ -146,6 +154,8 @@ export interface ScreensReply {
     /** The virtual deck on it, by its key in "decks", if it is one. */
     deck: string | null;
   }>;
+  /** Whether this desktop can place a deck on a screen it does not fill; null when that could not be asked. */
+  canPlace: boolean | null;
   touchscreens: Array<{ device: string; name: string; vendor: string; product: string; serial?: string; path?: string }>;
 }
 

@@ -95,7 +95,7 @@
  *   'A' arrange  entries of u8 id, i32 x, i32 y, u32 w, u32 h: the overlay's
  *                pictures, bottom first, each where and as large as it says (a
  *                picture of another size is stretched); any other is not shown.
- *                Seen at once.
+ *                Seen at once. One picture may be shown in several places.
  *   'P' place    a PLACE as above: moves or resizes the deck. "ready" follows
  *                when its picture has a new size, or must be drawn again.
  *   'Q' quit
@@ -209,15 +209,19 @@ static int origin_x, origin_y;
 /* ---- the placing overlay's pictures ---- */
 
 #define MAX_SPRITES 16
+#define MAX_SHOWN 64
 static struct sprite {
   uint32_t *px; /* premultiplied */
   unsigned w, h;
-  /* Where it is shown, and how large; dw 0: it is not. */
-  int x, y;
-  unsigned dw, dh;
-  int fresh; /* another picture since it was last drawn */
+  int fresh; /* another picture since the last arrangement */
 } sprites[MAX_SPRITES];
-static unsigned char order[MAX_SPRITES];
+/* What is shown, bottom first: a picture, where, and how large. One picture may be in several places. */
+struct shown {
+  unsigned char id;
+  int x, y;
+  unsigned w, h;
+};
+static struct shown shown[MAX_SHOWN];
 static int shown_n;
 
 static unsigned char *inbuf;
@@ -565,7 +569,6 @@ static void blank_canvas(void) {
   if (place.overlay) {
     /* Clear; the daemon arranges its pictures again for the new size. */
     ground = 0;
-    for (int i = 0; i < MAX_SPRITES; i++) sprites[i].dw = 0;
     shown_n = 0;
   }
   fill_background();
@@ -680,13 +683,14 @@ static void draw_sprites(int x0, int y0, int x1, int y1) {
   for (int y = y0; y < y1; y++)
     for (int x = x0; x < x1; x++) px[(size_t)y * stride + x] = ground;
   for (int i = 0; i < shown_n; i++) {
-    const struct sprite *s = &sprites[order[i]];
-    int left = s->x > x0 ? s->x : x0, right = s->x + (int)s->dw < x1 ? s->x + (int)s->dw : x1;
-    int top = s->y > y0 ? s->y : y0, bottom = s->y + (int)s->dh < y1 ? s->y + (int)s->dh : y1;
+    const struct shown *at = &shown[i];
+    const struct sprite *s = &sprites[at->id];
+    int left = at->x > x0 ? at->x : x0, right = at->x + (int)at->w < x1 ? at->x + (int)at->w : x1;
+    int top = at->y > y0 ? at->y : y0, bottom = at->y + (int)at->h < y1 ? at->y + (int)at->h : y1;
     for (int y = top; y < bottom; y++) {
-      const uint32_t *row = s->px + (size_t)((uint64_t)(y - s->y) * s->h / s->dh) * s->w;
+      const uint32_t *row = s->px + (size_t)((uint64_t)(y - at->y) * s->h / at->h) * s->w;
       for (int x = left; x < right; x++) {
-        uint32_t p = row[s->dw == s->w ? (unsigned)(x - s->x) : (unsigned)((uint64_t)(x - s->x) * s->w / s->dw)];
+        uint32_t p = row[at->w == s->w ? (unsigned)(x - at->x) : (unsigned)((uint64_t)(x - at->x) * s->w / at->w)];
         uint32_t *d = &px[(size_t)y * stride + x];
         unsigned a = p >> 24, rest = 255 - a;
         if (a == 0) continue;
@@ -723,33 +727,29 @@ static int take_sprite(const unsigned char *body, size_t len) {
 
 /* An 'A' frame: which pictures are shown, where, in what order. Only what changed is drawn. */
 static int arrange(const unsigned char *body, size_t len) {
-  if (!place.overlay || len % 17 || len / 17 > MAX_SPRITES) { emit_error("bad arrange frame"); return 5; }
-  struct sprite was[MAX_SPRITES];
-  memcpy(was, sprites, sizeof was);
-  int n = 0;
-  for (int i = 0; i < MAX_SPRITES; i++) sprites[i].dw = 0;
-  for (size_t at = 0; at < len; at += 17) {
-    const unsigned char *e = body + at;
-    int x = (int)u32_at(e + 1), y = (int)u32_at(e + 5);
-    uint32_t w = u32_at(e + 9), h = u32_at(e + 13);
-    if (e[0] >= MAX_SPRITES || !sprites[e[0]].px || sprites[e[0]].dw || w < 1 || h < 1 || w > MAX_IMAGE_COORD || h > MAX_IMAGE_COORD || x > MAX_IMAGE_COORD ||
-        x < -MAX_IMAGE_COORD || y > MAX_IMAGE_COORD || y < -MAX_IMAGE_COORD) {
+  if (!place.overlay || len % 17 || len / 17 > MAX_SHOWN) { emit_error("bad arrange frame"); return 5; }
+  struct shown next[MAX_SHOWN], was[MAX_SHOWN];
+  int n = (int)(len / 17), was_n = shown_n;
+  for (int i = 0; i < n; i++) {
+    const unsigned char *e = body + i * 17;
+    struct shown *to = &next[i];
+    *to = (struct shown){ .id = e[0], .x = (int)u32_at(e + 1), .y = (int)u32_at(e + 5), .w = u32_at(e + 9), .h = u32_at(e + 13) };
+    if (to->id >= MAX_SPRITES || !sprites[to->id].px || to->w < 1 || to->h < 1 || to->w > MAX_IMAGE_COORD || to->h > MAX_IMAGE_COORD ||
+        to->x > MAX_IMAGE_COORD || to->x < -MAX_IMAGE_COORD || to->y > MAX_IMAGE_COORD || to->y < -MAX_IMAGE_COORD) {
       emit_error("bad arrange frame");
       return 5;
     }
-    struct sprite *s = &sprites[e[0]];
-    s->x = x, s->y = y, s->dw = w, s->dh = h;
-    order[n++] = e[0];
   }
+  memcpy(was, shown, sizeof was);
+  memcpy(shown, next, (size_t)n * sizeof *next);
   shown_n = n;
-  for (int i = 0; i < MAX_SPRITES; i++) {
-    struct sprite *s = &sprites[i];
-    if (!s->dw && !was[i].dw) continue;
-    if (!s->fresh && s->x == was[i].x && s->y == was[i].y && s->dw == was[i].dw && s->dh == was[i].dh) continue;
-    if (was[i].dw) draw_sprites(was[i].x, was[i].y, was[i].x + (int)was[i].dw, was[i].y + (int)was[i].dh);
-    if (s->dw) draw_sprites(s->x, s->y, s->x + (int)s->dw, s->y + (int)s->dh);
-    if (s->dw) s->fresh = 0;
+  for (int i = 0; i < (n > was_n ? n : was_n); i++) {
+    const struct shown *a = i < was_n ? &was[i] : NULL, *b = i < n ? &next[i] : NULL;
+    if (a && b && a->id == b->id && a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h && !sprites[b->id].fresh) continue;
+    if (a) draw_sprites(a->x, a->y, a->x + (int)a->w, a->y + (int)a->h);
+    if (b) draw_sprites(b->x, b->y, b->x + (int)b->w, b->y + (int)b->h);
   }
+  for (int i = 0; i < n; i++) sprites[next[i].id].fresh = 0;
   return 0;
 }
 
