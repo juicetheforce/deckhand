@@ -36,6 +36,8 @@ import { existingFolders, FolderWatcher, listBuiltinFolder, listFolder, searchBu
 import { IconFiles } from './icon-files.js';
 import { IconFileError, MAX_ICON_BYTES, readIconFile } from '../../../src/icon-file.js';
 import type { ImageRefusal } from '../../../src/image-limits.js';
+import { iconFilePath } from './builtin-icons.js';
+import { builtinTexture } from '../../../src/textures.js';
 import { oneAtATime } from './one-at-a-time.js';
 import { editorVersion, openInBrowser, openReleases } from './about.js';
 import { LATEST_RELEASE_URL, UpdateChecker } from './updates.js';
@@ -367,8 +369,9 @@ let searchGeneration = 0;
  * checked by the renderer, which loads it anyway. Null: it passes.
  */
 async function checkImage(configPath: string): Promise<ImageRefusal | null> {
-  if (configPath.startsWith('builtin:')) return { kind: 'not-an-image' };
-  const filePath = expandPath(configPath);
+  // A built-in texture is an image like any other; a built-in icon, or a texture this version does not have, is none.
+  if (configPath.startsWith('builtin:') && !builtinTexture(configPath)) return { kind: 'missing' };
+  const filePath = iconFilePath(configPath) ?? expandPath(configPath);
   try {
     await readIconFile(filePath, { image: true });
     return null;

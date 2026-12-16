@@ -152,7 +152,9 @@ function validateBackground(bg: unknown, where: string): void {
     throw new Error(`${where}: "background.color" must be a colour like "#1a2b3c"`);
   }
   if (bg.image !== undefined && (typeof bg.image !== 'string' || bg.image === '')) throw new Error(`${where}: "background.image" must be a path`);
-  if (bg.fit !== undefined && bg.fit !== 'fill' && bg.fit !== 'fit') throw new Error(`${where}: "background.fit" must be "fill" or "fit"`);
+  if (bg.texture !== undefined && (typeof bg.texture !== 'string' || bg.texture === '')) throw new Error(`${where}: "background.texture" must be a path or a built-in texture's name`);
+  if (bg.texture !== undefined && bg.image !== undefined) throw new Error(`${where}: "background" has a texture or an image, not both`);
+  if (bg.fit !== undefined && bg.fit !== 'fill' && bg.fit !== 'fit' && bg.fit !== 'tile') throw new Error(`${where}: "background.fit" must be "fill", "fit" or "tile"`);
   if (bg.opacity !== undefined && (typeof bg.opacity !== 'number' || !Number.isInteger(bg.opacity) || bg.opacity < 0 || bg.opacity > 100)) {
     throw new Error(`${where}: "background.opacity" must be a whole number from 0 to 100`);
   }
@@ -336,6 +338,9 @@ export function validateConfig(config: unknown): Config {
   }
 
   if (config.templates !== undefined) validateTemplates(config.templates);
+  if (config.textures !== undefined && !(Array.isArray(config.textures) && config.textures.every((t) => typeof t === 'string' && t !== ''))) {
+    throw new Error('"textures" must be a list of paths');
+  }
 
   if (config.startProfile !== undefined) {
     const valid = config as unknown as Config;

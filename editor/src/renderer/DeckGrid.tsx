@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import missingIconUrl from '../../../assets/icons/missing.svg';
+import { backgroundOf, pictureOf } from '../../../src/background-def.js';
 import { failedBadgeSvg, unsetBadgeSvg } from '../../../src/failed-badge.js';
 import { cornerRadius, fillsBox, innerRect, shapeName, shapePath } from '../../../src/shapes.js';
 import type { LiveFace } from '../../../src/control/protocol.js';
@@ -63,11 +64,14 @@ interface Props {
    * whole screen (PageGround). Ignored on a Stream Deck.
    */
   background?: PageBackgroundDef;
+  /** How many of its screen's pixels one unit of a placed deck is (DeckStatus.scale); 1 unless said. */
+  screenPixels?: number;
 }
 
-/** The stamp of a background's image (App's iconStamps), so a file changed on disk is drawn again. */
+/** The stamp of a background's texture or image (App's iconStamps), so a file changed on disk is drawn again. */
 export function iconStampOf(stamps: Record<string, string>, background: PageBackgroundDef | undefined): string | undefined {
-  return background?.image ? stamps[background.image] : undefined;
+  const picture = pictureOf(backgroundOf(background));
+  return picture ? stamps[picture.source] : undefined;
 }
 
 /** How far the pointer must travel before a press becomes a drag, so a slightly shaky click still selects. */
@@ -213,7 +217,7 @@ function scaled(scale: number): CSSProperties {
   return { inset: 'auto', left: inset, top: inset, width: `${scale * 100}%`, height: `${scale * 100}%` };
 }
 
-export function DeckGrid({ config, geometry, page, iconStamps, appIcons, failedKeys, notSetUp, latchedKeys, liveFaces, values, selectedKeys, onClickKey, onKeyMenu, onMoveKey, onCopyKey, onKeyDragOver, dropTarget, dropRefused = null, box, screen, background }: Props) {
+export function DeckGrid({ config, geometry, page, iconStamps, appIcons, failedKeys, notSetUp, latchedKeys, liveFaces, values, selectedKeys, onClickKey, onKeyMenu, onMoveKey, onCopyKey, onKeyDragOver, dropTarget, dropRefused = null, box, screen, background, screenPixels = 1 }: Props) {
   const keyDrag = useKeyDrag(geometry.serial, {
     onMoveKey,
     onCopyKey,
@@ -239,9 +243,12 @@ export function DeckGrid({ config, geometry, page, iconStamps, appIcons, failedK
     groundInset = { x: Math.max(0, (screen.width * s - (gridStyle.width as number)) / 2), y: Math.max(0, (screen.height * s - (gridStyle.height as number)) / 2) };
   }
 
+  // One of the screen's pixels as drawn here: the screen fitted to the room, as the layout is.
+  const pixel = canvas && box ? fitScale(screen ?? canvas, box) / screenPixels : 1;
+
   return (
     <div className={canvas ? 'grid grid-positioned' : 'grid'} style={gridStyle} data-deck={geometry.serial}>
-      {canvas && <PageGround background={background ?? page.background} stamp={iconStampOf(iconStamps, background ?? page.background)} inset={groundInset} />}
+      {canvas && <PageGround background={background ?? page.background} stamp={iconStampOf(iconStamps, background ?? page.background)} inset={groundInset} pixel={pixel} />}
       {geometry.keys.map((k, i) => (
         <Key
           key={k.id}

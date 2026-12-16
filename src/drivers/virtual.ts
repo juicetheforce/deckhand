@@ -16,7 +16,7 @@ import { defaultPanelOf, makePanel, pagePanelOf, showable } from '../panel-prese
 import type { Config, LayoutDef, PageBackgroundDef, PanelDef, TouchDeviceDef, VirtualDeckDef } from '../types.js';
 import { renderAsleep, renderFramed } from '../deck-frame.js';
 import { deckBox, frameOf, pixels, placedGeometry, placeText, type DeckBox, type Frame } from '../deck-place.js';
-import { colorGround, isPlainBlack, renderGround, type Ground } from '../page-background.js';
+import { backgroundOf, colorGround, isPlainBlack, pictureOf, renderGround, type Ground } from '../page-background.js';
 import { ownName, screenName } from '../screen-name.js';
 import type { Drawn } from '../placing-art.js';
 import { remakeGrid } from '../placing.js';
@@ -287,7 +287,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
         for (const listener of this.redrawListeners) listener();
         // A picture is drawn for the screen's size: a new size, a new picture — and a new generation,
         // so one still being drawn for the old size is dropped when it finishes (Codex, PR #10).
-        if (this.groundSize !== `${this.ready.width}x${this.ready.height}` && this.background?.image) void this.drawGround(++this.groundToken);
+        if (this.groundSize !== `${this.ready.width}x${this.ready.height}` && pictureOf(backgroundOf(this.background))) void this.drawGround(++this.groundToken);
         break;
       case 'touch':
         this.onTouch(event);
@@ -607,7 +607,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     this.backgroundKey = key;
     this.background = isPlainBlack(background) ? undefined : background;
     const token = ++this.groundToken;
-    if (!this.background?.image) {
+    if (!pictureOf(backgroundOf(this.background))) {
       this.ground = this.background ? this.groundFrameOf(colorGround(this.background)) : null;
       this.groundSize = '';
       this.repaintAll();
@@ -796,7 +796,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
   private sayRefused(ground: Ground): void {
     if (!ground.refused || this.refusalsSaid.has(ground.refused)) return;
     this.refusalsSaid.add(ground.refused);
-    console.error(`[virtual] ${this.id}: the page's background image is refused, so its colour alone is shown: ${ground.refused}`);
+    console.error(`[virtual] ${this.id}: the page's background picture is refused, so its colour alone is shown: ${ground.refused}`);
   }
 
   /** Draw the background's picture for the screen as it is, then show it; dropped if another background came since. */
@@ -902,6 +902,11 @@ class PanelDevice implements DeckDevice, PreviewDevice {
   named = '';
   screenName(): string {
     return this.named || this.connector;
+  }
+
+  /** How many of its screen's pixels one unit of a placed deck is; undefined for one that fills its screen, laid out in pixels. */
+  pixelScale(): number | undefined {
+    return this.placed ? this.ready.scale : undefined;
   }
 
   /** The screen as the helper last reported it. */

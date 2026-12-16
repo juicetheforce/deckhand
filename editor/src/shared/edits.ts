@@ -145,6 +145,14 @@ export type Edit =
    * what was there; null removes it, so the page is black and opaque as before.
    */
   | { kind: 'setPageBackground'; profile: string; serial: string; page: string; background: PageBackgroundDef | null }
+  /**
+   * A texture of the person's own added to the list every virtual deck's pages
+   * are offered (types.ts Config.textures), and given to the page it was added
+   * from, as its whole background, in one go. One already there is only chosen.
+   */
+  | { kind: 'addTexture'; texture: string; profile: string; serial: string; page: string; background: PageBackgroundDef }
+  /** One taken off that list: every page with it, in every profile, is left with its colour. The file is not touched. */
+  | { kind: 'removeTexture'; texture: string }
   | { kind: 'saveTemplate'; name: string; panel: PanelDef; replace: boolean }
   /** A template renamed from the picker; refused onto another's name. */
   | { kind: 'renameTemplate'; name: string; to: string }
