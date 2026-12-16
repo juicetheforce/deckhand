@@ -397,6 +397,28 @@ console.log('its screen');
   check('…and back with it', (await attach()) && (await driver.list()).length === 1);
   await session.close();
 }
+console.log('two on one screen');
+{
+  // The compositor puts what was shown last on top: the config's order is kept even when the first is slower to draw.
+  const two = configOf({ place: { ...PLACE, screen: A }, output: 'Virtual-0' });
+  two.decks.second = structuredClone(two.decks[KEY]);
+  two.profiles.p.layouts.second = structuredClone(two.profiles.p.layouts[KEY]);
+  const both = validateConfig(two);
+  const other = createVirtualDriver(() => both);
+  from = (await frames()).length;
+  process.env.DECKHAND_TEST_GROUND_DELAY = '564x236:400';
+  const opened = [];
+  for (const found of await other.list()) {
+    const dev = await found.open();
+    const s = new DeckSession(dev, { serial: found.id, hardware: {}, layout: both.profiles.p.layouts[found.id], defaults: {}, switchProfile: async () => {}, failures: new KeyFailures(), profileOf: () => 'p' });
+    await s.start();
+    opened.push(s);
+  }
+  delete process.env.DECKHAND_TEST_GROUND_DELAY;
+  const order = (await frames()).slice(from).filter((f) => f.type === 'start' || f.type === 'G').map((f) => f.type);
+  check('both are shown on it, the second started once the first is there', opened.length === 2 && order.slice(0, 3).join() === 'start,G,start', order);
+  for (const s of opened) await s.close();
+}
 console.log('a desktop that cannot place one');
 await useHelper(`FAKE_PANEL_FAIL=unplaceable ${FAKE}`);
 {

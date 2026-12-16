@@ -53,6 +53,8 @@ export const PANEL_BIN = process.env.DECKHAND_PANEL_BIN ?? path.resolve(HERE, '.
 
 /** How long a helper may take to show its surface. */
 const READY_MS = 5000;
+/** How long a placed deck may take to show its first page before the next on its screen is opened regardless. */
+const SHOWN_MS = 1000;
 /** How long a helper may take to quit before it is stopped. */
 const QUIT_MS = 2000;
 /** After a helper failed, its deck is not listed again for this long, so a broken helper cannot respawn in a loop. */
@@ -187,6 +189,9 @@ class PanelDevice implements DeckDevice {
   /** A placed deck's last framed background, and what it was drawn from: waking, and a page with the same one, draw nothing. */
   private framed: { key: string; frame: Buffer } | null = null;
   private elsewhereListeners: Array<() => void> = [];
+  private hasShown: () => void = () => undefined;
+  /** A placed deck's first page has been sent to its helper. */
+  readonly shown = new Promise<void>((resolve) => (this.hasShown = resolve));
 
   constructor(
     readonly id: string,
@@ -639,6 +644,7 @@ class PanelDevice implements DeckDevice {
     this.write(this.groundDrawn);
     this.groundDrawn = null;
     this.groundWaiting = false;
+    this.hasShown();
     this.pending.clear();
     if (asleep) {
       this.write(holdFrame(false));
@@ -894,6 +900,14 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
   const warnedAmbiguous = new Set<string>();
   let rescan: ((why: string) => void) | null = null;
 
+  /** Until every placed deck on a screen has been shown, or SHOWN_MS has passed: a deck that never is holds up no other. */
+  async function shownOn(connector: string): Promise<void> {
+    const before = [...open.values()].filter((d) => d.isPlaced() && d.connector === connector);
+    let deadline: NodeJS.Timeout | undefined;
+    await Promise.race([Promise.all(before.map((d) => d.shown)), new Promise((resolve) => (deadline = setTimeout(resolve, SHOWN_MS)))]);
+    clearTimeout(deadline);
+  }
+
   return {
     name: 'virtual',
     async list(): Promise<FoundDevice[]> {
@@ -946,6 +960,8 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
         found.push({
           id,
           open: async () => {
+            // The compositor puts the deck shown last on top, so one listed after another is started once that one is there.
+            if (placed) await shownOn(screen.connector);
             const started = await startHelper(id, screen.connector, placed?.text);
             if (started === 'unplaceable') {
               unplaceable = true;

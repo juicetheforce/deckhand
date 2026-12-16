@@ -177,6 +177,9 @@ check('the editor draws a virtual deck\'s page at that page\'s grid, not the one
   assert.equal(pageGeometry(config, daemon, KEY, 'default', first)?.keyCount, 24);
   assert.equal(pageGeometry(config, daemon, KEY, 'default', small.pageId)?.keyCount, 40, 'the page\'s own 4 × 10');
   assert.equal(pageGeometry(config, daemon, KEY, 'default', small.pageId)?.serial, KEY, 'still the deck\'s');
+  // A grid's keys have rounded corners on every virtual deck, drawn by the editor from the same geometry as the deck.
+  const keys = pageGeometry(config, daemon, KEY, 'default', first)?.keys ?? [];
+  assert.ok(keys.length === 24 && keys.every((k) => k.shape === 'rectangle' && Math.abs((k.radius ?? 0) - k.w * (2 / 9)) < 1e-9), 'rounded, in proportion');
   assert.equal(pageGeometry(config, daemon, 'XL', 'default', 'main')?.keyCount, 32, 'a Stream Deck: the daemon\'s');
   assert.equal(pageGeometry(config, { decks: [] } as unknown as DaemonView, KEY, 'default', first), null, 'not described by the daemon: nothing drawn');
 });
