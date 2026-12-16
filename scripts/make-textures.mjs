@@ -136,7 +136,7 @@ export function brushed({ width, height, base, layers, seed, patch = [48, 5] }) 
 
 /** The three, by the name each has in assets/textures/. */
 export const TEXTURES = {
-  'carbon-fibre': () => twill({ tow: 8, repeats: 3, dark: [9, 9, 10], light: [82, 84, 89], warpGain: 1, weftGain: 0.38, fibres: 5, fibreDepth: 0.14, gap: 0.2, power: 2.5, tilt: 0.25, bend: 0.85, roundness: 0.35, seed: 12 }),
+  'carbon-fibre': () => twill({ tow: 6, repeats: 4, dark: [9, 9, 10], light: [78, 80, 84], warpGain: 1, weftGain: 0.4, fibres: 3, fibreDepth: 0.1, gap: 0.25, power: 2, tilt: 0.2, bend: 0.75, roundness: 0.3, seed: 11 }),
   'brushed-aluminium': () =>
     brushed({
       width: 512,
