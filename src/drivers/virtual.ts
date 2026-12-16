@@ -381,11 +381,10 @@ class PanelDevice implements DeckDevice {
   }
 
   private sendNext(): void {
-    if (this.inFlight || (this.placed && (this.groundWaiting || this.brightness === 0))) return;
+    if (this.inFlight || (this.placed && (this.groundWaiting || this.pagesDrawing > 0 || this.brightness === 0))) return;
     const next = this.pending.values().next();
     if (next.done) {
-      if (this.holding) this.write(holdFrame(false));
-      this.holding = false;
+      if (this.holding) this.hold(false);
       return;
     }
     const control = next.value;
@@ -598,7 +597,18 @@ class PanelDevice implements DeckDevice {
   pageDrawn(): void {
     if (!this.placed) return;
     this.pagesDrawing--;
-    this.sendPlaced();
+    if (this.pagesDrawing > 0) return;
+    if (this.groundDrawn) return this.sendPlaced();
+    // The same background and controls as the page before: its keys alone, but seen at once all the same.
+    if (this.groundWaiting || this.brightness === 0 || this.pending.size === 0) return;
+    this.hold(true);
+    this.sendNext();
+  }
+
+  /** Have the helper show nothing new, or all it has been sent since. */
+  private hold(on: boolean): void {
+    this.write(holdFrame(on));
+    this.holding = on;
   }
 
   /**
@@ -637,8 +647,7 @@ class PanelDevice implements DeckDevice {
   private sendPlaced(): void {
     if (!this.groundDrawn || this.pagesDrawing > 0) return;
     const asleep = this.brightness === 0;
-    this.write(holdFrame(true));
-    this.holding = true;
+    this.hold(true);
     this.write(brightnessFrame(asleep ? 100 : this.brightness));
     if (this.canvas) this.write(this.canvas);
     this.write(this.groundDrawn);
@@ -646,11 +655,7 @@ class PanelDevice implements DeckDevice {
     this.groundWaiting = false;
     this.hasShown();
     this.pending.clear();
-    if (asleep) {
-      this.write(holdFrame(false));
-      this.holding = false;
-      return;
-    }
+    if (asleep) return this.hold(false);
     for (const id of this.faces.keys()) this.pending.add(id);
     this.sendNext();
   }
@@ -658,7 +663,9 @@ class PanelDevice implements DeckDevice {
   /**
    * The deck's place or frame in the config changed while it is shown. The
    * helper says "ready" again when its picture has another size, and
-   * everything is then drawn again; otherwise only a change of frame draws.
+   * everything is then drawn again. With the picture the same size it says
+   * nothing: the session is asked to work the controls out again if they can
+   * have moved inside it, and otherwise only a change of frame draws.
    */
   setPlace(virtual: VirtualDeckDef): void {
     const next = placedOf(virtual);
@@ -667,7 +674,10 @@ class PanelDevice implements DeckDevice {
     this.placed = next;
     if (next.text !== was.text) this.write(placeFrame(next.text));
     if (JSON.stringify(next.box) !== JSON.stringify(was.box)) this.awaitPage();
-    else if (!this.awaitingPage && JSON.stringify(next.frame) !== JSON.stringify(was.frame)) void this.drawPlaced();
+    else if (JSON.stringify([next.place.size, next.frame.padding]) !== JSON.stringify([was.place.size, was.frame.padding])) {
+      this.awaitPage();
+      for (const listener of this.redrawListeners) listener();
+    } else if (!this.awaitingPage && JSON.stringify(next.frame) !== JSON.stringify(was.frame)) void this.drawPlaced();
   }
 
   private sayRefused(ground: Ground): void {

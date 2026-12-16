@@ -263,6 +263,16 @@ await whole(from);
 all = (await frames()).slice(from);
 check('a page whose background is ready before its keys waits for them all the same', /^H1 B K G I H0$/.test(shape(all)) && all.filter((f) => f.type === 'I').length === 10, shape(all));
 
+await session.goToPage('one');
+await sleep(200);
+from = (await frames()).length;
+await session.goToPage('label');
+await whole(from);
+all = (await frames()).slice(from);
+check('two pages alike but for their keys: the keys alone, all at once', /^H1 I H0$/.test(shape(all)) && all.filter((f) => f.type === 'I').length === 12, shape(all));
+await session.goToPage('one');
+await sleep(200);
+
 console.log('clicks');
 await session.goToPage('one');
 await sleep(200);
@@ -356,6 +366,18 @@ await fs.writeFile(SCALE_FILE, '1.25');
 await whole(at);
 all = (await frames()).slice(at);
 check('its screen at 125%: every face drawn at 90 pixels', all.filter((f) => f.type === 'I').length === 12 && all.filter((f) => f.type === 'I').every((f) => f.w === 90), [shape(all), all.find((f) => f.type === 'I')?.w]);
+{
+  // The padding takes what the page gives up, so the outside, and the helper's picture, are the size they were.
+  const { at } = await edit({ place: { ...PLACE, size: { width: 474, height: 146 } }, frame: { padding: 16 } });
+  await whole(at);
+  await sleep(150);
+  const first = (await frames()).slice(at).find((f) => f.type === 'I');
+  const { place, frame: padded } = config.decks[KEY].virtual;
+  const now = placedGeometry(geometryOfPanel(grid(6, 2), 'D'), place, frameOf(padded), { width: 705, height: 295, scale: 1.25 }).keys[0];
+  check('its padding changed and its page with it, the outside the same: its keys are where they now belong', first?.x === now.x && first.w === now.w && now.w < 90, [first?.x, first?.w, now.x, now.w, shape((await frames()).slice(at))]);
+  const back = await edit({ place: PLACE });
+  await whole(back.at);
+}
 {
   // The label and the outline are in the page's units, so on a screen at 200% they are twice the pixels.
   const faceAt = async (scale) => {
@@ -491,6 +513,8 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
       green: { panel: grid(6, 2), background: { color: '#004000' }, buttons: green },
       clear: { panel: grid(6, 2), background: { opacity: 0 }, buttons: {} },
       faint: { panel: grid(6, 2), background: { opacity: 5 }, buttons: {} },
+      // The red page's own background and grid, with green keys.
+      alike: { panel: grid(6, 2), background: { color: '#400000' }, buttons: green },
       slider: { panel: { size: PLACE.size, preset: 'free', controls: [{ id: 's', x: 0, y: 0, w: 60, h: 154, kind: 'slider' }] }, buttons: { s: { action: { type: 'brightness' } } } },
     };
     config.profiles.p.layouts[KEY].startPage = 'red';
@@ -553,6 +577,22 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
     });
     check('a slider dragged off the deck\'s edge follows the mouse until it is let go', got.filter((e) => e.edge === 'move').length >= 15 && got.at(-1).edge === 'up' && session.currentBrightness() === 100, [got.length, session.currentBrightness()]);
 
+    {
+      // Corners rounder than the deck is tall are drawn as round as they can be, and take clicks as they are drawn.
+      const alone = spawn(HELPER, ['--output', 'Virtual-0', '--place', 'top-left,100,100,32,32,0,0,0,0,48,1'], { env: desk, stdio: ['pipe', 'pipe', 'inherit'] });
+      let heard = '';
+      alone.stdout.on('data', (chunk) => (heard += chunk));
+      await until(() => /"ready"/.test(heard));
+      const { canvasFrame, groundFrame } = await load('drivers/panel-frames.js');
+      alone.stdin.write(canvasFrame(40, 40));
+      alone.stdin.write(groundFrame([255, 255, 255], 255));
+      await sleep(300);
+      await pointer.click(116.5, 108.5);
+      await pointer.click(101, 101);
+      check('a small deck with large corners takes a click wherever it is drawn, and not outside', (heard.match(/"down"/g) ?? []).length === 1, heard);
+      alone.stdin.end();
+    }
+
     // A page change, frame by frame: the samples of the log are the surface's, 16 across and 6 down.
     await session.goToPage('red');
     await sleep(300);
@@ -565,6 +605,15 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
     const mixed = shown.filter((samples) => samples.some((s) => /^ff0000$|^400000$/.test(s)) && samples.some((s) => /^00ff00$|^004000$/.test(s)));
     const blank = shown.filter((samples) => samples.filter((s) => /^(ff0000|00ff00)$/.test(s)).length < 20);
     check(`six page changes, ${shown.length} frames: each wholly one page or the other, none without its keys`, shown.length >= 6 && mixed.length === 0 && blank.length === 0, { mixed: mixed.length, blank: blank.length, frames: shown.length });
+
+    await fs.writeFile(PRESENTS, '');
+    for (const page of ['alike', 'red', 'alike', 'red']) {
+      await session.goToPage(page);
+      await sleep(90);
+    }
+    const alike = (await linesOf(PRESENTS)).map((l) => l.split(' ').slice(2));
+    const both = alike.filter((samples) => samples.includes('ff0000') && samples.includes('00ff00'));
+    check(`…and between two pages alike but for their keys, ${alike.length} frames`, alike.length >= 4 && both.length === 0, { mixed: both.length, frames: alike.length });
 
     const helperPid = Number((await fs.readFile(PID, 'utf8')).trim());
     const child = execFileSync('pgrep', ['-P', String(helperPid), '-f', 'deckhand-panel']).toString().trim().split('\n')[0];

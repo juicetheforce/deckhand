@@ -463,6 +463,9 @@ static void update_clickable(void) {
   if (!px) return;
   double unit = out.scale, left = (int)(place.shadow_left * unit + 0.5) - out.cut_x, top = (int)(place.shadow_top * unit + 0.5) - out.cut_y;
   double dw = place.w * unit, dh = place.h * unit, r = place.radius * unit;
+  /* No rounder than it is drawn (src/shapes.ts cornerRadius): half the shorter side. */
+  if (r > dw / 2) r = dw / 2;
+  if (r > dh / 2) r = dh / 2;
   for (int y = 0; y < h; y++) {
     int first = count;
     for (int x = 0; x < w;) {
