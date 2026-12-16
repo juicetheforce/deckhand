@@ -181,7 +181,7 @@ process.stdin.on('data', (chunk) => {
       // Follow a contact: the real helper reports its moves from then on; a test says them itself.
       record({ type, contact: body.readUInt32LE(0) });
     } else if (type === 'H') {
-      record({ type, on: body[0] === 1 });
+      record({ type, on: body[0] === 1, by: process.pid });
     } else if (type === 'W') {
       // Taken down, or shown on an output: "ready" again there, as the real one.
       const where = body.toString('latin1');

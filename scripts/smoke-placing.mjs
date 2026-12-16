@@ -342,7 +342,8 @@ check('it lies over a deck listed after it, and is said to', placed.onTop === tr
 await sleep(500);
 all = (await frames()).slice(at);
 const made = all.filter((f) => f.type === 'W');
-check('both have surfaces of their own on that screen, the one on top made last', made.length === 2 && made.every((f) => f.output === 'Virtual-1') && made[0].by !== made[1].by && all.filter((f) => f.type === 'H' && f.on === false).length === 2 && (await (async () => { const start = (await frames()).find((f) => f.type === 'start' && f.place?.startsWith('top-left,700')); return made[0].by === start.pid; })()), made);
+const firstShown = all.findIndex((f) => f.type === 'H' && f.on === false && f.by === made[0]?.by);
+check('both have surfaces of their own on that screen, the one on top made last, once the other is shown', firstShown >= 0 && firstShown < all.indexOf(made[1]) && made.length === 2 && made.every((f) => f.output === 'Virtual-1') && made[0].by !== made[1].by && all.filter((f) => f.type === 'H' && f.on === false).length === 2 && (await (async () => { const start = (await frames()).find((f) => f.type === 'start' && f.place?.startsWith('top-left,700')); return made[0].by === start.pid; })()), made);
 check('…and only then do the overlays go', all.map((f) => f.type === 'H' && f.on === false).lastIndexOf(true) < all.findIndex((f) => f.type === 'Q') && all.filter((f) => f.type === 'Q').length === 2, all.map((f) => f.type).join(' '));
 await scan();
 check('a scan before it is saved leaves it there', shownOn(KEY) === 'Virtual-1' && !(await frames()).slice(at + all.length).some((f) => f.type === 'W' || f.type === 'P'));
@@ -377,7 +378,7 @@ await sleep(100);
 check('where a finger touches a screen, the bar with Done is there too: it cannot reach another screen', shows(await last(run.from, 'Virtual-1'), 'bar').length === 1);
 await move('Virtual-1', THERE.x + 48 + 5, THERE.y + 88, FINGER);
 check('a finger that has hardly moved drags nothing', same(deckOn(await last(run.from, 'Virtual-1'), 1, 1), THERE));
-await down('Virtual-1', 60, 60, FINGER + 1);
+await down('Virtual-1', THERE.x + 250, THERE.y + 90, FINGER + 1);
 await move('Virtual-1', THERE.x + 48 - 300, THERE.y + 88 - 100, FINGER);
 check('one drags the deck, a second one meanwhile nothing', same(deckOn(await last(run.from, 'Virtual-1'), 1, 1), { ...THERE, x: 400, y: 300 }), deckOn(await last(run.from, 'Virtual-1'), 1, 1));
 await up('Virtual-1', FINGER + 1);
@@ -424,9 +425,12 @@ const back = async (name, how, after = async () => {}) => {
   const ended = await until(() => run.over !== null);
   await sleep(400);
   const since = (await frames()).slice(from);
+  // The overlays' last picture of them, before their own surfaces are there.
+  const left = since.filter((f) => f.type === 'A' && f.entries.length > 0);
+  const where = [deckOn(left.filter((f) => f.of === 'Virtual-0').at(-1)?.entries ?? [], 1.25), deckOn(left.filter((f) => f.of === 'Virtual-1').at(-1)?.entries ?? [], 1, 1)];
   const surfaces = since.filter((f) => f.type === 'W').map((f) => f.output).sort();
   const places = since.filter((f) => f.type === 'P').map((f) => f.place.split(',').slice(0, 3).join());
-  check(`${name}: cancelled, both decks back where they were, the overlays gone`, ended && run.over.code === 'cancelled' && same(surfaces, ['Virtual-0', 'Virtual-1']) && since.filter((f) => f.type === 'Q').length >= 2 && places.length > 0 && places.every((p) => ['bottom-right,24,24', 'top-left,700,400'].includes(p)), [run.over, places, since.map((f) => f.type + (f.output ?? '')).join(' ')]);
+  check(`${name}: cancelled, both decks back where they were, the overlays gone`, ended && run.over.code === 'cancelled' && same(where, [HOME, THERE]) && same(surfaces, ['Virtual-0', 'Virtual-1']) && since.filter((f) => f.type === 'Q').length >= 2 && places.length > 0 && places.every((p) => ['bottom-right,24,24', 'top-left,700,400'].includes(p)), [run.over, where, places, since.map((f) => f.type + (f.output ?? '')).join(' ')]);
   await after();
 };
 await back('Esc', () => tell('Virtual-0', { ev: 'esc' }));
@@ -542,6 +546,15 @@ power.setPower(TOUCH, true);
 await scan();
 await until(() => run.over !== null);
 check('its own deck turned on meanwhile: cancelled, the deck there gone once the rest are back', run.over?.code === 'cancelled' && (await until(() => !sessions.has(KEY) && shownOn('under') === 'Virtual-1')) && driver.inUse(KEY), run.over);
+power.setPower(TOUCH, false);
+await become({ [KEY]: ONTOUCH, under: { ...ONTOUCH, place: { ...ONTOUCH.place, offset: { x: 900, y: 300 } } } });
+await until(() => sessions.size === 2);
+await sleep(300);
+run = await begin(2);
+power.setPower(TOUCH, true);
+await scan();
+await until(() => run.over !== null);
+check('…and several decks there, each put back after another: all gone', await until(() => sessions.size === 0), [...sessions.keys()]);
 
 console.log('a deck that cannot be shown');
 await become({ bare: {}, under: {} }, ['under']);
