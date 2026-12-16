@@ -1505,7 +1505,8 @@ drew pixel by pixel; without `kwin_wayland` or a built helper it says
 driver and session against the stand-in helper, then against the real one under
 a headless KWin at 125%, pressed with a mouse and a finger that exist only
 there (`scripts/test/fake-pointer.mjs`, KWin's fake-input protocol, which KWin
-allows with `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`). Placing one by hand is
+allows with `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`); `scripts/test/fake-taskbar.mjs`
+puts a taskbar there. Placing one by hand is
 `scripts/smoke-placing-rules.mjs`, the rules alone, and `scripts/smoke-placing.mjs`,
 the driver on stand-in overlays; the editor's side is `check:placing`. `scripts/smoke-brightness-drag.mjs`
 runs the real daemon session and virtual driver against the real helper

@@ -312,10 +312,13 @@ another screen.
   on it is already what a deck's offset is measured in, so a taskbar needs no
   working out to be stayed clear of. Behind it one stretched pixel dims the whole
   screen, on the layer below: KWin now and then stacked two surfaces of one
-  layer the wrong way round. Where the room begins on its screen matters only to a
-  drag from another one, and Wayland does not say; a still pointer told its place
-  on both does. Until then it is taken to begin at the screen's corner, and the
-  deck is only held a taskbar's height off; what is seen is what is stored.
+  layer the wrong way round. Where the room begins on its screen matters to a
+  drag from another one, and Wayland has no request for it. So the helper asks for a
+  popup at the screen's corner, free to slide to where popups may be, reads where it
+  would go and never shows it: KWin keeps popups clear of a taskbar. Where a
+  compositor does not, a still pointer told its place on both surfaces says it; until
+  that, the deck is held a taskbar's height off, and what is seen is still what is
+  stored.
 - **The deck stays live.** Its session goes on drawing, and the driver hands the
   picture to the overlay instead of the helper (`PreviewDevice`), so a key that
   changes is seen to; a press picks the deck up and is never a key's. The picture is
