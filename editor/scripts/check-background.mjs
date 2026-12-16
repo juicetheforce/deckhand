@@ -218,8 +218,11 @@ r.startGround = await groundOf();
 
 // ---- THE PANEL ----
 let from = (await frames()).length;
+// Opened as from an icon half way down the window: room under it for the panel, not for its colours too.
+await inEditor(`(() => { document.querySelector(${JSON.stringify(icon(KEY))}).getBoundingClientRect = () => new DOMRect(700, window.innerHeight - 460, 30, 30); return true; })()`);
 await click(icon(KEY));
 await until(panelOpen);
+r.opensUnder = await inEditor(`document.querySelector('[data-background-panel]').getBoundingClientRect().top === window.innerHeight - 424`);
 r.opened = { page: await attr('[data-background-panel]', 'data-background-panel'), lit: await attr(icon(KEY), 'aria-pressed') };
 // A swatch, then typed hex.
 await click('[data-background-swatch]');
@@ -228,7 +231,7 @@ await click('[data-background-chip="#2b2350"]');
 await until(async () => (await backgroundOnDisk())?.color === '#2b2350');
 await until(async () => (await lastGround(from))?.color.join() === '43,35,80');
 r.swatch = { disk: await backgroundOnDisk(), frame: await lastGround(from), ground: await groundOf() };
-// The icon low in the window, and the colours open: the panel taller than when it was placed.
+// The colours open: the panel taller than when it was placed.
 r.inWindow = await inEditor(`(() => { const b = document.querySelector('[data-background-panel]').getBoundingClientRect(); return { top: b.top >= 0, bottom: b.bottom <= window.innerHeight, room: window.innerHeight }; })()`);
 await typeInto('[data-background-hex]', '#102030');
 await until(async () => (await backgroundOnDisk())?.color === '#102030');
@@ -484,7 +487,7 @@ check('a swatch: saved on the page, sent to the deck, drawn behind the keys', ()
   assert.equal(r.swatch.frame.alpha, 255);
   assert.equal(r.swatch.ground.color, '#2b2350');
 });
-check('the panel stays inside the window, the colours open', () => assert.deepEqual([r.inWindow.top, r.inWindow.bottom], [true, true], JSON.stringify(r.inWindow)));
+check('the panel opens under its icon, and stays inside the window once its colours are open', () => assert.deepEqual([r.opensUnder, r.inWindow.top, r.inWindow.bottom], [true, true, true], JSON.stringify(r.inWindow)));
 check('typed hex: saved', () => assert.deepEqual(r.hex, { color: '#102030' }));
 check('at 100%, no see-through line', () => assert.equal(r.noLineAt100, true));
 check('fully clear: saved as 0, sent with alpha 0, the one line, a checker behind it; no GNOME note on a layer-shell screen', () => {
