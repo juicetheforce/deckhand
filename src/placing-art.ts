@@ -4,7 +4,8 @@ import { escapeXml } from './label-fit.js';
 /**
  * The pictures a deck is placed with (src/drivers/placing.ts), drawn at a
  * screen's scaling: the handles, a deck's size, the bar with Done, the tags and
- * the dashed lines. The deck's own picture is the deck's.
+ * the dashed lines; and for a new deck, its own bar and what it is while it is
+ * drawn out. A deck's own picture is the deck's.
  */
 export interface Drawn {
   width: number;
@@ -23,6 +24,23 @@ async function drawn(width: number, height: number, scale: number, body: string)
 
 /** One pixel of the outline round a deck being placed, stretched along its edges. */
 export const EDGE: Drawn = { width: 1, height: 1, rgba: Buffer.from([0x8f, 0x9c, 0xf0, 255]) };
+
+/** What a deck being drawn out is filled with, stretched to its size. */
+export const TINT: Drawn = { width: 1, height: 1, rgba: Buffer.from([0x8f, 0x9c, 0xf0, 71]) };
+
+/** A dashed edge, made at once: it has another length at every move. Pixels long and thick. */
+export function dashes(length: number, thick: number, along: 'x' | 'y', scale: number): Drawn {
+  const [width, height] = along === 'x' ? [length, thick] : [thick, length];
+  const rgba = Buffer.alloc(width * height * 4);
+  const [on, every] = [4 * scale, 7 * scale];
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if ((along === 'x' ? x : y) % every < on) EDGE.rgba.copy(rgba, (y * width + x) * 4);
+  return { width, height, rgba };
+}
+
+/** A deck's name, over what it is drawn out as. Its width is room for the widest usual letters. */
+export const NAME = { x: 12, y: 8, height: 18 };
+export const nameText = (name: string, scale: number): Promise<Drawn> =>
+  drawn(Math.ceil(Array.from(name).length * 12 * 0.75) + 4, NAME.height, scale, `<text x="0" y="13" font-family="sans-serif" font-weight="600" font-size="12" fill="#eef0fa">${escapeXml(name)}</text>`);
 
 export const HANDLE_SIZE = 9;
 export const handle = (scale: number): Promise<Drawn> =>
@@ -46,7 +64,7 @@ export function tag(text: string, scale: number): Promise<Drawn> {
 }
 
 /** A panel with words on it, its shadow in room round it. */
-interface Panel {
+export interface Panel {
   picture: Drawn;
   /** The panel itself, whose picture has `room` more on every side. */
   width: number;
@@ -75,10 +93,17 @@ export async function sizeTag(text: string, scale: number): Promise<Panel> {
   return { picture: await panel(width, height, scale, inside), width, height, room: PANEL.room };
 }
 
+/** Where a button is, from its bar's own corner. */
+export interface Button {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /** The bar along the top of a screen, with Done. */
 export interface Bar extends Panel {
-  /** Done, from the bar's own corner. */
-  done: { x: number; y: number; w: number; h: number };
+  done: Button;
 }
 
 const BAR = { words: 'Drag to move · Esc cancels', height: 42, done: 52 };
@@ -92,4 +117,33 @@ export async function bar(scale: number): Promise<Bar> {
     `<rect x="${done.x}" y="${done.y}" width="${done.w}" height="${done.h}" rx="9" fill="#5265e0"/>` +
     `<text x="${done.x + done.w / 2}" y="25.5" text-anchor="middle" font-family="sans-serif" font-weight="600" font-size="12" fill="#fff">Done</text>`;
   return { picture: await panel(width, BAR.height, scale, inside), width, height: BAR.height, room: PANEL.room, done };
+}
+
+/** While a deck is drawn out: along the top of its screen. */
+export async function drawHint(scale: number): Promise<Panel> {
+  const words = 'Drag to draw · Esc cancels';
+  const width = Math.ceil(Array.from(words).length * PANEL.text * 0.56) + 24;
+  const inside = `<text x="${width / 2}" y="19.5" text-anchor="middle" font-family="sans-serif" font-size="${PANEL.text}" fill="#eef0fa">${escapeXml(words)}</text>`;
+  return { picture: await panel(width, 31, scale, inside), width, height: 31, room: PANEL.room };
+}
+
+/** A new deck's own bar, beside it: what it is, Cancel and Place. */
+export interface NewBar extends Panel {
+  cancel: Button;
+  done: Button;
+}
+
+export async function newBar(about: string, scale: number): Promise<NewBar> {
+  const words = Math.ceil(Array.from(about).length * PANEL.text * 0.602);
+  const height = 42;
+  const cancel = { x: 12 + words + 8, y: 7, w: 60, h: 28 };
+  const done = { x: cancel.x + cancel.w + 8, y: 7, w: 55, h: 28 };
+  const width = done.x + done.w + 8;
+  const button = (at: Button, text: string, weight: number, fill: string) =>
+    `<text x="${at.x + at.w / 2}" y="25.5" text-anchor="middle" font-family="sans-serif" font-weight="${weight}" font-size="12" fill="${fill}">${text}</text>`;
+  const inside =
+    `<text x="${12 + words / 2}" y="25" text-anchor="middle" font-family="monospace" font-weight="600" font-size="${PANEL.text}" fill="#eef0fa">${escapeXml(about)}</text>` +
+    button(cancel, 'Cancel', 400, '#c5c9e6') +
+    `<rect x="${done.x}" y="${done.y}" width="${done.w}" height="${done.h}" rx="9" fill="#5265e0"/>${button(done, 'Place', 600, '#fff')}`;
+  return { picture: await panel(width, height, scale, inside), width, height, room: PANEL.room, cancel, done };
 }

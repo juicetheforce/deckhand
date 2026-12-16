@@ -152,6 +152,21 @@ export interface PlaceReply {
   }>;
 }
 
+/**
+ * `virtual.placeNew`: where a deck still to be made was put, as its config is to
+ * have it (`decks[deck].virtual`), and its page's area in millimetres, which the
+ * sizes of a page's grid are worked out from.
+ */
+export interface PlaceNewReply {
+  output: string;
+  place: PlaceDef;
+  widthMm: number;
+  heightMm: number;
+}
+
+/** The limits of a new deck's grid, for `virtual.placeNew` and the editor's dialog: its keys' side in the screen's own units. */
+export const NEW_GRID = { columns: { min: 1, max: 24 }, rows: { min: 1, max: 12 }, key: { min: 32, max: 160 } } as const;
+
 /** `screens`: the connected screens, by what recognises each (src/screens.ts), and the touchscreens. */
 export interface ScreensReply {
   screens: Array<{

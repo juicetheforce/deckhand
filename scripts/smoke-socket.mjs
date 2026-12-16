@@ -518,6 +518,31 @@ console.log('CLI');
   check('daemon not running -> exit 3 with a hint', /not running/.test((await cli(['status'], { DECKHAND_SOCKET: path.join(TMP, 'n.sock') })).stderr));
 }
 
+console.log('a new deck, put somewhere by hand');
+{
+  const asked = [];
+  let abort = null;
+  const placed = { output: 'DP-1', place: { screen: 'S', corner: 'top-left', offset: { x: 1, y: 2 }, size: { width: 72, height: 72 } }, widthMm: 19, heightMm: 19 };
+  daemon.deps.virtual = { placeNew: (deck, signal) => new Promise((resolve) => { asked.push(deck); abort = signal; if (deck.name !== 'waits') resolve(placed); }) };
+  const c = await connect(daemon.socket);
+  const ask = (args) => c.request('virtual.placeNew', { output: 'DP-1', name: 'New', ...args });
+  const reply = await ask({ grid: { columns: 6, rows: 2, key: 72 }, texture: 'builtin:carbon-fibre' });
+  check('virtual.placeNew passes on what is asked for and answers with where it was put', JSON.stringify(reply.result) === JSON.stringify(placed) && JSON.stringify(asked[0]) === JSON.stringify({ output: 'DP-1', name: 'New', grid: { columns: 6, rows: 2, key: 72 }, background: { texture: 'builtin:carbon-fibre' } }));
+  await ask({});
+  check('…with neither, it is to be drawn out, on black', JSON.stringify(asked[1]) === JSON.stringify({ output: 'DP-1', name: 'New' }));
+  const grid = { columns: 6, rows: 2, key: 72 };
+  const bad = [{ output: '' }, { name: 5 }, { name: 'x'.repeat(201) }, { texture: 7 }, { grid: null }, { grid: {} }, { grid: 'wide' }, { grid: { ...grid, columns: 25 } }, { grid: { ...grid, rows: 13 } }, { grid: { ...grid, rows: 1.5 } }, { grid: { ...grid, key: 31 } }, { grid: { ...grid, key: 161 } }, { grid: { ...grid, key: '72' } }];
+  const codes = [];
+  for (const args of bad) codes.push((await ask(args)).error?.code);
+  check('…anything else is refused before any screen is touched', codes.every((code) => code === 'bad_request') && asked.length === 2);
+  void ask({ name: 'waits' }).catch(() => undefined);
+  await sleep(100);
+  c.close();
+  await sleep(100);
+  check('…and the one who asked going away gives it up', abort.aborted);
+  delete daemon.deps.virtual;
+}
+
 client.close();
 await daemon.stop();
 input.stop();

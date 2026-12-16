@@ -61,8 +61,9 @@ export function TemplateRows({
   screen: { width: number; height: number };
   chosen: string | null;
   onChoose: (name: string) => void;
-  onRename: (name: string, to: string) => Promise<string | null>;
-  onDelete: (name: string) => Promise<string | null>;
+  /** Absent: only to choose from, with no … menu. */
+  onRename?: (name: string, to: string) => Promise<string | null>;
+  onDelete?: (name: string) => Promise<string | null>;
 }) {
   return (
     <div className="vd-templates" data-templates="">
@@ -72,7 +73,7 @@ export function TemplateRows({
           None yet. Save one from Edit layout.
         </span>
       ) : (
-        templates.map((t) => <TemplateRow key={t.name} group={group} template={t} screen={screen} chosen={chosen !== null && chosen === t.name} onChoose={() => onChoose(t.name)} onRename={(to) => onRename(t.name, to)} onDelete={() => onDelete(t.name)} />)
+        templates.map((t) => <TemplateRow key={t.name} group={group} template={t} screen={screen} chosen={chosen !== null && chosen === t.name} onChoose={() => onChoose(t.name)} onRename={onRename && ((to) => onRename(t.name, to))} onDelete={onDelete && (() => onDelete(t.name))} />)
       )}
     </div>
   );
@@ -92,8 +93,8 @@ function TemplateRow({
   screen: { width: number; height: number };
   chosen: boolean;
   onChoose: () => void;
-  onRename: (to: string) => Promise<string | null>;
-  onDelete: () => Promise<string | null>;
+  onRename?: (to: string) => Promise<string | null>;
+  onDelete?: () => Promise<string | null>;
 }) {
   const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -111,7 +112,7 @@ function TemplateRow({
   const { width, height } = template.panel.size;
   const sub = madeForAnother(template.panel.size, screen) ? `Made for ${width} × ${height}` : `${template.panel.controls.length} ${template.panel.controls.length === 1 ? 'control' : 'controls'}`;
   const rename = async () => {
-    if (renaming === null) return;
+    if (renaming === null || !onRename) return;
     if (renaming.trim() === template.name) {
       setRenaming(null);
       return;
@@ -154,9 +155,9 @@ function TemplateRow({
         )}
         <span className="muted small">{sub}</span>
       </label>
-      <button className="vd-template-more" aria-label={`More for ${template.name}`} aria-expanded={menu} onClick={() => setMenu((m) => !m)} data-template-more="">
+      {onRename && onDelete && <button className="vd-template-more" aria-label={`More for ${template.name}`} aria-expanded={menu} onClick={() => setMenu((m) => !m)} data-template-more="">
         …
-      </button>
+      </button>}
       {menu && (
         <ul className="tab-menu vd-template-menu" role="menu">
           <li>
@@ -185,7 +186,7 @@ function TemplateRow({
           </li>
         </ul>
       )}
-      {deleting && (
+      {deleting && onDelete && (
         <div className="vd-template-delete" role="alertdialog" aria-label={`Delete ${template.name}`} data-template-delete="">
           <span>
             Delete <strong>{template.name}</strong>? Pages made from it are not changed.

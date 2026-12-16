@@ -3922,32 +3922,6 @@ body.settings-body {
   flex-shrink: 0;
 }
 
-.vd-layout .sp-row {
-  padding-left: 28px;
-}
-
-.vd-add {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-}
-
-.vd-screens {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.vd-screens li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
 .vd-sizes {
   display: flex;
   flex-direction: column;
@@ -3968,6 +3942,350 @@ body.settings-body {
 .vd-custom-result {
   align-self: flex-end;
   padding-bottom: 8px;
+}
+
+/* Add a virtual deck… and a placed deck's Remove… (AddVirtualDeck.tsx; boards 30a–30f, 34b). */
+.vd-dialog {
+  width: 520px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 16px);
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 13px;
+  background: rgba(22, 25, 44, 0.97);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  color: inherit;
+}
+
+.vd-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.vd-dialog::backdrop {
+  background: rgba(6, 7, 14, 0.62);
+}
+
+.vd-dialog-narrow {
+  width: 440px;
+}
+
+.vd-dialog-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 16px 0;
+}
+
+.vd-dialog-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #eef0fa;
+}
+
+.vd-dialog-count {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.vd-dialog-body {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+.vd-dialog-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.vd-space {
+  flex: 1;
+}
+
+.vd-says {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.vd-button {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.vd-button-go {
+  background: #5265e0;
+  border-color: #5265e0;
+  color: #fff;
+  font-weight: 600;
+}
+
+.vd-button:disabled,
+.vd-type:disabled,
+.vd-screen:disabled {
+  opacity: 0.6;
+}
+
+.vd-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vd-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.vd-mono {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.vd-types {
+  display: flex;
+  gap: 10px;
+}
+
+.vd-type {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.vd-type[aria-checked='true'] {
+  background: rgba(91, 110, 232, 0.16);
+  border-color: rgba(91, 110, 232, 0.6);
+}
+
+.vd-type-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #eef0fa;
+}
+
+.vd-type-detail {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.vd-screens {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vd-screen {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.25);
+  text-align: left;
+}
+
+.vd-screen[aria-checked='true'] {
+  background: rgba(91, 110, 232, 0.14);
+  border-color: rgba(91, 110, 232, 0.45);
+}
+
+.vd-screen-name {
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #eef0fa;
+}
+
+.vd-radio {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.4);
+}
+
+.vd-screen[aria-checked='true'] .vd-radio {
+  border-color: #8f9cf0;
+  background: radial-gradient(circle, #8f9cf0 3px, transparent 3.5px);
+}
+
+.vd-either {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.vd-either button {
+  flex: 1;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.vd-either button[aria-checked='true'] {
+  background: rgba(91, 110, 232, 0.24);
+  border-color: rgba(91, 110, 232, 0.5);
+  color: #eef0fa;
+  font-weight: 600;
+}
+
+.vd-draw-picture {
+  display: flex;
+  justify-content: center;
+  padding: 14px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.vd-numbers {
+  display: flex;
+  gap: 14px;
+}
+
+.vd-key-size {
+  flex: 1;
+}
+
+.vd-key-size .sp-slider-row {
+  height: 32px;
+}
+
+.vd-stepper {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.vd-stepper button {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 14px;
+  color: #dfe2f2;
+}
+
+.vd-stepper button:disabled {
+  opacity: 0.35;
+}
+
+.vd-stepper .vd-mono {
+  width: 34px;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #eef0fa;
+}
+
+.vd-backgrounds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  /* Two rows; more scroll. The padding is the room a chosen one's outline takes. */
+  max-height: 124px;
+  overflow-y: auto;
+  padding: 4px;
+  margin: -4px;
+  flex-shrink: 0;
+}
+
+.vd-background {
+  width: 66px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.vd-background > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vd-background button {
+  width: 58px;
+  height: 34px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.vd-background button[aria-checked='true'] {
+  outline: 2px solid #8f9cf0;
+  outline-offset: 2px;
+}
+
+.vd-background button[aria-checked='true'] + span {
+  color: #eef0fa;
+}
+
+.vd-preview {
+  height: 108px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: radial-gradient(120% 90% at 18% 8%, #3f77ad 0, transparent 58%), radial-gradient(90% 80% at 88% 92%, #7d4fa6 0, transparent 60%),
+    radial-gradient(60% 50% at 70% 20%, #2f8f8a 0, transparent 70%), linear-gradient(160deg, #1c3557, #2a2752);
+}
+
+.vd-preview-deck {
+  position: relative;
+}
+
+.vd-preview-deck > span {
+  position: absolute;
+  background: #101014;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.vd-real-size {
+  align-self: center;
+  font-weight: 600;
+  color: #eef0fa;
 }
 
 /* Play sound's file picker (SoundPicker.tsx): the icon picker's bands over a
