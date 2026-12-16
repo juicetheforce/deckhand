@@ -32,6 +32,15 @@
  *     something is drawn; anywhere else — its shadow, a corner, a background
  *     turned down to nothing — it goes to what is behind.
  *
+ * With --overlay, the surface a deck is placed with, over a screen: everything
+ * behind it dimmed ('D'), and pictures the daemon moves about on it ('S', 'A').
+ * --keyboard: it has the keyboard while it is there, for Esc. Positions are the
+ * pixels of the room other panels leave, which is what a deck's offset is
+ * measured in. Every press is followed. It exits 6 as --place does.
+ *
+ * deckhand-panel --can-place says {"ev":"can-place"} or {"ev":"unplaceable"},
+ * whether this desktop can do either, and exits.
+ *
  * stdin, from the daemon — binary frames, little-endian:
  *   u32 length (of everything after it), u8 type, then the body
  *   'K' canvas   u32 width, u32 height, u8 r, g, b: the panel's size in its
@@ -77,6 +86,16 @@
  *                exactly what it always was.
  *   'H' hold     u8 1: show nothing new until 0, so what is drawn between
  *                them — a page's background and every key — is seen at once.
+ *   'W' where    an output's name: a placed deck's surface is made there, above
+ *                what is shown; empty: it is taken down. "ready" once shown.
+ *   'D' dim      u8 r, g, b, a: the overlay's dimming, over the whole screen.
+ *   'S' sprite   u8 id (below MAX_SPRITES), u32 w, u32 h, then w × h RGBA
+ *                pixels, straight alpha: a picture for the overlay, shown by the
+ *                next 'A'. Answered "drawn".
+ *   'A' arrange  entries of u8 id, i32 x, i32 y, u32 w, u32 h: the overlay's
+ *                pictures, bottom first, each where and as large as it says (a
+ *                picture of another size is stretched); any other is not shown.
+ *                Seen at once.
  *   'P' place    a PLACE as above: moves or resizes the deck. "ready" follows
  *                when its picture has a new size, or must be drawn again.
  *   'Q' quit
@@ -98,6 +117,13 @@
  *   {"ev":"touch","contact":…,"edge":"move","x":…,"y":…}  a followed contact
  *        moved, in canvas units: at most once per frame of the touchscreen
  *   {"ev":"touch","contact":…,"edge":"up"}
+ *   {"ev":"wheel","x":…,"y":…,"notches":…}  a placed deck: the wheel turned over
+ *        it, up above 0, in canvas units
+ *   --overlay: "ready" also has "screen":[x,y,w,h], the screen on the desktop,
+ *        and "room":[w,h], the size of what is left of it, in its own units;
+ *   {"ev":"enter","dimmed":true|false,"x":…,"y":…}  the pointer came onto the
+ *        dimming (the whole screen) or the overlay (the room), in those units
+ *   {"ev":"esc"}
  *   {"ev":"tap","device":…}   pairing: the first touchscreen touched
  *   {"ev":"unplaceable"}  before exit 6: --place on a desktop that cannot
  *   {"ev":"error","message":…}  before any other non-zero exit
@@ -180,6 +206,20 @@ static const unsigned short LIGHT[101] = {
 static double scale = 1.0;
 static int origin_x, origin_y;
 
+/* ---- the placing overlay's pictures ---- */
+
+#define MAX_SPRITES 16
+static struct sprite {
+  uint32_t *px; /* premultiplied */
+  unsigned w, h;
+  /* Where it is shown, and how large; dw 0: it is not. */
+  int x, y;
+  unsigned dw, dh;
+  int fresh; /* another picture since it was last drawn */
+} sprites[MAX_SPRITES];
+static unsigned char order[MAX_SPRITES];
+static int shown_n;
+
 static unsigned char *inbuf;
 static size_t in_len, in_cap;
 
@@ -224,7 +264,15 @@ static void emit_device(const char *ev, const char *path, const char *message) {
 }
 
 static void emit_ready(void) {
-  char line[400];
+  char line[500];
+  if (place.overlay) {
+    int x, y, w, h, room_w, room_h;
+    platform_layout(&x, &y, &w, &h, &room_w, &room_h);
+    snprintf(line, sizeof line, "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%.10g,\"transform\":%d,\"surface\":\"%s\",\"screen\":[%d,%d,%d,%d],\"room\":[%d,%d]}",
+             out.name, out.width, out.height, out.scale, out.transform, out.surface_kind, x, y, w, h, room_w, room_h);
+    emit(line);
+    return;
+  }
   snprintf(line, sizeof line,
            "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%.10g,\"transform\":%d,\"surface\":\"%s\"}",
            out.name, place.on ? out.picture_w : out.width, place.on ? out.picture_h : out.height, out.scale, out.transform, out.surface_kind);
@@ -350,7 +398,7 @@ static void set_ground(uint32_t colour, uint32_t *picture, unsigned w, unsigned 
   ground_w = picture ? w : 0;
   ground_h = picture ? h : 0;
   if (place.on) clickable_stale = 1;
-  else platform_translucent(ground_see_through());
+  else if (!place.overlay) platform_translucent(ground_see_through());
 }
 
 static void fill_background(void) {
@@ -514,6 +562,12 @@ static void blank_canvas(void) {
     platform_hold(1);
     return;
   }
+  if (place.overlay) {
+    /* Clear; the daemon arranges its pictures again for the new size. */
+    ground = 0;
+    for (int i = 0; i < MAX_SPRITES; i++) sprites[i].dw = 0;
+    shown_n = 0;
+  }
   fill_background();
 }
 
@@ -589,7 +643,7 @@ static void say_contact(int id, int down, double px, double py) {
     return;
   }
   /* A move is reported only for a contact the daemon follows. */
-  if (down == 2 && (at < 0 || !contacts_down[at].followed)) return;
+  if (down == 2 && (at < 0 || !(contacts_down[at].followed || place.overlay))) return;
   if (down == 1) {
     if (at < 0 && contacts_down_n < MAX_CONTACTS) at = contacts_down_n++;
     if (at >= 0) contacts_down[at].id = id, contacts_down[at].followed = 0;
@@ -597,6 +651,106 @@ static void say_contact(int id, int down, double px, double py) {
   double x = (px - origin_x) / scale, y = (py - origin_y) / scale;
   snprintf(line, sizeof line, "{\"ev\":\"touch\",\"contact\":%d,\"edge\":\"%s\",\"x\":%.1f,\"y\":%.1f}", id, down == 2 ? "move" : "down", x, y);
   emit(line);
+}
+
+static void say_wheel(double px, double py, int notches) {
+  char line[120];
+  snprintf(line, sizeof line, "{\"ev\":\"wheel\",\"x\":%.1f,\"y\":%.1f,\"notches\":%d}", (px - origin_x) / scale, (py - origin_y) / scale, notches);
+  emit(line);
+}
+static void say_entered(int dimmed, double x, double y) {
+  char line[120];
+  snprintf(line, sizeof line, "{\"ev\":\"enter\",\"dimmed\":%s,\"x\":%.2f,\"y\":%.2f}", dimmed ? "true" : "false", x, y);
+  emit(line);
+}
+static void say_esc(void) { emit("{\"ev\":\"esc\"}"); }
+
+/* ---- the placing overlay's pictures, drawn ---- */
+
+/* A part of the overlay again: clear, then every picture on it, in order. */
+static void draw_sprites(int x0, int y0, int x1, int y1) {
+  int sw, sh, stride;
+  uint32_t *px = platform_canvas(&sw, &sh, &stride);
+  if (!px) return;
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > sw) x1 = sw;
+  if (y1 > sh) y1 = sh;
+  if (x1 <= x0 || y1 <= y0) return;
+  for (int y = y0; y < y1; y++)
+    for (int x = x0; x < x1; x++) px[(size_t)y * stride + x] = ground;
+  for (int i = 0; i < shown_n; i++) {
+    const struct sprite *s = &sprites[order[i]];
+    int left = s->x > x0 ? s->x : x0, right = s->x + (int)s->dw < x1 ? s->x + (int)s->dw : x1;
+    int top = s->y > y0 ? s->y : y0, bottom = s->y + (int)s->dh < y1 ? s->y + (int)s->dh : y1;
+    for (int y = top; y < bottom; y++) {
+      const uint32_t *row = s->px + (size_t)((uint64_t)(y - s->y) * s->h / s->dh) * s->w;
+      for (int x = left; x < right; x++) {
+        uint32_t p = row[s->dw == s->w ? (unsigned)(x - s->x) : (unsigned)((uint64_t)(x - s->x) * s->w / s->dw)];
+        uint32_t *d = &px[(size_t)y * stride + x];
+        unsigned a = p >> 24, rest = 255 - a;
+        if (a == 0) continue;
+        if (rest == 0) { *d = p; continue; }
+        uint32_t u = *d;
+        *d = argb(a + (u >> 24) * rest / 255, (p >> 16 & 0xff) + (u >> 16 & 0xff) * rest / 255, (p >> 8 & 0xff) + (u >> 8 & 0xff) * rest / 255,
+                  (p & 0xff) + (u & 0xff) * rest / 255);
+      }
+    }
+  }
+  platform_damage(x0, y0, x1 - x0, y1 - y0);
+}
+
+/* An 'S' frame: a picture, not shown until it is arranged. */
+static int take_sprite(const unsigned char *body, size_t len) {
+  uint32_t w = len >= 9 ? u32_at(body + 1) : 0, h = len >= 9 ? u32_at(body + 5) : 0;
+  if (!place.overlay || len < 9 || body[0] >= MAX_SPRITES || w < 1 || h < 1 || w > MAX_IMAGE_COORD || h > MAX_IMAGE_COORD || (size_t)w * h * 4 != len - 9) {
+    emit_error("bad sprite frame");
+    return 5;
+  }
+  uint32_t *px = malloc((size_t)w * h * 4);
+  if (!px) { emit_error("out of memory"); return 5; }
+  const unsigned char *p = body + 9;
+  for (size_t i = 0; i < (size_t)w * h; i++, p += 4) px[i] = argb(p[3], p[0] * p[3] / 255, p[1] * p[3] / 255, p[2] * p[3] / 255);
+  struct sprite *s = &sprites[body[0]];
+  free(s->px);
+  s->px = px;
+  s->w = w;
+  s->h = h;
+  s->fresh = 1;
+  emit("{\"ev\":\"drawn\"}");
+  return 0;
+}
+
+/* An 'A' frame: which pictures are shown, where, in what order. Only what changed is drawn. */
+static int arrange(const unsigned char *body, size_t len) {
+  if (!place.overlay || len % 17 || len / 17 > MAX_SPRITES) { emit_error("bad arrange frame"); return 5; }
+  struct sprite was[MAX_SPRITES];
+  memcpy(was, sprites, sizeof was);
+  int n = 0;
+  for (int i = 0; i < MAX_SPRITES; i++) sprites[i].dw = 0;
+  for (size_t at = 0; at < len; at += 17) {
+    const unsigned char *e = body + at;
+    int x = (int)u32_at(e + 1), y = (int)u32_at(e + 5);
+    uint32_t w = u32_at(e + 9), h = u32_at(e + 13);
+    if (e[0] >= MAX_SPRITES || !sprites[e[0]].px || sprites[e[0]].dw || w < 1 || h < 1 || w > MAX_IMAGE_COORD || h > MAX_IMAGE_COORD || x > MAX_IMAGE_COORD ||
+        x < -MAX_IMAGE_COORD || y > MAX_IMAGE_COORD || y < -MAX_IMAGE_COORD) {
+      emit_error("bad arrange frame");
+      return 5;
+    }
+    struct sprite *s = &sprites[e[0]];
+    s->x = x, s->y = y, s->dw = w, s->dh = h;
+    order[n++] = e[0];
+  }
+  shown_n = n;
+  for (int i = 0; i < MAX_SPRITES; i++) {
+    struct sprite *s = &sprites[i];
+    if (!s->dw && !was[i].dw) continue;
+    if (!s->fresh && s->x == was[i].x && s->y == was[i].y && s->dw == was[i].dw && s->dh == was[i].dh) continue;
+    if (was[i].dw) draw_sprites(was[i].x, was[i].y, was[i].x + (int)was[i].dw, was[i].y + (int)was[i].dh);
+    if (s->dw) draw_sprites(s->x, s->y, s->x + (int)s->dw, s->y + (int)s->dh);
+    if (s->dw) s->fresh = 0;
+  }
+  return 0;
 }
 
 /* A touchscreen Deckhand reads itself. */
@@ -710,6 +864,36 @@ static int handle_frames(void) {
         if (at >= 0) contacts_down[at].followed = 1;
         break;
       }
+      case 'W': {
+        char name[64];
+        if (!place.on || body_len >= sizeof name) { emit_error("bad where frame"); return 5; }
+        memcpy(name, body, body_len);
+        name[body_len] = 0;
+        platform_show(body_len ? name : NULL);
+        break;
+      }
+      case 'D': {
+        if (!place.overlay || body_len != 4) { emit_error("bad dim frame"); return 5; }
+        unsigned a = body[3];
+        uint32_t colour = argb(a, body[0] * a / 255, body[1] * a / 255, body[2] * a / 255);
+        if (!platform_dim(colour)) {
+          int w, h, stride;
+          platform_canvas(&w, &h, &stride);
+          ground = colour;
+          draw_sprites(0, 0, w, h);
+        }
+        break;
+      }
+      case 'S': {
+        int c = take_sprite(body, body_len);
+        if (c) return c;
+        break;
+      }
+      case 'A': {
+        int c = arrange(body, body_len);
+        if (c) return c;
+        break;
+      }
       case 'H':
         if (body_len != 1) { emit_error("bad hold frame"); return 5; }
         held = body[0] != 0;
@@ -820,11 +1004,19 @@ int main(int argc, char **argv) {
   const char *output = NULL, *dump = NULL;
   /* The idle mode shows nothing: idle.c has all of it. */
   if (argc > 1 && !strncmp(argv[1], "--idle", 6)) return idle_main(argc, argv);
+  if (argc > 1 && !strcmp(argv[1], "--can-place")) {
+    int can = platform_can_place();
+    if (can < 0) emit_error("no Wayland display");
+    else emit(can ? "{\"ev\":\"can-place\"}" : "{\"ev\":\"unplaceable\"}");
+    return can < 0 ? 4 : 0;
+  }
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--output") && i + 1 < argc) output = argv[++i];
     else if (!strcmp(argv[i], "--place") && i + 1 < argc) {
       if (parse_place(argv[++i], &place)) { fprintf(stderr, "bad place: %s\n", argv[i]); return 2; }
     }
+    else if (!strcmp(argv[i], "--overlay")) place.overlay = 1;
+    else if (!strcmp(argv[i], "--keyboard")) place.keyboard = 1;
     else if (!strcmp(argv[i], "--dump") && i + 1 < argc) dump = argv[++i];
     else if (!strcmp(argv[i], "--present-log") && i + 1 < argc) {
       present_log = fopen(argv[++i], "a");
@@ -833,13 +1025,16 @@ int main(int argc, char **argv) {
     }
     else if (!strcmp(argv[i], "--touch-test-range") && i + 1 < argc) touch_test_max = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--version")) { puts("deckhand-panel 1"); return 0; }
-    else { fprintf(stderr, "usage: deckhand-panel --output NAME [--place PLACE] [--dump FILE] [--touch-test-range MAX]\n"); return 2; }
+    else { fprintf(stderr, "usage: deckhand-panel --output NAME [--place PLACE | --overlay [--keyboard]] [--dump FILE] [--touch-test-range MAX]\n"); return 2; }
   }
-  if (!output) { fprintf(stderr, "usage: deckhand-panel --output NAME [--place PLACE] [--dump FILE] [--touch-test-range MAX]\n"); return 2; }
+  if (!output) { fprintf(stderr, "usage: deckhand-panel --output NAME [--place PLACE | --overlay [--keyboard]] [--dump FILE] [--touch-test-range MAX]\n"); return 2; }
 
   signal(SIGPIPE, SIG_IGN);
   char err[256] = "";
+  if (place.on && place.overlay) { fprintf(stderr, "--place and --overlay are two things\n"); return 2; }
   platform_on_contact(say_contact);
+  platform_on_wheel(say_wheel);
+  platform_on_overlay(say_entered, say_esc);
   int code = platform_open(output, &place, &out, err, sizeof err);
   if (code == 6) emit("{\"ev\":\"unplaceable\"}");
   else if (code) emit_error(err);
