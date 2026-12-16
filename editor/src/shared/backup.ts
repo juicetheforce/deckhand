@@ -167,7 +167,7 @@ export type ImportResult =
  * refuses rather than rotates, no second copy of identical bytes — are in
  * src/main/kept-configs.ts.
  */
-export type KeptReason = 'delete' | 'import';
+export type KeptReason = 'delete' | 'import' | 'remove';
 
 /** Enough to stop unbounded growth, not routine cleanup: these are made by hand, a handful a year. */
 export const MAX_KEPT_CONFIGS = 20;

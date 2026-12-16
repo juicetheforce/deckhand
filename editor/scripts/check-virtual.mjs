@@ -8,7 +8,8 @@
 // from outside the page: config.json on disk, the kept copy, and the helper's
 // frames.
 //
-// - Add: the screens listed, one already a deck refused; the tap, cancelled
+// - Add's touchscreen path (the dialog's other one, and no touchscreen at all, are check:add-deck's):
+//   the screens listed, one already a deck refused; the tap, cancelled
 //   and then made; the grids offered with their counts; the deck written
 //   with its pairing, a Medium default, and a first page with that grid in
 //   the active profile only.
@@ -144,12 +145,21 @@ env.DECKHAND_PKEXEC = path.join(ht, 'pkexec');
 const rules = path.join(ht, `rules/61-deckhand-touchscreens-${process.getuid()}.rules`);
 const panelAcl = () => fs.readFile(path.join(ht, 'acl/event15'), 'utf8').catch(() => '');
 const pkexecRuns = async () => (await fs.readFile(pkexecLog, 'utf8').catch(() => '')).split('\n').filter(Boolean);
-const bannerText = () => inPage(editor, 'settings', "document.querySelector('[data-vd-step=screen] .sp-banner, [data-vd-step=screen] [class*=banner]')?.textContent ?? ''");
+const bannerText = () => inPage(editor, 'settings', "document.querySelector('[data-vd-step=where] [data-vd-error]')?.textContent ?? ''");
 
 const onDisk = async () => JSON.parse(await fs.readFile(configFile, 'utf8'));
 const frames = async () => (await fs.readFile(panelLog, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
 const clickIn = (selector) => `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) throw new Error('no ' + ${JSON.stringify(selector)}); el.click(); return true; })()`;
 const exists = (editor, selector) => inPage(editor, 'settings', `document.querySelector(${JSON.stringify(selector)}) !== null`);
+/** On the dialog's first step: the touchscreen on this screen. */
+async function goOn(connector) {
+  await until(() => exists(editor, `[data-vd-type=touch]:not([disabled])`));
+  await inPage(editor, 'settings', clickIn('[data-vd-type=touch]'));
+  await until(() => exists(editor, `[data-vd-screen="${connector}"]:not([disabled])`));
+  await inPage(editor, 'settings', clickIn(`[data-vd-screen="${connector}"]`));
+  await sleep(50);
+  await inPage(editor, 'settings', clickIn('[data-vd=next]'));
+}
 /** The fake helper on a connector says what the real one would when a touchscreen is tapped. */
 async function tapOn(connector, device) {
   const sock = path.join(socks, `${connector}.sock`);
@@ -175,41 +185,39 @@ r.empty = { group: await exists(editor, '[data-settings-group=virtual-decks]'), 
 
 // ADD — the screens.
 await inPage(editor, 'settings', clickIn('[data-vd=add]'));
-await until(() => exists(editor, '[data-vd-screen=DP-4] button'));
-r.screens = await inPage(editor, 'settings', "[...document.querySelectorAll('[data-vd-screen]')].map((li) => li.dataset.vdScreen + ' ' + li.querySelector('button').textContent + ' — ' + li.querySelector('[data-vd-screen-detail]').textContent)");
+await until(() => exists(editor, '[data-vd-screen=DP-4]'));
+r.screens = await inPage(editor, 'settings', "[...document.querySelectorAll('[data-vd-screen]')].map((b) => b.dataset.vdScreen + ' ' + [...b.querySelectorAll('span')].map((s) => s.textContent).filter(Boolean).join(' '))");
 
 // The password refused: nothing is shown on the screen, nothing paired.
 await fs.writeFile(refuse, '');
 const startsRefused = (await frames()).filter((f) => f.type === 'start').length;
-await inPage(editor, 'settings', clickIn('[data-vd-screen=DP-4] button'));
+await goOn('DP-4');
 r.refused = await until(async () => /needs your password/.test(await bannerText()));
 r.refusedNoPanel = (await frames()).filter((f) => f.type === 'start').length === startsRefused;
 await fs.rm(refuse);
 
 // Cancelled: the helper is quit, and the flow closes.
-await inPage(editor, 'settings', clickIn('[data-vd-screen=DP-4] button'));
+await goOn('DP-4');
 await until(() => exists(editor, '[data-vd-step=tap]'));
 await until(async () => (await frames()).some((f) => f.type === 'T' && f.mode === 2));
 r.accessDuringTap = await panelAcl();
 await inPage(editor, 'settings', clickIn('[data-vd=cancel-tap]'));
-r.cancelled = { closed: await until(() => exists(editor, '[data-vd=add]:not([disabled])')), quit: await until(async () => (await frames()).some((f) => f.type === 'Q')) };
+r.cancelled = { closed: await until(async () => !(await exists(editor, 'dialog'))), quit: await until(async () => (await frames()).some((f) => f.type === 'Q')) };
 r.accessAfterCancel = (await until(async () => (await panelAcl()) === '')) && !(await fs.stat(rules).catch(() => null));
 
 // No tap on the screen chosen: said, and another can be chosen.
 await inPage(editor, 'settings', clickIn('[data-vd=add]'));
-await until(() => exists(editor, '[data-vd-screen=HDMI-A-1] button'));
-await inPage(editor, 'settings', clickIn('[data-vd-screen=HDMI-A-1] button'));
+await goOn('HDMI-A-1');
 r.noTouch = await until(async () => /No touch was detected on HP E243\. It may not be the screen with the touchscreen: choose another\./.test(await bannerText()), 20_000);
-r.noTouchBackToList = await exists(editor, '[data-vd-screen=DP-4] button');
+r.noTouchBackToList = await exists(editor, '[data-vd-screen=DP-4]:not([disabled])');
 r.accessAfterNoTouch = (await until(async () => (await panelAcl()) === '')) && !(await fs.stat(rules).catch(() => null));
-await inPage(editor, 'settings', clickIn('[data-vd-step=screen] .sp-button-quiet'));
-await until(() => exists(editor, '[data-vd=add]:not([disabled])'));
+await inPage(editor, 'settings', clickIn('[data-vd=cancel-add]'));
+await until(async () => !(await exists(editor, 'dialog')));
 
 // The tap, for real this time.
 const startsBefore = (await frames()).filter((f) => f.type === 'start').length;
 await inPage(editor, 'settings', clickIn('[data-vd=add]'));
-await until(() => exists(editor, '[data-vd-screen=DP-4] button'));
-await inPage(editor, 'settings', clickIn('[data-vd-screen=DP-4] button'));
+await goOn('DP-4');
 await until(async () => (await frames()).filter((f) => f.type === 'start').length > startsBefore);
 const pairFrame = (await frames()).findLast((f) => f.type === 'T');
 r.pairMode = pairFrame?.mode;
@@ -248,10 +256,12 @@ r.sizeRows = await inPage(editor, 'settings', "document.querySelectorAll('[data-
 
 // Added: the screen is not offered again.
 await inPage(editor, 'settings', clickIn('[data-vd=add]'));
-await until(() => exists(editor, '[data-vd-screen=HDMI-A-1] button'));
-r.offeredAfterAdd = await inPage(editor, 'settings', "[...document.querySelectorAll('[data-vd-screen]')].map((li) => li.dataset.vdScreen)");
-await inPage(editor, 'settings', clickIn('[data-vd-step=screen] .sp-button-quiet'));
-await until(() => exists(editor, '[data-vd=add]:not([disabled])'));
+await until(() => exists(editor, '[data-vd-screen=HDMI-A-1]'));
+await inPage(editor, 'settings', clickIn('[data-vd-type=touch]'));
+await sleep(50);
+r.offeredAfterAdd = await inPage(editor, 'settings', "[...document.querySelectorAll('[data-vd-screen]:not([disabled])')].map((b) => b.dataset.vdScreen)");
+await inPage(editor, 'settings', clickIn('[data-vd=cancel-add]'));
+await until(async () => !(await exists(editor, 'dialog')));
 
 // THE LIST.
 await until(() => exists(editor, `[data-vd-deck="${KEY}"]`));
@@ -284,9 +294,8 @@ r.rowGone = await until(async () => !(await exists(editor, `[data-vd-deck="${KEY
 
 // ADD AGAIN: its layout was kept, so no size is asked, and it says so.
 await inPage(editor, 'settings', clickIn('[data-vd=add]'));
-await until(() => exists(editor, '[data-vd-screen=DP-4] button:not([disabled])'));
 const startsAgain = (await frames()).filter((f) => f.type === 'start').length;
-await inPage(editor, 'settings', clickIn('[data-vd-screen=DP-4] button'));
+await goOn('DP-4');
 await until(async () => (await frames()).filter((f) => f.type === 'start').length > startsAgain);
 await tapOn('DP-4', `${sysfs.dev}/event15`);
 r.readded = await until(async () => (await onDisk()).decks?.[KEY]?.virtual !== undefined);
@@ -302,7 +311,7 @@ r.rulesAfterReadd = /222a/.test(await fs.readFile(rules, 'utf8').catch(() => '')
 
 check('Settings › Decks has a Virtual decks group: none yet, and Add (a touchscreen is connected)', () => assert.deepEqual(r.empty, { group: true, rows: 0, add: true }));
 check('Add lists every connected screen by name, size and resolution; the laptop\'s own is marked built-in', () =>
-  assert.deepEqual(r.screens, ['DP-4 HD Display — 10.2″ · 1920 × 720 · DP-4', 'HDMI-A-1 HP E243 — 23.8″ · 1920 × 1080 · HDMI-A-1', 'eDP-1 SHP-1515 — Built-in screen · 13.4″ · 3840 × 2400 · eDP-1']));
+  assert.deepEqual(r.screens, ['eDP-1 Built-in screen 3840 × 2400', 'DP-4 HD Display 1920 × 720', 'HDMI-A-1 HP E243 1920 × 1080']));
 check('the password refused: said, and nothing shown on the screen or paired', () => {
   assert.equal(r.refused, true);
   assert.equal(r.refusedNoPanel, true);
@@ -323,7 +332,7 @@ check('Add writes a rule for the paired touchscreen only — a file ACL for this
   assert.doesNotMatch(lines[0], /uaccess/);
   assert.match(r.accessAfterAdd, new RegExp(`^user:${process.getuid()}:r`));
 });
-check('a screen that is a virtual deck already is not offered', () => assert.deepEqual(r.offeredAfterAdd, ['HDMI-A-1', 'eDP-1']));
+check('a screen that is a virtual deck already can\'t be chosen', () => assert.deepEqual(r.offeredAfterAdd, ['eDP-1', 'HDMI-A-1']));
 check('Remove rewrites the rule without its touchscreen (none left: no rule file)', () => {
   assert.equal(r.removeRun.trim(), 'set', 'the helper run with no entries left');
   assert.equal(r.rulesAfterRemove, false);
@@ -589,18 +598,6 @@ check('…on a deck not being edited, it focuses that deck and opens its card; a
 check('a Stream Deck\'s page menu has no Change layout, and its New page no grids', () => {
   assert.equal(r.xlChangeOffered, false);
   assert.equal(r.xlPicker, false);
-});
-
-// NO TOUCHSCREEN: unplugged, and the page shown afresh — no Add, and said so.
-for (const node of ILITEK_NODES) await sysfs.unplugNode(node.event);
-await inPage(editor, 'settings', clickIn('[data-settings-nav=general]'));
-await sleep(200);
-await inPage(editor, 'settings', clickIn('[data-settings-nav=decks]'));
-r.noTouchscreen = await until(() => exists(editor, '[data-vd=look-again]'));
-r.noTouchscreenAdd = await exists(editor, '[data-vd=add]');
-check('no touchscreen connected: no Add, a note that none was found, and Look again', () => {
-  assert.equal(r.noTouchscreen, true);
-  assert.equal(r.noTouchscreenAdd, false);
 });
 
 editor.child.kill();

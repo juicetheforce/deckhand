@@ -1,6 +1,6 @@
 import { deckBox, type Frame } from './deck-place.js';
 import { geometryOfPanel } from './geometry.js';
-import { isCustomLayout } from './panel-presets.js';
+import { isCustomLayout, KEY_GAP, keysAcross as extent, largestKey } from './panel-presets.js';
 import type { PanelDef, PlaceDef } from './types.js';
 
 /**
@@ -138,19 +138,6 @@ export interface Grid {
 }
 export type Keeps = Grid | null;
 
-/** The gap Deckhand's grids are made with, as a share of a key (panel-presets.ts). */
-const GAP = 0.12 / 0.88;
-
-/** That many keys side by side, with their gaps. */
-const extent = (count: number, key: number, gap: number) => count * key + (count - 1) * Math.round(gap * key);
-
-/** The largest key whose grid fits an area. */
-function largestKey({ columns, rows, gap }: Pick<Grid, 'columns' | 'rows' | 'gap'>, area: { width: number; height: number }): number {
-  let key = 1;
-  while (extent(columns, key + 1, gap) <= area.width && extent(rows, key + 1, gap) <= area.height) key++;
-  return key;
-}
-
 const sideOf = (panel: PanelDef) => Math.min(...panel.controls.map((c) => Math.min(c.w, c.h)));
 
 export function keepsOf(panel: PanelDef): Keeps {
@@ -160,7 +147,7 @@ export function keepsOf(panel: PanelDef): Keeps {
   const along = (count: number, at: 'x' | 'y', size: 'w' | 'h') => Math.max(...panel.controls.map((c) => c[at] + c[size])) - Math.min(...panel.controls.map((c) => c[at])) - count * side;
   // Under 4 the usual gap rounds to nothing too, so nothing is learned from it.
   const gapless = side >= 4 && columns * rows > 1 && (columns > 1 ? along(columns, 'x', 'w') : along(rows, 'y', 'h')) <= 0;
-  const grid = { columns, rows, area: { ...panel.size }, gap: gapless ? 0 : GAP };
+  const grid = { columns, rows, area: { ...panel.size }, gap: gapless ? 0 : KEY_GAP };
   return { ...grid, key: largestKey(grid, grid.area) };
 }
 
@@ -275,6 +262,24 @@ export function resized(from: Box, handle: Handle, to: { x: number; y: number },
     h = area.height + pad;
   }
   return kept({ x: handle.x < 0 ? from.x + from.w - w : from.x, y: handle.y < 0 ? from.y + from.h - h : from.y, w, h }, room);
+}
+
+/**
+ * A deck drawn out from one point of the room to another: the edges near the
+ * room's go to it, and it is never smaller than one key of 32 with its padding,
+ * whichever way it was drawn.
+ */
+export function drawnOut(from: { x: number; y: number }, to: { x: number; y: number }, padding: number, room: { w: number; h: number }): Box {
+  const least = MIN_AREA + 2 * padding;
+  const along = (a: number, b: number, full: number) => {
+    const edge = (v: number) => (v <= SNAP ? 0 : full - v <= SNAP ? full : Math.round(v));
+    const [low, high] = [edge(Math.min(a, b)), edge(Math.max(a, b))];
+    const size = Math.max(least, high - low);
+    return { at: b < a ? high - size : low, size };
+  };
+  const x = along(from.x, to.x, room.w);
+  const y = along(from.y, to.y, room.h);
+  return kept({ x: x.at, y: y.at, w: x.size, h: y.size }, room);
 }
 
 /** A deck too large for a screen's room, made to fit it by its page's rule; one that fits, as it is. */

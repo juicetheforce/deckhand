@@ -294,10 +294,10 @@ await sleep(1500);
 r.leftBehind = Object.values((await onDisk()).profiles).map((p) => Object.keys(p.layouts));
 
 check('its texture in the editor: the tile as large against the deck as its screen at 125% shows it', () => assert.equal(r.texture, true, JSON.stringify(r.textureDrawn)));
-check('a placed deck\'s row: its screen and its size, and Turn off', () => assert.deepEqual(r.bar, ['Media bar', 'Built-in screen · 506 × 178', 'Turn off']));
+check('a placed deck\'s row: its screen and its size, Turn off and Remove…', () => assert.deepEqual(r.bar, ['Media bar', 'Built-in screen · 506 × 178', 'Turn off', 'Remove…']));
 check('a touchscreen\'s whose screen is missing says only that, with Tap again, Turn off and Remove…', () => assert.deepEqual(r.touch, ['Touch 10.3″', 'not connected', 'Tap again (off)', 'Turn off (off)', 'Remove…']));
 check('Reposition… is one button, beside Add a virtual deck…', () => assert.deepEqual(r.head, ['Reposition…', 'Add a virtual deck…']));
-check('…greyed out with no placed deck turned on', () => assert.deepEqual([r.noneOn, r.offRow], [true, ['Media bar', 'Built-in screen · 506 × 178', 'Turn on']]));
+check('…greyed out with no placed deck turned on', () => assert.deepEqual([r.noneOn, r.offRow], [true, ['Media bar', 'Built-in screen · 506 × 178', 'Turn on', 'Remove…']]));
 check('Reposition… brings both up to be placed', () => assert.equal(r.began, true));
 const { place } = r.after.decks[KEY].virtual;
 check('Done: the screen and the place are saved, its size larger', () => {
@@ -334,12 +334,12 @@ check('…no other deck touched, the deck on that screen, its row saying so', ()
 });
 check('Esc: nothing saved, nothing said', () => assert.deepEqual([r.afterEsc, r.escNotice], [true, null]));
 check('its screen unplugged: only "not connected", with no Turn off; Reposition… brings it up on the built-in screen', () => {
-  assert.deepEqual(r.missing, ['Media bar', 'not connected']);
+  assert.deepEqual(r.missing, ['Media bar', 'not connected', 'Remove…']);
   assert.equal(r.missingUp, true);
 });
 check('…and Done without moving it leaves it assigned to its own', () => assert.deepEqual([r.leftAlone, r.missingAfter], [true, true]));
 check('on a touchscreen that is a deck of its own: only "in use" while that is on, and shown while it is off', () => {
-  assert.deepEqual(r.inUse, ['Pads', 'in use']);
+  assert.deepEqual(r.inUse, ['Pads', 'in use', 'Remove…']);
   assert.equal(r.freed, true);
 });
 check('taken out of the config by another program: not given an empty layout back', () => assert.deepEqual(r.leftBehind, [[], []]));

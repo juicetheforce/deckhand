@@ -6,7 +6,7 @@
  */
 import type { LayerName } from '../../../src/value-controls.js';
 import type { PlaceReply } from '../../../src/control/protocol.js';
-import type { ActionDef, ButtonDef, PageBackgroundDef, PanelDef, TouchDeviceDef } from '../../../src/types.js';
+import type { ActionDef, ButtonDef, PageBackgroundDef, PanelDef, PlaceDef, TouchDeviceDef } from '../../../src/types.js';
 import type { ButtonWrite } from './bulk.js';
 import type { PairIconField } from './icons.js';
 
@@ -107,9 +107,23 @@ export type Edit =
    * and an empty page. A layout kept from an earlier pairing is used as it is.
    */
   | { kind: 'addVirtualDeck'; key: string; output: string; touch: TouchDeviceDef; profile: string; panel: PanelDef; pageName: string }
+  /**
+   * Add a virtual deck…, on any screen: a new deck where it was put
+   * (`virtual.placeNew`'s answer), listed last so it is on top, with one page in
+   * `profile`. `panel` is its grid, the default for later pages and, unless
+   * `page` (a template's layout) is given, the first page's. A later page starts
+   * black: `background` is the first one's alone.
+   */
+  | { kind: 'addPlacedDeck'; name: string; output: string; place: PlaceDef; panel: PanelDef; page?: PanelDef; background: PageBackgroundDef | null; profile: string; pageName: string }
+  /**
+   * Remove… on a deck placed on a screen: the deck, and its pages in every
+   * profile. Only with a copy of the configuration kept first
+   * (src/main/profile-delete.ts).
+   */
+  | { kind: 'removePlacedDeck'; key: string }
   /** Tap again: a new touchscreen pairing, or the connector it is now on. */
   | { kind: 'repairVirtualDeck'; key: string; output: string; touch: TouchDeviceDef }
-  /** Remove a virtual deck: only its pairing goes; its name and layouts stay, used again if the same screen is set up later. */
+  /** Remove a touchscreen deck: only its pairing goes; its name and layouts stay, used again if the same screen is set up later. */
   | { kind: 'removeVirtualDeck'; key: string }
   /**
    * Reposition…: the placed decks that were moved or resized, each where it was
@@ -248,7 +262,7 @@ export type IconChoice =
   /** Nothing chosen: removes the key, so the action's built-in default renders. */
   | { kind: 'default' };
 
-export type EditResult = { pageId?: string; profileId?: string };
+export type EditResult = { pageId?: string; profileId?: string; deckKey?: string };
 
 export type ApplyResult = { ok: true; result: EditResult } | { ok: false; error: string };
 

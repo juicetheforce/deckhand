@@ -1,5 +1,5 @@
 import net from 'node:net';
-import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, PlaceReply, ReloadResult, ScreensReply, StateSnapshot, StatusResult, SwitchResult, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
+import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, PlaceNewReply, PlaceReply, ReloadResult, ScreensReply, StateSnapshot, StatusResult, SwitchResult, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
 import type { ActionDef, ButtonDef } from '../../../src/types.js';
 import type { DaemonView, ObsForm } from '../shared/bridge.js';
 
@@ -515,6 +515,19 @@ export function pairScreen(socketPath: string, output: string, signal: AbortSign
 /** Reposition… (`virtual.place`): resolves with where each deck moved was put, once Done is clicked on a screen. */
 export function placeDecks(socketPath: string, signal: AbortSignal): Promise<PlaceReply> {
   return byHand<PlaceReply>(socketPath, 'virtual.place', {}, signal, 'Placing');
+}
+
+/** What a new deck is to be, to put it somewhere (`virtual.placeNew`): drawn out on the screen `output` is, or a grid put there. */
+export interface NewDeckAsk {
+  output: string;
+  name: string;
+  grid?: { columns: number; rows: number; key: number };
+  texture?: string;
+}
+
+/** Add a virtual deck… (`virtual.placeNew`): resolves with where the new deck was put, once Place is clicked on a screen. */
+export function placeNewDeck(socketPath: string, ask: NewDeckAsk, signal: AbortSignal): Promise<PlaceNewReply> {
+  return byHand<PlaceNewReply>(socketPath, 'virtual.placeNew', { ...ask }, signal, 'Placing');
 }
 
 /**

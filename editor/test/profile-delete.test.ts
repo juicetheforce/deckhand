@@ -1,4 +1,4 @@
-// Deleting a profile keeps the configuration first (src/main/profile-delete.ts).
+// Deleting a profile, and removing a deck placed on a screen, keep the configuration first (src/main/profile-delete.ts).
 // The order is what matters: nothing is deleted unless the copy was written,
 // and the copy holds what was there before, including edits not yet autosaved.
 
@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Config } from '../../src/types.js';
 import { applyEdit, serializeConfig } from '../src/main/config-document.js';
-import { deleteProfileKeepingACopy, type DeleteDeps } from '../src/main/profile-delete.js';
+import { deleteProfileKeepingACopy, removeDeckKeepingACopy, type DeleteDeps } from '../src/main/profile-delete.js';
 import type { ApplyResult, Edit } from '../src/shared/edits.js';
 
 let failures = 0;
@@ -129,6 +129,53 @@ await check('with no store open, nothing happens', async () => {
   const result = await deleteProfileKeepingACopy({ ...h.deps, store: null, storeError: 'config.json is broken' }, 'raid', 'Main');
   assert.deepEqual(result, { ok: false, error: 'config.json is broken' });
   assert.deepEqual(h.log, []);
+});
+
+console.log("remove a placed deck: the same");
+
+const PLACED = { output: 'DP-1', place: { screen: 'TST-0001', corner: 'top-left' as const, offset: { x: 0, y: 0 }, size: { width: 72, height: 72 } } };
+const withDecks = (h: Awaited<ReturnType<typeof harness>>) => {
+  const config = h.current();
+  config.decks = { 'deck-1': { name: 'One', virtual: PLACED }, 'deck-2': { name: 'Two', virtual: PLACED }, 'TST-0009': { virtual: { output: 'DP-2', touch: { vendor: '1', product: '2' } } }, 'DECK-A': { name: 'Mine' } };
+  for (const p of Object.values(config.profiles)) for (const key of ['deck-1', 'deck-2', 'TST-0009']) p.layouts[key] = { startPage: 'm', pages: { m: { name: 'M', buttons: {} } } };
+  // A key elsewhere that points at it is left, and fails as one for any deck that is gone.
+  config.profiles.home.layouts['DECK-A'].pages.main.buttons['1'] = { action: { type: 'virtual.power', deck: 'deck-1' } };
+  return structuredClone(config);
+};
+
+await check('the copy is written first; then the deck and its pages go, from every profile, and nothing else', async () => {
+  const h = await harness(await fs.mkdtemp(path.join(os.tmpdir(), 'dh-del-')));
+  const before = withDecks(h);
+  assert.deepEqual(await removeDeckKeepingACopy(h.deps, 'deck-1'), { ok: true });
+  assert.deepEqual(h.log, ['flush', 'apply removePlacedDeck']);
+  const [kept, ...more] = await fs.readdir(h.deps.backupDir);
+  assert.match(kept, /^before-remove-.*\.json$/);
+  assert.deepEqual(more, []);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(h.deps.backupDir, kept), 'utf8')), before);
+  delete before.decks!['deck-1'];
+  for (const p of Object.values(before.profiles)) delete p.layouts['deck-1'];
+  assert.deepEqual(h.current(), before);
+});
+
+await check('no copy, no removal: where it cannot be written, or what is unsaved cannot be', async () => {
+  for (const flushFails of [false, true]) {
+    const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'dh-del-'));
+    const h = await harness(scratch, { flushFails });
+    const before = withDecks(h);
+    if (!flushFails) await fs.writeFile(h.deps.backupDir, 'not a directory');
+    const result = await removeDeckKeepingACopy(h.deps, 'deck-1');
+    assert.equal(result.ok, false);
+    assert.match(result.ok ? '' : result.error, /^nothing was removed: your configuration could not be kept first/);
+    assert.deepEqual([h.log, h.current()], [['flush'], before]);
+  }
+});
+
+await check('only a deck placed on a screen: no other, and none that is not there, and no copy for them', async () => {
+  const h = await harness(await fs.mkdtemp(path.join(os.tmpdir(), 'dh-del-')));
+  const before = withDecks(h);
+  for (const key of ['TST-0009', 'DECK-A', 'deck-9']) assert.equal((await removeDeckKeepingACopy(h.deps, key)).ok, false, key);
+  assert.throws(() => applyEdit(structuredClone(before), { kind: 'removeVirtualDeck', key: 'deck-1' }, { homeDir: '/', randomHex: () => 'beef' }), /not a touchscreen deck/, "nor a placed one's pages left behind by the other Remove");
+  assert.deepEqual([h.log, h.current()], [[], before]);
 });
 
 console.log(failures === 0 ? '\nprofile delete: all checks passed' : `\nprofile delete: ${failures} check(s) failed`);

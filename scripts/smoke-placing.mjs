@@ -23,6 +23,10 @@
  * - a touchscreen: an ordinary screen while its own deck is off; filled by it
  *   while that is on, when nothing is placed on it and the decks placed there are
  *   not shown, and said to be so;
+ * - a new deck (Add a virtual deck…): drawn out on the screen chosen alone, or a
+ *   grid there at its size to be put on any; the answer says where, and how large
+ *   in millimetres; no deck there is touched; a grid's picture stays until its
+ *   deck is shown; given up as above, and by Cancel, nothing is left;
  * - one at a time; a deck that cannot be shown holds up no other; with none turned
  *   on, or on a desktop that cannot, it says so.
  *
@@ -600,6 +604,176 @@ check('…and is left out when it does not come', run.over === null);
 await pressDone(run);
 check('…Done as ever', same(run.over.ok?.map((d) => d.deck), ['under']), run.over);
 
+console.log('a new deck');
+power.setPower(TOUCH, true);
+await become({ [KEY]: {}, under: {} });
+await sleep(300);
+const DRAWN = { tint: 20, across: 21, down: 22, name: 23 };
+/** A new deck asked for, its overlay up; `over` is what came of it. */
+async function beginNew(asked) {
+  const from = (await frames()).length;
+  const abort = new AbortController();
+  const state = { from, abort, over: null };
+  driver.placeNew({ name: 'New', output: 'Virtual-1', ...asked }, abort.signal).then((ok) => (state.over = { ok }), (err) => (state.over = { code: err.code, message: err.message }));
+  const there = asked.grid ? own(0).deck : ID.bar;
+  await until(async () => state.over !== null || shows(await last(from, asked.output ?? 'Virtual-1'), there).length > 0);
+  await sleep(200);
+  return state;
+}
+/** The middle of Place, or Cancel, on its own bar, whose picture has 26 of shadow's room. */
+const buttonOn = async (from, o, which) => {
+  const b = shows(await last(from, o), own(0).size)[0];
+  return { x: (b.x + b.w) / DESKS[o].scale - 26 - 8 - (which === 'Place' ? 27 : 55 + 8 + 30), y: b.y / DESKS[o].scale + 26 + 21 };
+};
+const pressNew = async (run, which, o = 'Virtual-1', contact = MOUSE) => {
+  await sleep(250);
+  const p = await buttonOn(run.from, o, which);
+  await down(o, p.x, p.y, contact);
+  await up(o, contact);
+  await until(() => run.over !== null);
+};
+const overlaysGone = (from) => until(async () => { const since = (await frames()).slice(from); return since.filter((f) => f.type === 'Q').length >= since.filter((f) => f.type === 'start' && f.overlay).length; });
+const tintOn = (entries) => { const [t] = shows(entries, DRAWN.tint); return t && { x: t.x, y: t.y, w: t.w, h: t.h }; };
+
+run = await beginNew({});
+seen = await last(run.from, 'Virtual-1');
+check('to be drawn out: an overlay on the screen chosen alone, dimmed, with the keyboard, and what to do along its top', same((await frames()).slice(run.from).filter((f) => f.type === 'start').map((f) => [f.output, f.overlay, f.keyboard]), [['Virtual-1', true, true]]) && (await frames()).slice(run.from).some((f) => f.type === 'D' && f.alpha === 140) && same(seen.map((e) => e.id), [ID.bar]) && seen[0].y === 12 - 26, seen);
+check('one at a time: no other is placed or made meanwhile', (await Promise.all([driver.place(), driver.placeNew({ name: 'x', output: 'Virtual-0' }), driver.pair('Virtual-1')].map((p) => p.then(() => 'ok', (err) => err.code)))).every((code) => ['busy', 'not_found'].includes(code)));
+await down('Virtual-1', 300, 300);
+await move('Virtual-1', 302, 301);
+await up('Virtual-1');
+check('a click draws nothing', same((await last(run.from, 'Virtual-1')).map((e) => e.id), [ID.bar]));
+await down('Virtual-1', THERE.x + 100, THERE.y + 50);
+await move('Virtual-1', THERE.x - 300, THERE.y - 250);
+await sleep(250);
+seen = await last(run.from, 'Virtual-1');
+check('dragged, from over a deck that is there and up to the left: the rectangle between, its edges dashed, its size said, no handles yet', same(tintOn(seen), { x: 400, y: 150, w: 400, h: 300 }) && shows(seen, DRAWN.across).length === 2 && shows(seen, DRAWN.down).length === 2 && shows(seen, own(0).size).length === 1 && shows(seen, 'handle').length === 0 && shows(seen, 'bar').length === 1, seen);
+check('…that deck untouched, its surface still its own', !(await frames()).slice(run.from).some((f) => f.type === 'W' || f.type === 'P') && sessions.size === 2);
+await move('Virtual-1', 5, 9);
+check('near the screen\'s edges it goes to them, and they are named', same(tintOn(await last(run.from, 'Virtual-1')), { x: 0, y: 0, w: 800, h: 450 }) && shows(await last(run.from, 'Virtual-1'), 'across').length === 1 && shows(await last(run.from, 'Virtual-1'), 'screenEdge').length === 2 - (await last(run.from, 'Virtual-1')).filter((e) => e.id === ID.taskbar).length, await last(run.from, 'Virtual-1'));
+await move('Virtual-1', 400, 150);
+await up('Virtual-1');
+await sleep(250);
+seen = await last(run.from, 'Virtual-1');
+check('let go: outlined with its eight handles, its name on it, and a bar of its own in place of what to do', shows(seen, 'handle').length === 8 && shows(seen, DRAWN.name).length === 1 && shows(seen, DRAWN.across).length === 0 && shows(seen, 'bar').length === 0 && shows(seen, own(0).size).length === 1, seen.map((e) => e.id));
+await down('Virtual-1', 800, 450);
+await move('Virtual-1', 1000, 500);
+await up('Virtual-1');
+check('a handle changes one side and the other freely', same(tintOn(await last(run.from, 'Virtual-1')), { x: 400, y: 150, w: 600, h: 350 }), tintOn(await last(run.from, 'Virtual-1')));
+await down('Virtual-1', 700, 320);
+await move('Virtual-1', 750, 3000);
+await up('Virtual-1');
+check('dragged by its middle it moves, clear of the taskbar', same(tintOn(await last(run.from, 'Virtual-1')), { x: 450, y: 700, w: 600, h: 350 }), tintOn(await last(run.from, 'Virtual-1')));
+{
+  const p = await buttonOn(run.from, 'Virtual-1', 'Place');
+  await down('Virtual-1', p.x, p.y);
+  await move('Virtual-1', p.x, p.y + 200);
+  await up('Virtual-1');
+  check('Place pressed and let go elsewhere is not Place, and a press on the bar beside it takes nothing', run.over === null && (await (async () => { await down('Virtual-1', p.x - 160, p.y); await move('Virtual-1', p.x - 60, p.y - 90); await up('Virtual-1'); return same(tintOn(await last(run.from, 'Virtual-1')), { x: 450, y: 700, w: 600, h: 350 }); })()));
+}
+await pressNew(run, 'Place');
+check('Place answers with where it is, its page\'s area and how large that is', same(run.over.ok?.place, { screen: B, corner: 'bottom-left', offset: { x: 450, y: 0 }, size: { width: 576, height: 326 }, screenName: 'Screen B' }) && run.over.ok.output === 'Virtual-1' && Math.abs(run.over.ok.widthMm - 576 * (296 / 1080)) < 0.5 && Math.abs(run.over.ok.heightMm - 326 * (296 / 1080)) < 0.5, run.over);
+check('…the overlay gone at once, with no surface made for any deck', (await overlaysGone(run.from)) && !(await frames()).slice(run.from).some((f) => f.type === 'W') && sessions.size === 2);
+
+run = await beginNew({ name: 'A name far too long to be shown over a deck as small as this one is' });
+await down('Virtual-1', 1900, 1045);
+await move('Virtual-1', 1880, 1035);
+await up('Virtual-1');
+await sleep(200);
+seen = await last(run.from, 'Virtual-1');
+check('drawn very small, it is one key of 32 with its padding, on the screen; a name with no room is left out', same(tintOn(seen), { x: 1900 - 56, y: 1050 - 56, w: 56, h: 56 }) && shows(seen, DRAWN.name).length === 0, tintOn(seen));
+await pressNew(run, 'Cancel');
+check('Cancel: given up, the overlay gone', run.over.code === 'cancelled' && (await overlaysGone(run.from)), run.over);
+
+console.log('…by finger');
+run = await beginNew({});
+await down('Virtual-1', 300, 300, FINGER);
+await move('Virtual-1', 306, 300, FINGER);
+check('a finger that has hardly moved draws nothing', tintOn(await last(run.from, 'Virtual-1')) === undefined);
+await down('Virtual-1', 900, 900, FINGER + 1);
+await move('Virtual-1', 700, 560, FINGER);
+await up('Virtual-1', FINGER + 1);
+await up('Virtual-1', FINGER);
+await down('Virtual-1', 700 + 14, 560 + 14, FINGER);
+await move('Virtual-1', 814, 614, FINGER);
+await up('Virtual-1', FINGER);
+check('it draws, a second one meanwhile does nothing, and it has its own reach of a handle', same(tintOn(await last(run.from, 'Virtual-1')), { x: 300, y: 300, w: 500, h: 300 }), tintOn(await last(run.from, 'Virtual-1')));
+check('…and no bar with Done comes up for it', shows(await last(run.from, 'Virtual-1'), 'bar').length === 0);
+await pressNew(run, 'Place', 'Virtual-1', FINGER);
+check('…Place', run.over.ok?.place.size.width === 476, run.over);
+
+console.log('…a grid');
+const GRID = { columns: 6, rows: 2, key: 72 };
+run = await beginNew({ output: 'Virtual-0', grid: GRID, background: { texture: 'builtin:brushed-aluminium' } });
+seen = await last(run.from, 'Virtual-0');
+check('there at its size, bottom right and clear of the taskbar, with its handles and its bar; every screen that is free has an overlay', same(deckOn(seen, 1.25), HOME) && shows(seen, 'handle').length === 8 && shows(seen, own(0).size).length === 1 && shows(seen, 'bar').length === 0 && same((await frames()).slice(run.from).filter((f) => f.type === 'start').map((f) => [f.output, f.keyboard]).sort(), [['Virtual-0', true], ['Virtual-1', false]]), seen);
+check('…drawn at that screen\'s pixels, its background between the keys and the keys plain', (await frames()).slice(run.from).some((f) => f.type === 'S' && f.id === own(0).deck && f.w === 705 && f.h === 295 && f.middle[0] > 130 && f.middle[3] === 255), (await frames()).slice(run.from).filter((f) => f.type === 'S' && f.id === own(0).deck).map((f) => [f.w, f.h, f.middle]));
+await down('Virtual-0', HOME.x + 48, HOME.y + 48);
+await move('Virtual-0', 1536 + 600, 400);
+await up('Virtual-0');
+await sleep(250);
+check('carried to another screen, its bar with it', same(deckOn(await last(run.from, 'Virtual-1'), 1), { x: 552, y: 352, w: 506, h: 178 }) && shows(await last(run.from, 'Virtual-1'), own(0).size).length === 1 && (await last(run.from, 'Virtual-0')).length === 0, await last(run.from, 'Virtual-0'));
+await down('Virtual-1', 552 + 506, 352 + 178);
+await move('Virtual-1', 552 + 506 + 180, 352 + 178 + 20);
+await up('Virtual-1');
+await sleep(250);
+const larger = deckOn(await last(run.from, 'Virtual-1'), 1);
+check('a handle changes the size of its keys, not how many: 6 × 2 of 99', larger.w === 6 * 99 + 5 * 13 + 24 && larger.h === 2 * 99 + 13 + 24, larger);
+at = (await frames()).length;
+await pressNew(run, 'Place');
+const newPlace = run.over.ok?.place;
+check('Place answers with where it is', newPlace?.screen === B && same(newPlace.size, { width: larger.w - 24, height: larger.h - 24 }), run.over);
+await sleep(500);
+let after = (await frames()).slice(at);
+check('its picture stays, alone, until its deck is there', !after.some((f) => f.type === 'Q') && after.filter((f) => f.type === 'D').every((f) => f.alpha === 0) && same(after.filter((f) => f.type === 'A' && f.of === 'Virtual-1').at(-1).entries.map((e) => e.id), [own(0).deck]), after.map((f) => f.type).join(' '));
+at = (await frames()).length;
+void become({ [KEY]: {}, under: {}, made: { output: run.over.ok.output, place: newPlace } });
+await until(() => sessions.has('made'));
+await overlaysGone(run.from);
+after = (await frames()).slice(at);
+const madeBy = after.find((f) => f.type === 'start' && f.place)?.pid;
+check('…and only then do the overlays go', after.findIndex((f) => f.type === 'H' && f.on === false && f.by === madeBy) >= 0 && after.findIndex((f) => f.type === 'H' && f.on === false) < after.findIndex((f) => f.type === 'Q') && madeBy !== undefined && shownOn('made') === 'Virtual-1', after.map((f) => f.type).join(' '));
+await become({ [KEY]: {}, under: {} });
+run = await beginNew({ grid: GRID });
+at = (await frames()).length;
+await pressNew(run, 'Place');
+const from0 = Date.now();
+check('one never saved: the overlays go all the same', run.over.ok !== undefined && (await overlaysGone(run.from)) && Date.now() - from0 < 3500 && sessions.size === 2, Date.now() - from0);
+await sleep(300);
+run = await beginNew({ output: 'Virtual-0', grid: { columns: 24, rows: 12, key: 160 } });
+seen = deckOn(await last(run.from, 'Virtual-0'), 1.25);
+check('larger than its screen: the largest keys that fit, all of it on the screen', seen && seen.x >= 0 && seen.y >= 0 && seen.x + seen.w <= 1536 && seen.y + seen.h <= 820 && seen.w > 1300, seen);
+check('…its bar over it, where a press is the bar\'s', (await (async () => { const p = await buttonOn(run.from, 'Virtual-0', 'Place'); return p.y > 0 && p.y < 820; })()));
+await pressNew(run, 'Cancel', 'Virtual-0');
+check('…Cancel', run.over.code === 'cancelled', run.over);
+
+console.log('…given up');
+for (const [name, how, then] of [
+  ['Esc', () => tell('Virtual-1', { ev: 'esc' })],
+  ['the one who asked gone', (r) => r.abort.abort()],
+  ['the session locked', () => logind.lock(true), () => logind.lock(false)],
+  ['the screen gone, or another size', () => tell('Virtual-1', { ev: 'output-lost' })],
+]) {
+  for (const grid of [undefined, GRID]) {
+    run = await beginNew({ grid });
+    await how(run);
+    const ended = await until(() => run.over !== null);
+    const gone = await overlaysGone(run.from);
+    then?.();
+    await sleep(250);
+    const from1 = (await frames()).slice(run.from);
+    check(`${name}, ${grid ? 'a grid' : 'one to be drawn out'}: cancelled, nothing left on any screen, no deck touched`, ended && run.over.code === 'cancelled' && gone && from1.filter((f) => f.type === 'A').at(-1).entries.length === 0 && !from1.some((f) => f.type === 'W') && sessions.size === 2, [run.over, from1.filter((f) => f.type === 'A').at(-1)]);
+  }
+}
+check('a screen in use, or not there', same(await Promise.all(['Virtual-2', 'DP-7'].map((output) => driver.placeNew({ name: 'x', output }).then(() => 'ok', (err) => err.code))), ['not_found', 'not_found']));
+await onDesks({ ...DESKS, 'Virtual-1': { off: true } });
+{
+  const from1 = (await frames()).length;
+  const code = await driver.placeNew({ name: 'x', output: 'Virtual-1', grid: GRID }).then(() => 'ok', (err) => err.code);
+  check('a screen turned off in the desktop\'s settings: it says so, and no other is left dimmed', code === 'action_failed' && (await until(async () => (await frames()).slice(from1).filter((f) => f.type === 'Q').length === 1)), [code, (await frames()).slice(from1).map((f) => f.type + (f.output ?? ''))]);
+}
+await onDesks(DESKS);
+
 console.log('refused');
 await become({ [KEY]: {} });
 power.setPower(KEY, false);
@@ -611,6 +785,7 @@ check('this desktop can place one', (await driver.canPlace()) === true);
 await useHelper(`FAKE_PANEL_FAIL=unplaceable ${FAKE}`);
 config = validateConfig(configOf({ [KEY]: {} }));
 check('a desktop that cannot', await createVirtualDriver(() => config).place().then(() => false, (err) => err.code === 'unplaceable'));
+check('…nor make one', await createVirtualDriver(() => config).placeNew({ name: 'x', output: 'Virtual-1' }).then(() => false, (err) => err.code === 'unplaceable'));
 check('…and it is said to be one', (await createVirtualDriver(() => config).canPlace()) === false);
 
 for (const s of sessions.values()) await s.close();

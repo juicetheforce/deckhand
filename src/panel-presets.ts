@@ -25,8 +25,9 @@ export const PRESET_SIZES: ReadonlyArray<Exclude<PanelSize, 'custom'>> = ['small
 /** The key pitch of each size: millimetres when the screen's size is plausible, else pixels. */
 const PITCH_MM: Record<Exclude<PanelSize, 'custom'>, number> = { small: 23, medium: 30, large: 45 };
 const PITCH_PX: Record<Exclude<PanelSize, 'custom'>, number> = { small: 180, medium: 240, large: 360 };
-/** The gap between keys, as a share of the pitch. */
+/** The gap between keys, as a share of the pitch, and of a key. */
 const GAP = 0.12;
+export const KEY_GAP = GAP / (1 - GAP);
 /** Custom's limits, along the short side and the long: past them a key on the 10.3" panel is under 5 mm. */
 export const MAX_CUSTOM_ROWS = 12;
 export const MAX_CUSTOM_COLUMNS = 24;
@@ -38,6 +39,37 @@ export interface ScreenSize {
   /** Its physical size from the EDID, when it has one (0 or absent when not). */
   widthMm?: number;
   heightMm?: number;
+  /**
+   * The page's area of a deck placed on a screen, not a screen: the deck's
+   * padding is round it already, so a grid goes edge to edge, with no margin of its own.
+   */
+  tight?: boolean;
+}
+
+/** That many keys side by side, with their gaps (a share of a key). */
+export const keysAcross = (count: number, key: number, gap = KEY_GAP): number => count * key + (count - 1) * Math.round(gap * key);
+
+/** The largest key whose grid fits an area, edge to edge the way that is tighter. */
+export function largestKey({ columns, rows, gap = KEY_GAP }: { columns: number; rows: number; gap?: number }, area: { width: number; height: number }): number {
+  let key = 1;
+  while (keysAcross(columns, key + 1, gap) <= area.width && keysAcross(rows, key + 1, gap) <= area.height) key++;
+  return key;
+}
+
+/** The area a grid of keys this large takes, edge to edge. */
+export const gridArea = (columns: number, rows: number, key: number): { width: number; height: number } => ({ width: keysAcross(columns, key), height: keysAcross(rows, key) });
+
+/** A grid of so many columns and rows in an area: the largest square keys that fit, centred. */
+export function gridIn(columns: number, rows: number, size: { width: number; height: number }, preset: PanelSize = 'custom'): Panel {
+  const key = largestKey({ columns, rows }, size);
+  const pitch = key + Math.round(KEY_GAP * key);
+  const left = Math.max(0, Math.round((size.width - keysAcross(columns, key)) / 2));
+  const top = Math.max(0, Math.round((size.height - keysAcross(rows, key)) / 2));
+  return {
+    size: { width: size.width, height: size.height },
+    controls: Array.from({ length: columns * rows }, (_, i) => ({ id: `k${i + 1}`, x: left + (i % columns) * pitch, y: top + Math.floor(i / columns) * pitch, w: key, h: key })),
+    preset,
+  };
 }
 
 export interface PanelControl {
@@ -109,24 +141,30 @@ export function gridFor(screen: ScreenSize, size: PanelSize, custom?: { rows: nu
   const short = Math.min(screen.width, screen.height);
   const long = Math.max(screen.width, screen.height);
   const perMm = pxPerMm(screen);
+  // Edge to edge, the last key has no gap after it, so that much more fits.
+  const over = screen.tight ? GAP : 0;
   let rows: number;
   let pitch: number;
   let columns: number;
   if (size === 'custom') {
     rows = Math.min(MAX_CUSTOM_ROWS, Math.max(1, Math.floor(custom?.rows ?? 1)));
-    pitch = short / rows;
+    pitch = short / (rows - over);
     if (custom?.columns !== undefined) {
       const wanted = Math.min(MAX_CUSTOM_COLUMNS, Math.max(1, Math.floor(custom.columns)));
-      pitch = Math.min(pitch, long / wanted);
+      pitch = Math.min(pitch, long / (wanted - over));
       columns = wanted;
     } else {
-      columns = Math.max(1, Math.floor(long / pitch + 1e-9));
+      columns = Math.max(1, Math.floor(long / pitch + over + 1e-9));
     }
   } else {
     const pitchPx = perMm === null ? PITCH_PX[size] : PITCH_MM[size] * perMm;
-    rows = Math.max(1, Math.round(short / pitchPx));
-    pitch = short / rows;
-    columns = Math.max(1, Math.floor(long / pitch + 1e-9));
+    rows = Math.max(1, Math.round(short / pitchPx + over));
+    pitch = short / (rows - over);
+    columns = Math.max(1, Math.floor(long / pitch + over + 1e-9));
+  }
+  if (screen.tight) {
+    const keyPx = largestKey({ columns, rows }, { width: long, height: short });
+    return { rows, columns, pitch: keyPx + Math.round(KEY_GAP * keyPx), keyPx, keyMm: perMm === null ? null : keyPx / perMm };
   }
   const keyPx = Math.round(pitch * (1 - GAP));
   const keyMm = perMm === null ? null : keyPx / perMm;
@@ -144,6 +182,7 @@ export function makePanel(screen: ScreenSize, size: PanelSize, custom?: { rows: 
   const portrait = screen.height > screen.width;
   const across = portrait ? grid.rows : grid.columns;
   const down = portrait ? grid.columns : grid.rows;
+  if (screen.tight) return gridIn(across, down, screen, size);
   const left = (screen.width - across * grid.pitch) / 2;
   const top = (screen.height - down * grid.pitch) / 2;
   const inset = (grid.pitch - grid.keyPx) / 2;

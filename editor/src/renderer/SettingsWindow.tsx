@@ -5,7 +5,7 @@ import { BUILTIN_ICON_SIZE, DEFAULTS, DIM_TO, fontFamily, LABEL_SIZE } from '../
 import type { Appearance, SystemFonts } from '../shared/bridge.js';
 import { ColourPicker } from './ColourPicker.js';
 import type { DiscordStatus, ObsStatus, TwitchStatus, VtsStatus } from '../../../src/control/protocol.js';
-import { RESTORED_FOLDER, type ExportResult, type ImportChoice, type ImportIcon, type ImportResult, type ImportReview, type KeptConfig, type KeptConfigList } from '../shared/backup.js';
+import { RESTORED_FOLDER, type ExportResult, type ImportChoice, type ImportIcon, type ImportResult, type ImportReview, type KeptConfig, type KeptConfigList, type KeptReason } from '../shared/backup.js';
 import type { SettingsSection, SleepSettings } from '../shared/bridge.js';
 import type { SleepSettingsPatch } from '../shared/edits.js';
 import { ACCENTS, type AccentName, type AppSettings, type DeckOption } from '../shared/settings.js';
@@ -521,6 +521,8 @@ function IdleSelect({ id, label, value, disabled, onChange }: { id: string; labe
   );
 }
 
+const KEPT_WHY: Record<KeptReason, string> = { delete: 'Before deleting a profile', import: 'Before import', remove: 'Before removing a deck' };
+
 /**
  * Backups: export, import, and the kept configurations. Export with icons is
  * the default, and is not remembered: a config-only restore onto a fresh
@@ -718,7 +720,7 @@ function KeptConfigs({
                 <div className="sp-kept">
                   <div className="kept-what">
                     <span className="kept-title">
-                      {entry.reason === 'delete' ? 'Before deleting a profile' : 'Before import'} <span className="kept-when">· {when(entry.keptAt)}</span>
+                      {KEPT_WHY[entry.reason]} <span className="kept-when">· {when(entry.keptAt)}</span>
                     </span>
                     <span className="kept-sub">{describeKept(entry)}</span>
                   </div>

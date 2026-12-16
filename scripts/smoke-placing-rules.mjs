@@ -9,9 +9,9 @@
 import path from 'node:path';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const { against, areaFor, boxOf, deskAt, fingerReach, HANDLE_REACH, HANDLES, inRoomOf, keepsOf, kept, KEY_SIDE, MIN_AREA, moved, onDesktop, pick, placeFrom, relisted, remakeGrid, resized, roomStart, shrunk } = await import(path.join(REPO, 'dist/placing.js'));
+const { against, areaFor, boxOf, deskAt, drawnOut, fingerReach, HANDLE_REACH, HANDLES, inRoomOf, keepsOf, kept, KEY_SIDE, MIN_AREA, moved, onDesktop, pick, placeFrom, relisted, remakeGrid, resized, roomStart, shrunk } = await import(path.join(REPO, 'dist/placing.js'));
 const { frameOf } = await import(path.join(REPO, 'dist/deck-place.js'));
-const { makePanel } = await import(path.join(REPO, 'dist/panel-presets.js'));
+const { gridArea, gridFor, gridIn, makePanel } = await import(path.join(REPO, 'dist/panel-presets.js'));
 
 let failures = 0;
 const check = (name, ok, detail = '') => {
@@ -151,6 +151,38 @@ console.log('the order they are listed in');
   check('put down over none, or over one listed before: as it was', same(order(['a']), ['abc', '']) && same(order(['c'], ['a', 'c']), ['abc', '']));
   check('over one listed after: last', same(order(['a'], ['a', 'b']), ['bca', 'a']));
   check('two over each other: the one put down last is on top, whichever it is', same(order(['a', 'b'], ['a', 'b']), ['cab', 'ab']) && same(order(['b', 'a'], ['a', 'b']), ['bca', 'a']));
+}
+
+console.log('drawn out');
+{
+  const room = { w: 1920, h: 1050 };
+  const drawn = (x0, y0, x1, y1) => drawnOut({ x: x0, y: y0 }, { x: x1, y: y1 }, 12, room);
+  const box = (x, y, w, h) => ({ x, y, w, h });
+  check('the rectangle between two points, whichever way it is drawn', [[200, 300, 700, 600], [700, 600, 200, 300], [700, 300, 200, 600]].every((p) => same(drawn(...p), box(200, 300, 500, 300))));
+  check('near an edge, or past it, it ends there', same(drawn(10, 400, 1911, 900), box(0, 400, 1920, 500)) && same(drawn(500, 500, 4000, -300), box(500, 0, 1420, 500)) && same(drawn(13, 13, 500, 500), box(13, 13, 487, 487)));
+  check('never under one key of 32 with its padding, growing the way it was drawn', same(drawn(500, 500, 510, 490), box(500, 500 - 56, 56, 56)) && same(drawn(1915, 1048, 1918, 1049), box(1864, 994, 56, 56)));
+}
+
+console.log('a grid in a deck\'s own area');
+{
+  check('6 × 2 of 72 takes 482 × 154, edge to edge', same(gridArea(6, 2, 72), { width: 482, height: 154 }) && same(gridIn(6, 2, gridArea(6, 2, 72)).controls, grid(6, 2).controls));
+  const area = (width, height, mm) => ({ width, height, widthMm: width * mm, heightMm: height * mm, tight: true });
+  const edges = (panel) => { const far = (at, size) => Math.max(...panel.controls.map((c) => c[at] + c[size])); const near = (at) => Math.min(...panel.controls.map((c) => c[at])); return [near('x'), near('y'), panel.size.width - far('x', 'w'), panel.size.height - far('y', 'h')]; };
+  const wrong = [];
+  for (const [w, h] of [[482, 154], [600, 300], [154, 482], [1412, 666], [32, 32], [900, 70], [333, 777]])
+    for (const mm of [0.27, 0.127, 0.17])
+      for (const size of ['small', 'medium', 'large']) {
+        const a = area(w, h, mm);
+        const panel = makePanel(a, size);
+        const g = gridFor(a, size);
+        const [left, top, right, bottom] = edges(panel);
+        // Against its edges one way at least, to what one more pixel of key would take; centred the other; square, inside, and as many as it says.
+        const slack = Math.max(g.rows, g.columns) * 1.2;
+        if (Math.min(left + right, top + bottom) > slack || Math.abs(left - right) > 1 || Math.abs(top - bottom) > 1 || [left, top, right, bottom].some((v) => v < 0) || panel.controls.length !== g.rows * g.columns || panel.controls.some((c) => c.w !== c.h || c.w !== g.keyPx)) wrong.push([w, h, mm, size, edges(panel), g]);
+        if (!same(remakeGrid(remakeGrid(panel, { width: w * 2, height: h * 2 }), panel.size).controls, panel.controls)) wrong.push(['resized and back', w, h, mm, size]);
+      }
+  check('every size, in areas of every shape: edge to edge the tighter way, square keys, and a resize and back changes nothing', wrong.length === 0, wrong.slice(0, 3));
+  check('a screen a deck fills is laid out as it always was, with its margin', same(makePanel({ width: 1920, height: 720, widthMm: 243, heightMm: 91 }, 'medium').controls[0], { id: 'k1', x: 15, y: 15, w: 211, h: 211 }), makePanel({ width: 1920, height: 720, widthMm: 243, heightMm: 91 }, 'medium').controls[0]);
 }
 
 console.log('kept on the screen');

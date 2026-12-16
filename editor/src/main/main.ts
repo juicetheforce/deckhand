@@ -13,12 +13,12 @@ import { parseCombo } from '../../../src/keymap.js';
 import type { DiscordList, ObsList, TwitchList, VtsList } from '../../../src/control/protocol.js';
 import type { ActionDef, ButtonDef } from '../../../src/types.js';
 import type { Appearance, DaemonResult, DeleteProfileResult, EditorSnapshot, IconFolderResult, IconSearchResult, ObsForm, ObsSaveResult, SleepSettings, SettingsSection, StoreView, WindowState } from '../shared/bridge.js';
-import { MAX_SHOWN_DECKS, type VirtualDeckRow, VirtualDecksView } from '../shared/bridge.js';
+import { MAX_SHOWN_DECKS, type NewDeckAt, type VirtualDeckRow, VirtualDecksView } from '../shared/bridge.js';
 import { MAX_DECK_POSITIONS, readPositions, validPosition, validSerial, withPosition, type DeckPosition } from '../shared/deck-positions.js';
 import { cleanGridChoice, readGridChoices, withGridChoice } from '../shared/grid-choice.js';
 import { cleanGuides } from '../shared/layout-arrange.js';
 import { IMPORT_LIMITS, MAX_KEPT_CONFIGS, type ExportResult, type ImportChoice, type ImportResult, type KeptConfigList } from '../shared/backup.js';
-import { deleteProfileKeepingACopy } from './profile-delete.js';
+import { deleteProfileKeepingACopy, removeDeckKeepingACopy, type DeleteDeps } from './profile-delete.js';
 import { deleteKeptConfig, keepConfigCopy, keptConfigPath, listKeptConfigs } from './kept-configs.js';
 import type { AppearancePatch, ApplyResult, ButtonLocation, Edit, IconChoice, SleepSettingsPatch } from '../shared/edits.js';
 import { systemFonts } from './fonts.js';
@@ -26,9 +26,9 @@ import { BUILTIN_FOLDER, BUILTIN_PREFIX, iconUrl, isPairIconField, type PairIcon
 import { LAYERS, type LayerName } from '../../../src/value-controls.js';
 import { cleanSettingsPatch, deckOptions, DEFAULT_SETTINGS, readSettings, type AppSettings, type DeckOption } from '../shared/settings.js';
 import { ConfigStore } from './config-store.js';
-import { DaemonClient, DaemonError, pairScreen, placeDecks } from './daemon-client.js';
+import { DaemonClient, DaemonError, pairScreen, placeDecks, placeNewDeck, type NewDeckAsk } from './daemon-client.js';
 import type { ScreenSize } from '../../../src/panel-presets.js';
-import type { DeckDef, LayoutDef } from '../../../src/types.js';
+import type { Config, DeckDef, LayoutDef } from '../../../src/types.js';
 import { deckBox, frameOf } from '../../../src/deck-place.js';
 import { buildExport, suggestedExportName, writeExport } from './export-bundle.js';
 import { planImport, readImport, writePlannedIcons, type ImportPlan } from './import-bundle.js';
@@ -46,7 +46,7 @@ import { createTray, deadTray, type LauncherTray } from './tray.js';
 import { Bookmarks, Preferences } from './preferences.js';
 import { handleIconScheme, registerIconScheme } from './icon-protocol.js';
 import { findSystemShortcut } from './system-shortcuts.js';
-import { defaultPanelOf } from '../../../src/panel-presets.js';
+import { defaultPanelOf, mmPerUnit } from '../../../src/panel-presets.js';
 import { AccessError, entriesOf, grantForPairing, setAccess, type PairingAccess } from './touch-access.js';
 
 // Electron's state (cache, local storage, lock files) goes in the state
@@ -196,13 +196,20 @@ function virtualDecksView(): VirtualDecksView {
       touch: status?.touch ?? null,
       paired: deck.virtual.touch !== undefined,
       ...rowPlace(deck.virtual, status?.screenName),
+      ...pagesAndKeys(config, key),
     }];
   });
   const activeLayouts = active ? (config?.profiles[active.id]?.layouts ?? {}) : {};
   // A layout with a panel anywhere — the layout's, before pages had their own, or a page's — for a screen no longer a virtual deck.
   const kept = (layout: LayoutDef) => layout.panel !== undefined || Object.values(layout.pages).some((page) => page.panel !== undefined);
   const keptLayouts = Object.entries(activeLayouts).flatMap(([key, layout]) => (kept(layout) && !config?.decks?.[key]?.virtual ? [key] : []));
-  return { decks, keptLayouts, activeProfile: active ? { id: active.id, name: active.name ?? active.id } : null };
+  return { decks, textures: config?.textures ?? [], templates: config?.templates ?? [], keptLayouts, activeProfile: active ? { id: active.id, name: active.name ?? active.id } : null };
+}
+
+/** How many pages a deck has, and keys with something on them, in every profile. */
+function pagesAndKeys(config: Config, key: string): Pick<VirtualDeckRow, 'pages' | 'keys'> {
+  const pages = Object.values(config.profiles).flatMap((profile) => Object.values(profile.layouts[key]?.pages ?? {}));
+  return { pages: pages.length, keys: pages.flatMap((page) => Object.values(page.buttons)).filter((button) => Object.keys(button).length > 0).length };
 }
 
 /** Where a deck is, for its row: a placed one's screen and its outside, shadow left out; a touchscreen's own size. */
@@ -232,9 +239,11 @@ let pairing: AbortController | null = null;
  * touchscreen tapped) or the pairing is given up (nothing written).
  */
 let access: PairingAccess | null = null;
-/** The decks being placed, from Settings › Decks' Reposition…. */
+/** The decks being placed, from Settings › Decks' Reposition…, or a new one, from Add a virtual deck…. */
 let placing: AbortController | null = null;
-/** The only edits Settings › Decks may make. */
+/** What deleting with a copy kept first needs (profile-delete.ts). */
+const deleteDeps = (): DeleteDeps => ({ store, storeError, backupDir: BACKUP_DIR, configPath: CONFIG_PATH, keptPath: (file) => keptConfigPath(BACKUP_DIR, file), tildePath });
+/** The only edits Settings › Decks may make by themselves. */
 const VIRTUAL_DECK_EDITS = new Set(['addVirtualDeck', 'repairVirtualDeck', 'removeVirtualDeck']);
 
 /**
@@ -919,7 +928,7 @@ function registerIpc(): void {
   });
   // --- Virtual decks (Settings › Decks) ---
   ipcMain.handle('virtualDecks', (event) => {
-    if (!fromSettingsWindow(event)) return { decks: [], keptLayouts: [], activeProfile: null };
+    if (!fromSettingsWindow(event)) return { decks: [], textures: [], templates: [], keptLayouts: [], activeProfile: null };
     const view = virtualDecksView();
     sentVirtual = JSON.stringify(view);
     return view;
@@ -967,7 +976,8 @@ function registerIpc(): void {
       if (pairing === mine) pairing = null;
     }
   });
-  ipcMain.handle('placeDecks', async (event): Promise<{ ok: true } | { ok: false; code: string; error: string }> => {
+  /** Something placed by hand, on the screens themselves: one at a time, and given up with Settings. */
+  const byHand = async <T>(event: IpcMainInvokeEvent, run: (path: string, signal: AbortSignal) => Promise<T>): Promise<T | { ok: false; code: string; error: string }> => {
     if (!fromSettingsWindow(event) || !store) return { ok: false, code: 'not_allowed', error: 'not allowed' };
     const path = socketPath();
     if (path === null) return { ok: false, code: 'not_connected', error: 'XDG_RUNTIME_DIR is not set, so the daemon cannot be reached.' };
@@ -977,20 +987,47 @@ function registerIpc(): void {
     // Closing Settings gives it up, as quitting does: the connection closes.
     event.sender.once('destroyed', () => mine.abort());
     try {
-      const { decks } = await placeDecks(path, mine.signal);
-      // Done with none moved: nothing to save.
-      if (decks.length === 0) return { ok: true };
-      const result = store.apply({ kind: 'placeVirtualDecks', decks });
-      if (!result.ok) return { ok: false, code: 'not_saved', error: `Not saved: ${result.error}` };
-      // At once: the daemon has them there already, and holds them only until the config says so.
-      await store.flush();
-      return { ok: true };
+      return await run(path, mine.signal);
     } catch (err) {
       return { ok: false, code: err instanceof DaemonError ? err.code : 'internal', error: (err as Error).message };
     } finally {
       placing = null;
     }
+  };
+  ipcMain.handle('placeDecks', (event) =>
+    byHand(event, async (path, signal) => {
+      const { decks } = await placeDecks(path, signal);
+      // Done with none moved: nothing to save.
+      if (decks.length === 0) return { ok: true };
+      const result = store!.apply({ kind: 'placeVirtualDecks', decks });
+      if (!result.ok) return { ok: false, code: 'not_saved', error: `Not saved: ${result.error}` };
+      // At once: the daemon has them there already, and holds them only until the config says so.
+      await store!.flush();
+      return { ok: true };
+    }),
+  );
+  ipcMain.handle('placeNewDeck', (event, ask: NewDeckAsk) =>
+    // What it is asked for is the daemon's to check.
+    byHand(event, async (path, signal) => ({ ok: true, result: await placeNewDeck(path, ask, signal) })),
+  );
+  ipcMain.handle('cancelPlacing', (event) => {
+    if (fromSettingsWindow(event)) placing?.abort();
   });
+  ipcMain.handle('addPlacedDeck', async (event, edit: Extract<Edit, { kind: 'addPlacedDeck' }>, blank: unknown) => {
+    if (!fromSettingsWindow(event) || !store || edit?.kind !== 'addPlacedDeck') return { ok: false, error: 'not allowed' };
+    const result = store.apply(edit);
+    if (!result.ok) return { ok: false, error: result.error };
+    // At once: a grid's picture stays on the screen only until its deck is there.
+    await store.flush();
+    const { deckKey, pageId } = result.result;
+    if (deckKey && pageId) window?.webContents.send('showDeck', { serial: deckKey, profile: edit.profile, page: pageId, blank: blank === true } satisfies NewDeckAt);
+    // An empty layout is made in the editor, which Settings lies over.
+    if (blank === true) settingsWindow?.close();
+    return { ok: true };
+  });
+  ipcMain.handle('removePlacedDeck', async (event, key: unknown) =>
+    fromSettingsWindow(event) && typeof key === 'string' ? removeDeckKeepingACopy(deleteDeps(), key) : { ok: false, error: 'not allowed' },
+  );
   ipcMain.handle('cancelPairing', (event) => {
     if (!fromSettingsWindow(event)) return;
     pairing?.abort();
@@ -1002,6 +1039,15 @@ function registerIpc(): void {
   ipcMain.handle('virtualScreenSize', async (event, key: unknown): Promise<ScreenSize | null> => {
     if ((!fromOurWindow(event) && !fromSettingsWindow(event)) || typeof key !== 'string') return null;
     const config = store?.state().config;
+    const virtual = config?.decks?.[key]?.virtual;
+    if (virtual?.place) {
+      // Its page's area, in its screen's own units, of which the daemon says how many pixels one is.
+      const { screen: on, size } = virtual.place;
+      const connected = await daemon.screens().then((r) => r.screens.find((x) => x.key === on), () => undefined);
+      const scale = daemon.view().status?.decks.find((d) => d.serial === key)?.scale ?? 1;
+      const mm = (connected?.width && connected.height ? mmPerUnit({ width: connected.width / scale, height: connected.height / scale, widthMm: connected.widthMm, heightMm: connected.heightMm }) : null) ?? 25.4 / 96;
+      return { ...size, widthMm: size.width * mm, heightMm: size.height * mm, tight: true };
+    }
     const panel = defaultPanelOf(config, key);
     if (!panel) return null;
     const screen = await daemon.screens().then((r) => r.screens.find((x) => x.key === key), () => undefined);
@@ -1046,11 +1092,7 @@ function registerIpc(): void {
   // --- Profile delete, kept configurations and import ---
   ipcMain.handle('deleteProfile', async (event, profile: string, pageName: string): Promise<DeleteProfileResult> =>
     fromOurWindow(event)
-      ? deleteProfileKeepingACopy(
-          { store, storeError, backupDir: BACKUP_DIR, configPath: CONFIG_PATH, keptPath: (file) => keptConfigPath(BACKUP_DIR, file), tildePath },
-          profile,
-          pageName,
-        )
+      ? deleteProfileKeepingACopy(deleteDeps(), profile, pageName)
       : { ok: false, error: 'not allowed' },
   );
   ipcMain.handle('keptConfigs', async (event): Promise<KeptConfigList> =>
@@ -1324,7 +1366,7 @@ function registerIpc(): void {
     fromOurWindow(event) && typeof folder === 'string' ? listIconFolder(folder, kind === 'sound' ? 'sound' : 'icon') : { ok: false, error: 'not allowed' },
   );
   ipcMain.handle('checkImage', (event, filePath: unknown) =>
-    fromOurWindow(event) && typeof filePath === 'string' && filePath.length < 4096 ? checkImage(filePath) : ({ kind: 'unreadable' } satisfies ImageRefusal),
+    (fromOurWindow(event) || fromSettingsWindow(event)) && typeof filePath === 'string' && filePath.length < 4096 ? checkImage(filePath) : ({ kind: 'unreadable' } satisfies ImageRefusal),
   );
   ipcMain.handle('stopIconWatch', (event) => {
     if (fromOurWindow(event)) folderWatcher.close();
@@ -1668,14 +1710,15 @@ function startTrayCheck(): void {
           .then((r: { value?: unknown; thrown?: string }) => trayCheckReport(command, r.thrown !== undefined ? { error: r.thrown } : { result: r.value }))
           .catch((err: unknown) => trayCheckReport(command, { error: err instanceof Error ? err.message : String(err) }));
     }
-    // The editor's window as a PNG, for looking at what a check drove (check:layout).
-    else if (command === 'capture') {
+    // The editor's window as a PNG, or the settings window's, for looking at what a check drove (check:layout).
+    else if (command === 'capture' || command === 'capture-settings') {
       const file = rest.join(' ');
-      if (!window || window.isDestroyed() || file === '') trayCheckReport('captured', { error: 'no window or no path' });
+      const target = command === 'capture' ? window : settingsWindow;
+      if (!target || target.isDestroyed() || file === '') trayCheckReport('captured', { error: 'no window or no path' });
       else
         // Only the first capture of a hidden window ever resolves (stayHidden, invalidate() and background
         // throttling off did not change that, 2026-11-18): a check takes one per run.
-        void window.webContents
+        void target.webContents
           .capturePage()
           .then((image) => fs.writeFile(file, image.toPNG()).then(() => trayCheckReport('captured', { path: file, ...image.getSize() })))
           .catch((err: unknown) => trayCheckReport('captured', { error: String(err) }));

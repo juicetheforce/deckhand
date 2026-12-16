@@ -16,7 +16,7 @@ import { ChangeLayout } from './ChangeLayout.js';
 import { MadeForChip, SaveAsTemplate } from './Templates.js';
 import { madeForAnother, templateNamed } from '../shared/templates.js';
 import { planProfileDeletion, type ProfileDeletion } from '../shared/profile-deletion.js';
-import type { DaemonResult, DaemonView, StoreState } from '../shared/bridge.js';
+import type { DaemonResult, DaemonView, NewDeckAt, StoreState } from '../shared/bridge.js';
 import { DeckGrid } from './DeckGrid.js';
 import { DeckCanvas, type CanvasDeck } from './DeckCanvas.js';
 import { DeckPanel } from './DeckPanel.js';
@@ -350,6 +350,23 @@ function Editor({
     setPendingEnter(null);
     if (pendingEnter.profile === selection.profile) enterMode(pendingEnter.serial, pendingEnter.page, pendingEnter.blank, p);
   }, [config, pendingEnter]);
+
+  // A deck just added from Settings is shown here, beside the others if several are, once the daemon has it.
+  const [added, setAdded] = useState<NewDeckAt | null>(null);
+  useEffect(() => window.deckhand.onShowDeck(setAdded), []);
+  useEffect(() => {
+    if (!added) return;
+    const { serial, profile, page: pageId, blank } = added;
+    const pageDef = layoutFor(config, profile, serial)?.pages[pageId];
+    if (!pageDef || geometryFor(daemon, serial) === null) return;
+    setAdded(null);
+    if (profile !== selection.profile || (mode && !blank)) return;
+    const now = shownDecks(config, daemon, selection);
+    const next = now.length > 1 ? focusDeck(setShown(config, selection, serial, true, now), serial) : followDeck(config, daemon, { ...selection, serial, page: pageId, key: null, keys: [], others: {} });
+    setSelection(next);
+    void window.deckhand.setShownDecks(shownDecks(config, daemon, next));
+    if (blank) enterMode(serial, pageId, true, pageDef);
+  }, [added, config, daemon]);
 
   // Every way of leaving acts as Done (2026-11-17, 2026-11-18): another
   // profile, a deck key that changes the page or the profile, the page or the

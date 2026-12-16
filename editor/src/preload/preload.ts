@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { DaemonView, DeckhandBridge, SettingsSection, StoreView, VirtualDecksView, WindowState } from '../shared/bridge.js';
+import type { DaemonView, DeckhandBridge, NewDeckAt, SettingsSection, StoreView, VirtualDecksView, WindowState } from '../shared/bridge.js';
 import type { DiscordStatus, ObsStatus, TwitchStatus, VtsStatus } from '../../../src/control/protocol.js';
 import type { AppSettings } from '../shared/settings.js';
 import type { UpdateState } from '../shared/updates.js';
@@ -86,6 +86,11 @@ const bridge: DeckhandBridge = {
   virtualScreens: () => ipcRenderer.invoke('virtualScreens'),
   pairScreen: (output) => ipcRenderer.invoke('pairScreen', output),
   placeDecks: () => ipcRenderer.invoke('placeDecks'),
+  placeNewDeck: (ask) => ipcRenderer.invoke('placeNewDeck', ask),
+  cancelPlacing: () => ipcRenderer.invoke('cancelPlacing'),
+  addPlacedDeck: (edit, blank) => ipcRenderer.invoke('addPlacedDeck', edit, blank),
+  removePlacedDeck: (key) => ipcRenderer.invoke('removePlacedDeck', key),
+  onShowDeck: (callback) => subscribe<NewDeckAt>('showDeck', callback),
   cancelPairing: () => ipcRenderer.invoke('cancelPairing'),
   virtualPower: (key, on) => ipcRenderer.invoke('virtualPower', key, on),
   virtualDeckEdit: (edit) => ipcRenderer.invoke('virtualDeckEdit', edit),

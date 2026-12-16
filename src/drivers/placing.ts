@@ -1,9 +1,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import readline from 'node:readline';
 import { deckBox, frameOf, pixels, type Frame } from '../deck-place.js';
-import { against, boxOf, deskAt, fingerReach, HANDLE_REACH, HANDLES, inRoomOf, keepsOf, kept, moved, onDesktop, overlap, pick, placeFrom, relisted, resized, roomStart, shrunk, type Box, type Desk, type Handle, type Keeps } from '../placing.js';
-import { bar, EDGE, ghost, guide, handle, HANDLE_SIZE, sizeTag, tag, type Bar, type Drawn } from '../placing-art.js';
-import { mmPerUnit } from '../panel-presets.js';
+import { largestKey, mmPerUnit } from '../panel-presets.js';
+import { against, boxOf, deskAt, drawnOut, fingerReach, HANDLE_REACH, HANDLES, inRoomOf, keepsOf, kept, moved, onDesktop, overlap, pick, placeFrom, relisted, resized, roomStart, shrunk, type Box, type Desk, type Handle, type Keeps } from '../placing.js';
+import { bar, dashes, drawHint, EDGE, ghost, guide, handle, HANDLE_SIZE, NAME, nameText, newBar, sizeTag, tag, TINT, type Bar, type Button, type Drawn, type NewBar, type Panel } from '../placing-art.js';
 import type { PanelDef, PlaceDef, VirtualDeckDef } from '../types.js';
 import { arrangeFrame, dimFrame, quitFrame, spriteFrameParts, type Arranged } from './panel-frames.js';
 
@@ -29,6 +29,11 @@ import { arrangeFrame, dimFrame, quitFrame, spriteFrameParts, type Arranged } fr
  * **A deck whose screen is missing comes up on the main one.** Moved, it stays
  * where it is put; left alone, nothing is said of it, so it is still its own
  * screen's.
+ *
+ * **A deck being made** (Add a virtual deck…, boards 30c to 30e) is placed here
+ * too, by itself (`create`): drawn out as a rectangle on the one screen chosen, or
+ * a grid already there, bottom right, to be put on any. It has a bar of its own
+ * beside it, with Cancel and Place, and no deck that exists is touched.
  *
  * Nothing here writes the config: it ends with the places of the decks that
  * were moved or resized, which the editor saves. No timer: it runs on the
@@ -76,6 +81,8 @@ export interface PlacingOptions {
   bin: string;
   /** Bring a deck up to be drawn here, on this screen at this place if it is not shown; null when it cannot be. */
   bring: (id: string, virtual: VirtualDeckDef, sink: (picture: Drawn, scale: number) => void) => Promise<PreviewDevice | null>;
+  /** The one deck in `decks` does not exist yet, and the first screen is the one chosen for it: already there, or drawn out on it. */
+  create?: { name: string; drawOut: boolean };
 }
 
 /** How many decks can be placed at once: each has three pictures of its own, and a picture's id is one byte. */
@@ -101,11 +108,15 @@ const DRAG = 4;
 const FINGER_DRAG_MM = 2;
 /** How much past Done's edges a finger still presses it. */
 const FINGER_ROOM = 8;
+/** A new deck's gap from the bottom right of its screen's room. */
+export const NEW_DECK_OFFSET = { x: 24, y: 24 };
 /** The bar's distance from the top of its screen's room. */
 const BAR_TOP = 12;
 
 /** The pictures every deck shares; each deck's own come after them (Item.id). */
 const ID = { edge: 0, handle: 1, was: 2, taskbar: 3, screenEdge: 4, across: 5, down: 6, bar: 7 } as const;
+/** And a deck being drawn out: its fill, its edges while it is drawn, and its name. No other deck is there, so these are past one deck's own. */
+const DRAWN = { tint: 20, across: 21, down: 22, name: 23 } as const;
 
 /** One deck being placed. */
 class Item {
@@ -170,7 +181,13 @@ interface Contact {
   /** Where it began, and whether it has gone far enough since to be a drag. */
   from: { x: number; y: number };
   begun: boolean;
-  does: { kind: 'move'; item: Item; grab: { x: number; y: number } } | { kind: 'resize'; item: Item; handle: Handle; from: Box; off: { x: number; y: number }; keeps: Keeps } | { kind: 'done' };
+  does:
+    | { kind: 'move'; item: Item; grab: { x: number; y: number } }
+    | { kind: 'resize'; item: Item; handle: Handle; from: Box; off: { x: number; y: number }; keeps: Keeps }
+    /** A new deck's rectangle: there once the press has gone far enough to be one. */
+    | { kind: 'draw'; item: Item | null }
+    | { kind: 'done' }
+    | { kind: 'cancel' };
 }
 
 /** One screen's overlay: its helper, and where its room is. */
@@ -330,13 +347,22 @@ export class Placing {
   private contact: Contact | null = null;
   /** The bar with Done, on each screen that has it: the main one, and any a finger has touched, which cannot reach another. */
   private bars = new Map<Overlay, Bar>();
-  private size: Awaited<ReturnType<typeof sizeTag>> | null = null;
+  private size: Panel | NewBar | null = null;
+  /** What to do, along the top of the screen a deck is to be drawn out on, until it is. */
+  private hint: Panel | null = null;
+  /** A deck drawn out has its name shown over it, when that fits. */
+  private name: Drawn | null = null;
   private sizeFor = '';
   private sizeDrawing = false;
   private over = false;
   private finish!: (result: PlacedOn[] | PlacingError) => void;
   /** The config's order, with the decks put down over one listed after them last. */
   order: string[];
+
+  /** How many millimetres one unit of a screen is, where its size is known. */
+  mmPerUnit(connector: string): number | null {
+    return this.overlays.find((o) => o.connector === connector)?.mm ?? null;
+  }
 
   constructor(private readonly options: PlacingOptions) {
     this.order = options.decks.map((d) => d.id);
@@ -354,6 +380,12 @@ export class Placing {
     const started = await Promise.all(screens.map((s, i) => Overlay.start(bin, s, i === 0)));
     this.overlays = started.filter((o): o is Overlay => o instanceof Overlay);
     if (started.includes('unplaceable')) throw new PlacingError('unplaceable', 'this desktop cannot place a deck on a screen');
+    const { create } = this.options;
+    if (create && !(started[0] instanceof Overlay)) {
+      // The screen chosen is not there to draw on: turned off in the desktop's settings, a closed laptop's.
+      await Promise.all(this.overlays.map((o) => o.quit()));
+      throw new PlacingError('action_failed', `nothing can be shown on ${screens[0].name}`);
+    }
     if (this.overlays.length > 0 && !(started[0] instanceof Overlay)) {
       // The one for Esc is not there: a screen plugged in but turned off in the desktop's settings, a closed laptop's. Another has the keyboard.
       const [instead] = this.overlays.splice(0, 1);
@@ -367,13 +399,14 @@ export class Placing {
       void overlay.gone.then(() => this.cancel(`the overlay on ${overlay.connector} went away`));
     }
     // The main screen: a laptop's own, else where the pointer is, else the first. The bar is there, and the decks whose screen is missing.
-    const main = this.overlays.find((o) => o.info.builtIn) ?? this.overlays.find((o) => o.pointerHere) ?? this.overlays[0];
+    const main = (create && this.overlays[0]) ?? this.overlays.find((o) => o.info.builtIn) ?? this.overlays.find((o) => o.pointerHere) ?? this.overlays[0];
     for (const overlay of this.overlays) {
       overlay.write(dimFrame(...DIM));
       this.labels.set(overlay, await furnish(overlay));
     }
-    await this.showBar(main);
-    this.items = this.options.decks.map(({ id, virtual }, n) => {
+    if (create) await this.begin(main, create);
+    else await this.showBar(main);
+    if (!create) this.items = this.options.decks.map(({ id, virtual }, n) => {
       const place = virtual.place!;
       const alike = this.overlays.filter((o) => o.info.key === place.screen);
       const home = alike.length === 1 ? alike[0] : alike.find((o) => o.connector === virtual.output);
@@ -385,6 +418,32 @@ export class Placing {
     this.over = true;
     if (result instanceof PlacingError) throw result;
     return result;
+  }
+
+  /** A new deck: bottom right on the screen chosen, or, to be drawn out, nothing yet but what to do. */
+  private async begin(main: Overlay, { name, drawOut }: { name: string; drawOut: boolean }): Promise<void> {
+    if (drawOut) {
+      this.hint = await drawHint(main.scale);
+      main.picture(ID.bar, this.hint.picture);
+      main.picture(DRAWN.tint, TINT);
+      this.name = await nameText(name, main.scale);
+      main.picture(DRAWN.name, this.name);
+      return this.show();
+    }
+    this.active = this.newItem(main);
+    this.items = [this.active];
+  }
+
+  private newItem(desk: Overlay): Item {
+    const [{ id, virtual }] = this.options.decks;
+    // One too large for the screen at the size asked for is the largest that fits, still in its corner.
+    const frame = frameOf(virtual.frame);
+    const place = virtual.place!;
+    const { width, height } = deckBox(place, frame);
+    const { w, h } = shrunk({ w: width, h: height }, virtual.panel ? keepsOf(virtual.panel) : null, frame.padding, desk.room);
+    const item = new Item(id, { ...virtual, place: { ...place, size: { width: w - 2 * frame.padding, height: h - 2 * frame.padding } } }, 0, desk, false);
+    item.touched = true;
+    return item;
   }
 
   private async bring(item: Item): Promise<void> {
@@ -430,6 +489,7 @@ export class Placing {
   async leave(settled: Promise<unknown>, givenUp: boolean): Promise<void> {
     this.over = true;
     // One whose screen is missing is shown on none once it is over, unless it was put on one.
+    if (this.options.create?.drawOut) this.items = [];
     this.items = this.items.filter((item) => item.was || (item.touched && !givenUp));
     if (givenUp) for (const item of this.items) if (item.was) [item.desk, item.box] = [item.was.desk, item.was.box];
     for (const overlay of this.overlays) {
@@ -474,20 +534,23 @@ export class Placing {
       if (this.contact?.overlay !== overlay || this.contact.id !== id) return;
       const { does } = this.contact;
       this.contact = null;
-      if (does.kind === 'done') {
-        if (this.overDone(overlay, this.at, id !== MOUSE)) return this.finish(this.placed());
+      if (does.kind === 'done' || does.kind === 'cancel') {
+        if (this.buttonAt(overlay, this.at, id !== MOUSE) === does.kind) return does.kind === 'done' ? this.finish(this.placed()) : this.cancel('Cancel');
+      } else if (does.kind === 'draw') {
+        // Drawn: a click that went nowhere drew nothing.
+        if (does.item) this.hint = null;
       } else if (id === MOUSE && does.item.desk !== overlay) this.dropped = { desk: does.item.desk, at: onDesktop(overlay, this.at) };
       return this.show();
     }
     const at = { x: Number(event.x) / overlay.scale, y: Number(event.y) / overlay.scale };
     if (event.edge === 'down') {
-      if (id !== MOUSE) void this.showBar(overlay);
+      if (id !== MOUSE && !this.options.create) void this.showBar(overlay);
       if (this.contact) return;
       this.at = at;
       const does = this.take(overlay, at, id !== MOUSE);
       if (!does) return;
       this.contact = { overlay, id, from: at, begun: false, does };
-      if (does.kind !== 'done') {
+      if (does.kind === 'move' || does.kind === 'resize') {
         this.active = does.item;
         this.items = [...this.items.filter((item) => item !== does.item), does.item];
       }
@@ -501,9 +564,12 @@ export class Placing {
   /** Where on the desktop the mouse let a deck go over another screen. */
   private dropped: { desk: Overlay; at: { x: number; y: number } } | null = null;
 
-  /** What a press here takes: Done, a handle, a deck, or nothing. */
+  /** What a press here takes: a button, a handle, a deck, or nothing; a deck to be drawn out starts anywhere. */
   private take(overlay: Overlay, p: { x: number; y: number }, finger: boolean): Contact['does'] | null {
-    if (this.overDone(overlay, p, finger)) return { kind: 'done' };
+    const button = this.buttonAt(overlay, p, finger);
+    if (button) return { kind: button };
+    if (this.hint) return { kind: 'draw', item: null };
+    if (this.overNewBar(overlay, p)) return null;
     const here = this.items.filter((item) => item.desk === overlay && item.device).reverse();
     const found = pick(here.map((item) => item.box), p, finger ? fingerReach(overlay.mm) : HANDLE_REACH);
     if (!found) return null;
@@ -518,11 +584,21 @@ export class Placing {
   private moveTo(contact: Contact, at: { x: number; y: number }): void {
     const { overlay, does } = contact;
     this.at = at;
-    if (does.kind === 'done') return;
+    if (does.kind === 'done' || does.kind === 'cancel') return;
     if (!contact.begun) {
       const least = contact.id === MOUSE ? DRAG : Math.max(DRAG, FINGER_DRAG_MM / (overlay.mm ?? 25.4 / 96));
       if (Math.hypot(at.x - contact.from.x, at.y - contact.from.y) < least) return;
       contact.begun = true;
+    }
+    if (does.kind === 'draw') {
+      if (!does.item) {
+        does.item = this.active = this.newItem(overlay);
+        this.items = [does.item];
+        void this.bring(does.item);
+      }
+      does.item.box = drawnOut(contact.from, at, does.item.frame.padding, overlay.room);
+      does.item.size = { w: does.item.box.w, h: does.item.box.h };
+      return this.show();
     }
     const { item } = does;
     item.touched = true;
@@ -552,23 +628,59 @@ export class Placing {
     return { x: Math.max(0, Math.round((overlay.room.w - drawn.width) / 2)), y: BAR_TOP };
   }
 
-  private overDone(overlay: Overlay, p: { x: number; y: number }, finger: boolean): boolean {
+  /** The button a press is on: the bar's Done, or a new deck's Place and Cancel. A finger has a little room round each, where none is nearer. */
+  private buttonAt(overlay: Overlay, p: { x: number; y: number }, finger: boolean): 'done' | 'cancel' | null {
+    const buttons: Array<['done' | 'cancel', Button]> = [];
     const drawn = this.bars.get(overlay);
-    if (!drawn) return false;
-    const at = this.barAt(overlay, drawn);
-    const { done } = drawn;
-    const more = finger ? FINGER_ROOM : 0;
-    return p.x >= at.x + done.x - more && p.x < at.x + done.x + done.w + more && p.y >= at.y + done.y - more && p.y < at.y + done.y + done.h + more;
+    if (drawn) {
+      const at = this.barAt(overlay, drawn);
+      buttons.push(['done', { ...drawn.done, x: at.x + drawn.done.x, y: at.y + drawn.done.y }]);
+    }
+    const own = this.newBarOn(overlay);
+    if (own) for (const which of ['done', 'cancel'] as const) buttons.push([which, { ...own.bar[which], x: own.at.x + own.bar[which].x, y: own.at.y + own.bar[which].y }]);
+    const on = (more: number) => buttons.find(([, b]) => p.x >= b.x - more && p.x < b.x + b.w + more && p.y >= b.y - more && p.y < b.y + b.h + more)?.[0] ?? null;
+    return on(0) ?? (finger ? on(FINGER_ROOM) : null);
+  }
+
+  /** A new deck's bar, when it is on this screen, and where. */
+  private newBarOn(overlay: Overlay): { bar: NewBar; at: { x: number; y: number } } | null {
+    if (!this.active || this.active.desk !== overlay || !this.size || !('cancel' in this.size)) return null;
+    return { bar: this.size, at: this.besideAt(this.active, this.size) };
+  }
+
+  private overNewBar(overlay: Overlay, p: { x: number; y: number }): boolean {
+    const own = this.newBarOn(overlay);
+    return own !== null && p.x >= own.at.x && p.x < own.at.x + own.bar.width && p.y >= own.at.y && p.y < own.at.y + own.bar.height;
+  }
+
+  /** Where a deck's size, or a new one's bar, goes: above it, else below, else over its top; never off the screen. */
+  private besideAt({ box, desk }: Item, { width, height }: Panel): { x: number; y: number } {
+    const below = box.y + box.h + 12;
+    return {
+      x: Math.max(4, Math.min(box.x + (box.w - width) / 2, desk.room.w - width - 4)),
+      y: box.y - 12 - height >= 4 ? box.y - 12 - height : below + height + 4 <= desk.room.h ? below : box.y + 12,
+    };
+  }
+
+  /** What is said beside a deck: its size, and of a new grid its keys. */
+  private about({ box, frame }: Item, keeps: Keeps): string {
+    const size = `${box.w} × ${box.h}`;
+    if (!this.options.create) return size;
+    if (!keeps) return this.hint ? `${size} px` : size;
+    const key = largestKey(keeps, { width: box.w - 2 * frame.padding, height: box.h - 2 * frame.padding });
+    return `${keeps.columns} × ${keeps.rows} · ${key} px keys · ${size}`;
   }
 
   /** The size of the deck picked up last, for what it is now: one drawn at a time, the newest when it is done. */
   private drawSize(): void {
     if (!this.active || this.sizeDrawing) return;
-    const { box, desk } = this.active;
-    const key = JSON.stringify([box.w, box.h, desk.scale]);
+    const { desk } = this.active;
+    const about = this.about(this.active, this.active.keeps());
+    const withButtons = this.options.create !== undefined && !this.hint;
+    const key = JSON.stringify([about, desk.scale, withButtons]);
     if (key === this.sizeFor) return;
     this.sizeDrawing = true;
-    void sizeTag(`${box.w} × ${box.h}`, desk.scale).then((drawn) => {
+    void (withButtons ? newBar(about, desk.scale) : sizeTag(about, desk.scale)).then((drawn) => {
       this.sizeDrawing = false;
       this.sizeFor = key;
       this.size = drawn;
@@ -588,6 +700,7 @@ export class Placing {
 
   /** A deck's picture, its shadow round it, where it is. */
   private deckEntry(item: Item): Arranged[] {
+    if (this.options.create?.drawOut) return this.rectangle(item);
     if (!item.picture) return [];
     const { box, frame, desk } = item;
     desk.now(item.id('deck'), item.picture.drawn);
@@ -595,6 +708,25 @@ export class Placing {
     const s = desk.scale;
     return [{ id: item.id('deck'), x: Math.round(box.x * s) - pixels(room.left, s), y: Math.round(box.y * s) - pixels(room.top, s), w: pixels(room.left + box.w + room.right, s), h: pixels(room.top + box.h + room.bottom, s) }];
   }
+
+  /** A deck being drawn out: where it will be, and its name. Its edges are dashed until it is let go. */
+  private rectangle({ box, desk }: Item): Arranged[] {
+    const px = (v: number) => Math.round(v * desk.scale);
+    const [x, y, w, h] = [px(box.x), px(box.y), px(box.w), px(box.h)];
+    const out: Arranged[] = [{ id: DRAWN.tint, x, y, w, h }];
+    if (!this.hint) {
+      if (this.name && this.name.width <= w - 2 * px(NAME.x) && this.name.height <= h - 2 * px(NAME.y)) out.push({ id: DRAWN.name, x: x + px(NAME.x), y: y + px(NAME.y), w: this.name.width, h: this.name.height });
+      return out;
+    }
+    const thick = Math.max(1, Math.round(desk.scale));
+    if (this.edges?.w !== w || this.edges.h !== h) {
+      this.edges = { w, h };
+      desk.picture(DRAWN.across, dashes(w, thick, 'x', desk.scale));
+      desk.picture(DRAWN.down, dashes(h, thick, 'y', desk.scale));
+    }
+    return [...out, { id: DRAWN.across, x, y, w, h: thick }, { id: DRAWN.across, x, y: y + h - thick, w, h: thick }, { id: DRAWN.down, x, y, w: thick, h }, { id: DRAWN.down, x: x + w - thick, y, w: thick, h }];
+  }
+  private edges: { w: number; h: number } | null = null;
 
   private show(): void {
     if (this.over) return;
@@ -615,17 +747,18 @@ export class Placing {
       const above = was.box.y >= 22;
       out.push({ id: ID.was, x: px(was.box.x), y: px(above ? was.box.y - 20 : was.box.y + was.box.h + 3), w: labels.was.width, h: labels.was.height });
     }
+    if (this.hint) {
+      const x = Math.round((overlay.room.w - this.hint.width) / 2);
+      out.push({ id: ID.bar, x: px(x - this.hint.room), y: px(BAR_TOP - this.hint.room), w: this.hint.picture.width, h: this.hint.picture.height });
+    }
     const held = this.contact && 'item' in this.contact.does ? this.contact.does.item : null;
     if (held?.desk === overlay) out.push(...this.guides(overlay, held.box, labels));
-    for (const item of this.items) if (item.desk === overlay && item.device) out.push(...this.deckEntry(item), ...this.outline(item));
+    for (const item of this.items) if (item.desk === overlay && item.device) out.push(...this.deckEntry(item), ...(this.hint ? [] : this.outline(item)));
     if (this.active?.desk === overlay && this.size) {
       // Drawn for another scaling, until this screen's own is: the same size on it.
       const { width, height, room, picture } = this.size;
-      const { box } = this.active;
       overlay.now(this.active.id('size'), picture);
-      const x = Math.max(4, Math.min(box.x + (box.w - width) / 2, overlay.room.w - width - 4));
-      const below = box.y + box.h + 12;
-      const y = box.y - 12 - height >= 4 ? box.y - 12 - height : below + height + 4 <= overlay.room.h ? below : box.y + 12;
+      const { x, y } = this.besideAt(this.active, this.size);
       out.push({ id: this.active.id('size'), x: px(x - room), y: px(y - room), w: px(width + 2 * room), h: px(height + 2 * room) });
     }
     const drawn = this.bars.get(overlay);

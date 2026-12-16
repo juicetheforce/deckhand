@@ -615,6 +615,25 @@ export function applyEdit(config: Config, edit: Edit, env: EditEnvironment): Edi
       if (!Object.prototype.hasOwnProperty.call(profile.layouts, edit.key)) profile.layouts[edit.key] = newLayout(edit.pageName, env, config.decks[edit.key].virtual!.panel);
       return {};
     }
+    case 'addPlacedDeck': {
+      const profile = profileAt(config, edit.profile);
+      const name = edit.name.trim();
+      if (name === '') throw new EditError('a new deck needs a name');
+      config.decks ??= {};
+      const deckKey = freshId('deck-', config.decks, env);
+      config.decks[deckKey] = { name, virtual: { output: edit.output, place: structuredClone(edit.place), panel: structuredClone(edit.panel) } };
+      const layout = newLayout(edit.pageName, env, edit.page ?? edit.panel);
+      const pageId = layout.startPage!;
+      if (edit.background) layout.pages[pageId].background = structuredClone(edit.background);
+      profile.layouts[deckKey] = layout;
+      return { deckKey, pageId };
+    }
+    case 'removePlacedDeck': {
+      if (!config.decks?.[edit.key]?.virtual?.place) throw new EditError(`"${edit.key}" is not a deck placed on a screen`);
+      delete config.decks[edit.key];
+      for (const profile of Object.values(config.profiles)) delete profile.layouts[edit.key];
+      return {};
+    }
     case 'repairVirtualDeck': {
       const deck = config.decks?.[edit.key];
       if (!deck?.virtual) throw new EditError(`"${edit.key}" is not a virtual deck`);
@@ -624,7 +643,7 @@ export function applyEdit(config: Config, edit: Edit, env: EditEnvironment): Edi
     }
     case 'removeVirtualDeck': {
       const deck = config.decks?.[edit.key];
-      if (!deck?.virtual) throw new EditError(`"${edit.key}" is not a virtual deck`);
+      if (!deck?.virtual || deck.virtual.place) throw new EditError(`"${edit.key}" is not a touchscreen deck`);
       // Its layouts are kept for the same screen set up again: a page without
       // a panel of its own takes the default first, so none is left without a
       // size once the deck's default goes with it.

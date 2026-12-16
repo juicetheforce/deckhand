@@ -18,7 +18,8 @@ import { preview as previewSound } from '../actions/sound.js';
 import { pickableDevices, type AudioState } from '../services/audio.js';
 import { resolveIcon } from '../services/icon-theme.js';
 import type { ActionDef, ButtonDef } from '../types.js';
-import type { AppListing, AudioList, BackupStatus, DeckStatus, ObsStatus, PlaceReply, ReloadResult, ScreensReply, StateSnapshot, VtsStatus } from './protocol.js';
+import type { AppListing, AudioList, BackupStatus, DeckStatus, ObsStatus, PlaceNewReply, PlaceReply, ReloadResult, ScreensReply, StateSnapshot, VtsStatus } from './protocol.js';
+import { NEW_GRID } from './protocol.js';
 import {
   ControlError,
   EVENT_NAMES,
@@ -58,7 +59,7 @@ export interface ControlDeps {
   /** The audio cache (services/audio.ts cachedState), or null before its first refresh. */
   audioState: () => AudioState | null;
   /** Virtual decks' screens and pairing; absent in tests that have none. */
-  virtual?: Pick<VirtualDriver, 'screens' | 'pair' | 'place' | 'inUse' | 'canPlace'>;
+  virtual?: Pick<VirtualDriver, 'screens' | 'pair' | 'place' | 'placeNew' | 'inUse' | 'canPlace'>;
 }
 
 /**
@@ -277,6 +278,30 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
       connection.onClose(() => abort.abort());
       try {
         return { decks: await deps.virtual.place(abort.signal) } satisfies PlaceReply;
+      } catch (err) {
+        if (err instanceof PairingError) throw new ControlError(err.code, err.message);
+        throw err;
+      }
+    },
+
+    /**
+     * Add a virtual deck… : put a deck that does not exist yet on the screen
+     * `output` is, by hand — drawn out, or as `grid`, shown at that size — on
+     * `texture`, a page background's, or black. The reply comes when Place is
+     * clicked. `cancelled` on Esc, Cancel, a lock or a change of screens, and
+     * when this connection closes. The daemon makes nothing: the caller does.
+     */
+    async 'virtual.placeNew'(args, connection) {
+      const output = requireString(args, 'output');
+      const name = requireString(args, 'name');
+      if (name.length > NAME_MAX) throw new ControlError('bad_request', `"name" is at most ${NAME_MAX} characters`);
+      const texture = optionalString(args, 'texture');
+      const grid = args.grid === undefined ? undefined : requireGrid(args.grid);
+      if (!deps.virtual) throw new ControlError('not_found', 'virtual decks are not available');
+      const abort = new AbortController();
+      connection.onClose(() => abort.abort());
+      try {
+        return (await deps.virtual.placeNew({ output, name, grid, ...(texture !== undefined ? { background: { texture } } : {}) }, abort.signal)) satisfies PlaceNewReply;
       } catch (err) {
         if (err instanceof PairingError) throw new ControlError(err.code, err.message);
         throw err;
@@ -776,6 +801,21 @@ export function requireString(args: Record<string, unknown>, name: string): stri
 export function optionalString(args: Record<string, unknown>, name: string): string | undefined {
   if (args[name] === undefined) return undefined;
   return requireString(args, name);
+}
+
+/** A deck's name, at most, in what is drawn of it while it is placed. */
+const NAME_MAX = 200;
+
+/** A new deck's grid: whole numbers within its limits (protocol.ts NEW_GRID). */
+function requireGrid(value: unknown): { columns: number; rows: number; key: number } {
+  const given = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
+  const whole = (name: keyof typeof NEW_GRID) => {
+    const v = given[name];
+    const { min, max } = NEW_GRID[name];
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) throw new ControlError('bad_request', `"grid.${name}" must be a whole number from ${min} to ${max}`);
+    return v;
+  };
+  return { columns: whole('columns'), rows: whole('rows'), key: whole('key') };
 }
 
 async function vtsStatus(): Promise<VtsStatus> {
