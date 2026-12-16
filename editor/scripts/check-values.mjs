@@ -425,6 +425,20 @@ await mustSee('Brightness on the dial', async () => (await keyOnDisk(dial.id))?.
 r.targets = await inEditor(`[...document.querySelectorAll('[data-value-form=brightness] [data-brightness-target] [data-deck]')].map((b) => b.dataset.deck)`);
 check('Brightness on a dial: This deck and every connected deck', r.targets[0] === '' && r.targets.includes(XL) && r.targets.includes(KEY), JSON.stringify(r.targets));
 r.brightnessSays = await text('[data-value-form=brightness] p');
+// Step: the wheel's, on every slider and dial, a touchscreen deck's too; 5 unless set, and then stored as nothing.
+{
+  const type = (v) => inEditor(`(() => { const i = document.querySelector('[data-inspector-section=step] input'); if (!i) return false; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '${v}'); i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  r.stepShown = await inEditor(`(() => { const s = document.querySelector('[data-inspector-section=step]'); return s ? [s.textContent.trim(), s.querySelector('input').value] : null; })()`);
+  check('the Key tab has a Step row, at 5', JSON.stringify(r.stepShown) === '["Step","5"]', JSON.stringify(r.stepShown));
+  await type('12');
+  await mustSee('the step on disk', async () => (await keyOnDisk(dial.id))?.step === 12);
+  await type('51');
+  await sleep(600);
+  check('a step is saved as it is typed, and one past 50 is not', (await keyOnDisk(dial.id))?.step === 12, JSON.stringify(await keyOnDisk(dial.id)));
+  await type('5');
+  await mustSee('the step gone from disk', async () => (await keyOnDisk(dial.id))?.step === undefined);
+  check('back at 5 it is stored as nothing', !('step' in (await keyOnDisk(dial.id))), JSON.stringify(await keyOnDisk(dial.id)));
+}
 check('…from 5 to 100, never dark', /from 5 to 100/.test(r.brightnessSays ?? '') && !/At 0/.test(r.brightnessSays ?? ''), r.brightnessSays);
 await inEditor(`(() => { [...document.querySelectorAll('[data-value-inspector] .inspector-tab')].find((t) => t.textContent === 'Icon').click(); return true; })()`);
 await mustSee('the knob chip', () => exists('[data-layer-chip=knob]'));

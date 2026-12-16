@@ -130,7 +130,8 @@ const configOf = (virtual = {}) => ({
   decks: {
     'TST-0003': { name: 'Touch', virtual: { output: 'Virtual-2', panel: grid(6, 2) } },
     [KEY]: { name: 'Media bar', virtual: { output: 'Virtual-0', panel: grid(6, 2), place: PLACE, ...virtual } },
-    under: { name: 'Under', virtual: { output: 'Virtual-1', panel: grid(6, 2), place: { ...PLACE, screen: B, corner: 'top-left' } } },
+    // Listed after it, and where the first run puts it.
+    under: { name: 'Under', virtual: { output: 'Virtual-1', panel: grid(6, 2), place: { ...PLACE, screen: B, corner: 'top-left', offset: { x: 700, y: 400 } } } },
   },
   profiles: { p: { layouts: { [KEY]: { startPage: 'one', pages } } } },
 });
@@ -251,6 +252,14 @@ await tell('Virtual-1', { ev: 'enter', dimmed: false, x: 600, y: 370 });
 seen = await last(at, 'Virtual-1');
 check('let go, it stays where it was seen', same(deckOn(seen, 1), { x: 552, y: 352, w: 506, h: 178 }), deckOn(seen, 1));
 
+// Back over the first screen from this one, whose room is known now to begin 30 down: 400 in it is 430 on the desktop.
+await down('Virtual-1', 552 + 48, 352 + 48);
+await move('Virtual-1', -600, 400);
+check('where that screen\'s room begins is known from the drop: a drag back is exact', deckOn(await last(at, 'Virtual-0'), 1.25)?.y === 430 - 48, deckOn(await last(at, 'Virtual-0'), 1.25));
+await move('Virtual-1', 552 + 48, 352 + 48);
+await up('Virtual-1');
+await sleep(200);
+
 console.log('resized');
 await down('Virtual-1', 552 + 506, 352 + 178);
 await move('Virtual-1', 552 + 900, 352 + 178);
@@ -284,7 +293,7 @@ await up('Virtual-1');
 await until(() => run.over !== null);
 const placed = run.over.ok;
 check('answers with its screen and its place there', placed?.output === 'Virtual-1' && placed.place.screen === B && placed.place.screenName === 'Screen B' && same(placeFrom(large, frameOf(undefined), { w: 1920, h: 1050 }), { corner: placed.place.corner, offset: placed.place.offset, size: placed.place.size }), run.over);
-check('it lies over a deck listed after it, and is said to', (placed.onTop === true) === (large.x < 24 + 506 && large.y < 24 + 178), placed);
+check('it lies over a deck listed after it, and is said to', placed.onTop === true, placed);
 await sleep(400);
 all = (await frames()).slice(at);
 check('its own surface is made on that screen, the whole page on it, and only then the overlays go', all.findIndex((f) => f.type === 'W' && f.output === 'Virtual-1') >= 0 && all.findIndex((f) => f.type === 'H' && f.on === false) < all.findIndex((f) => f.type === 'Q') && all.filter((f) => f.type === 'Q').length === 2, all.map((f) => f.type).join(' '));
@@ -309,7 +318,7 @@ const c2 = shows(await last(run.from, 'Virtual-0'), 'card')[0];
 await down('Virtual-0', (c2.x + c2.w) / 1.25 - 26 - 8 - 20, c2.y / 1.25 + 26 + 20);
 await up('Virtual-0');
 await until(() => run.over !== null);
-check('it is where it was put at once', run.over.ok?.output === 'Virtual-0' && sessions.get(KEY).outputName() === 'Virtual-0', run.over);
+check('it is where it was put at once, over no other', run.over.ok?.output === 'Virtual-0' && run.over.ok.onTop === undefined && sessions.get(KEY).outputName() === 'Virtual-0', run.over);
 check('…and goes back to what the config has when that never changes', await until(() => sessions.get(KEY).outputName() === 'Virtual-1', 4000), sessions.get(KEY)?.outputName());
 
 console.log('given up');
@@ -344,6 +353,15 @@ check('its keys work again', await (async () => {
   });
   return until(async () => (await typed()).length === keys + 1);
 })());
+run = await begin();
+power.setPower(KEY, false);
+await scan();
+await until(() => run.over !== null);
+check('turned off while it is placed: cancelled, and gone', run.over?.code === 'cancelled' && (await until(() => !sessions.has(KEY))), run.over);
+power.setPower(KEY, true);
+await scan();
+await until(() => sessions.has(KEY));
+await sleep(300);
 run = await begin();
 config = validateConfig({ ...configOf(), decks: { 'TST-0003': configOf().decks['TST-0003'] } });
 await scan();

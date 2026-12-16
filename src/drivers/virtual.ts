@@ -1092,8 +1092,9 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
             return found ? [found.touchscreen.devnode] : [];
           }),
         ));
-      // The deck being placed taken out of the config, or a screen gone or come: nothing left to place, or not where it was shown.
+      // The deck being placed taken out of the config, or turned off: nothing left to place.
       if (placing && !config()?.decks?.[placing.id]?.virtual?.place) placing.run.cancel('it is no longer in the config');
+      else if (placing && power.isOff(placing.id)) placing.run.cancel('it was turned off');
       for (const [id, deck] of Object.entries(config()?.decks ?? {})) {
         if (!deck.virtual) continue;
         const virtual = virtualOf(id, deck.virtual);
