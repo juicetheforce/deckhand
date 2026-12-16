@@ -229,7 +229,7 @@ password lets a small root helper grant access to that touchscreen alone,
 and to your user alone — not to whoever else logs in on the computer. Small, Medium and Large aim at keys
 about 23, 30 and 45 mm apart, from the screen's own reported size, or from
 its pixels when that size is implausible; **Grid Size** sets the rows and
-columns, up to 12 × 24, and says when the keys get very small. **Every page
+columns, up to 12 × 24. **Every page
 of a virtual deck has its own layout**, and the deck switches to it with the
 page. **A page is a grid or a custom layout for its whole life**: to change
 which, delete the page and make a new one. **The size chosen at Add is the
@@ -253,8 +253,7 @@ one of its eight handles to resize it, or type its X, Y, width and height, in
 the screen's pixels; nothing leaves the panel. Each control is a
 **rectangle**, with corners from square to a full pill, **round** or a
 **hexagon**, point up; round and hexagon stretch with their box, and **Lock
-proportions** keeps a box's shape. A control under about 15 mm says it is very
-small. Controls may overlap: the later is on top, a touch goes to the control
+proportions** keeps a box's shape. Controls may overlap: the later is on top, a touch goes to the control
 on top on its real shape, a control with something on top of it is marked,
 and **Bring to front** and **Send to back** change the order. **Duplicate**
 (Ctrl+D) adds a copy with its key, one grid step on — with several selected, a copy of each, stacked as the originals are; **Delete** names the
@@ -672,15 +671,31 @@ The daemon reads them that way without writing anything; the editor moves
 each panel onto its pages, and saves, when it opens the file.
 
 **A virtual deck can be placed on any screen**, as a panel with a frame of
-its own, pressed with the mouse. **Reposition…** in **Settings › Decks** moves and
-resizes one by hand: every screen dims, and the deck can be dragged to any place
-on any of them (but not onto a touchscreen that is a deck itself) and resized by
-its handles. Its edges go to the screen's and the taskbar's when they come
+its own, pressed with the mouse, or with a finger on a touchscreen. **Reposition…**
+in **Settings › Decks**, beside Add a virtual deck…, moves and
+resizes them by hand, every one that is turned on at once: every screen dims,
+and each deck can be dragged to any place on any of them and resized by
+its handles. A deck's edges go to the screen's and the taskbar's when they come
 near, and never past them. A page that is a fixed grid keeps its rows and columns,
 and its keys grow or shrink, from 32 to 160; with a custom page showing it
-takes any size, and its controls are scaled to fit. **Done** keeps it, **Esc**
-puts it back. A deck whose screen is not connected comes up on a laptop's own
-screen, or else the one the pointer is on. Its key under `decks` is then one of its own,
+takes any size, and its controls are scaled to fit. **Done** keeps them all, **Esc**
+puts them all back. A deck whose screen is not connected comes up on a laptop's own
+screen, or else the one the pointer is on: moved, it stays where you put it; left
+alone, it is still its own screen's. **A finger works too**, on the touchscreen it
+is on: it moves and resizes a deck there, and Done is at the top of any screen you
+touch. Taking a deck to another screen needs the mouse, and cancelling needs the Esc key.
+
+**A touchscreen is a screen like any other for these decks.** You tap one through
+the desktop, as you tap any program: Deckhand neither pairs nor takes over that
+touchscreen, and a touch anywhere else on it goes to whatever is there. **Your
+desktop has to know which screen the touchscreen belongs to**, or the touches land
+on another one, whatever the program: on KDE Plasma, **System Settings ›
+Touchscreen › Target display**. A touchscreen you added as a deck of its own
+(Add a virtual deck…) is another thing: that deck fills the screen and takes every
+touch on it. While it is on, the screen is **in use**: decks placed there are not
+shown, and none can be put there. Turn it off and they are back.
+
+In `config.json`, a placed deck's key under `decks` is one of its own,
 never a screen's, so a screen can hold several, and it has no touchscreen:
 
 ```jsonc
@@ -710,8 +725,7 @@ never a screen's, so a screen can hold several, and it has no touchscreen:
 Everything is in the screen's own units, whatever its scaling, and is drawn at
 the screen's real pixels, so it is as sharp at 125% as at 100%. A page whose
 `panel` has another size is scaled to fit the deck's area, centred. A left click
-is a touch, and a finger works too where the desktop handles the touchscreen;
-the right and middle buttons do nothing, and a click never takes the
+is a touch, and so is each finger; the right and middle buttons do nothing, and a click never takes the
 keyboard from the window you are in. A click between the keys does nothing and
 goes no further, **except where the page's background is at `"opacity": 0`**:
 there, and on the clear corners and the shadow, it reaches what is behind.
@@ -1317,10 +1331,10 @@ answered with the code `busy`.
 
 | cmd | args | does |
 | --- | --- | --- |
-| `status` | | active profile, every deck, the config's last reload, backups; a virtual deck's `touch`: `ready`, or why not (`not-paired`, `missing`, `opening`, `failed`, `locked`, `inactive`, `unknown`), and the connector it is shown on (`output`); `off: true` on a virtual deck turned off; `previewingSound`, the clip `sound.preview` is playing |
+| `status` | | active profile, every deck, the config's last reload, backups; a virtual deck's `touch`: `ready`, or why not (`not-paired`, `missing`, `opening`, `failed`, `locked`, `inactive`, `unknown`), and the connector it is shown on (`output`); `off: true` on a virtual deck turned off, `inUse: true` on a placed one whose screen another virtual deck fills; `previewingSound`, the clip `sound.preview` is playing |
 | `decks` | | connected decks: serial, model, geometry (each key's ID, place and size: grid cells on a Stream Deck, pixels of the canvas on a virtual deck), unsupported controls |
 | `screens` | | connected screens, each with its key, EDID details, native resolution, whether it is built in (`eDP`, `LVDS`, `DSI`) and the virtual deck on it if any; the touchscreens; and `canPlace`, whether this desktop can place a deck on a screen (null when it could not be asked) |
-| `virtual.place` | `deck` (a placed deck's key) | Reposition…: lets the person put the deck somewhere, on the screens themselves. Replies when Done is clicked, with its `output` and `place` as the config keeps them, and `onTop: true` when it now lies over a deck listed after it; the caller saves them, and the deck stays there for 10 seconds without. `cancelled` on Esc, a lock or a change of screens, and, with no reply to give, when the connection closes: the deck goes back. `busy` while one is being placed or paired, `unplaceable` where the desktop cannot |
+| `virtual.place` | | Reposition…: lets the person put the placed decks that are on somewhere, on the screens themselves. Replies when Done is clicked, with `decks`: for each one moved or resized, in the order they were put down, its key (`deck`), its `output` and `place` as the config keeps them, and `onTop: true` when it now lies over a deck listed after it. The caller saves them, and the decks stay there for 10 seconds without. One left alone is not named. `cancelled` on Esc, a lock or a change of screens, and, with no reply to give, when the connection closes: they all go back. `not_found` when none is on, `busy` while they are being placed or a screen is paired, `unplaceable` where the desktop cannot |
 | `virtual.pair` | `output` (a connector) | shows "Tap this screen" on that screen and waits up to 30 s for a tap — the touchscreens must already be readable, which the editor arranges; replies with the screen's key, the touchscreen tapped and the screen's size. Writes nothing. Cancelled if this connection closes |
 | `sound.preview` | `file`, optional `node`, `label`, `volume`; or `stop: true` | plays a clip once, as a Play sound key with those settings would — the editor's ▶ — replacing any clip it was playing; replies when it has started. `status` and the `state` event carry `previewingSound` while it plays |
 | `virtual.power` | `deck` (a screen key), optional `on` (true or false; absent: the other way) | turns a virtual deck on or off, as its key does; replies `{ deck, on }`. `not_found` for a screen that is not a virtual deck |
@@ -1422,9 +1436,9 @@ off — which lasts across restarts: turn it on again. `deckhand decks` lists it
 screen is connected. The journal says whether its display helper started;
 virtual decks need a Wayland session.
 
-**A virtual deck's touchscreen touches the wrong screen while the deck is
-off.** Off, its touches belong to the desktop again, which sends them where
-its own setting says: on KDE Plasma, **System Settings › Touchscreen ›
+**Touches land on the wrong screen** — on a touchscreen whose own deck is off,
+or on a deck placed there. They belong to the desktop then, which sends them
+where its own setting says: on KDE Plasma, **System Settings › Touchscreen ›
 Target display**. Unset, they may land on another screen.
 
 **A Play sound key is silent.** The journal says why the press failed: the
