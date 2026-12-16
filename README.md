@@ -30,8 +30,8 @@ deck gets a few new ways to look the way you want.
   level is drawn in a colour you choose, and follows changes made anywhere
   else, such as your desktop's own volume control. Their art can be your own
   images, layer by layer.
-- **A background for every page** of a virtual deck: a colour, an image if
-  you like, and an opacity, so below 100% what is behind the deck on that screen shows
+- **A background for every page** of a virtual deck: a colour, a texture — carbon
+  fibre, brushed aluminium, brushed dark or your own — or an image, and an opacity, so below 100% what is behind the deck on that screen shows
   through.
 - **Every page of a virtual deck has its own layout**, so one page can be a
   big grid of small keys and the next a few large buttons.
@@ -159,8 +159,9 @@ touch panel.
 
 - **Touch feedback**: a pressed button is drawn pressed, and a slider or dial
   lights up while held. One switch in Settings › General turns it off.
-- **Every page has its own background**: a colour, an image filling the screen
-  or fitted inside it, and an opacity. Below 100% the screen is see-through,
+- **Every page has its own background**: a colour, a texture or an image filling the screen,
+  fitted inside it or repeated, and an opacity. Carbon fibre, brushed aluminium and
+  brushed dark are built in, and you can add textures of your own. Below 100% the screen is see-through,
   so whatever is behind the deck on that screen shows between the buttons, and
   can't be touched there; the buttons themselves always stay solid. A new page
   starts black.

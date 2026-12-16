@@ -326,14 +326,24 @@ finger is on one, its thumb or knob is drawn brighter, unless Touch feedback
 is off. A lock, a page change or any other way off the page ends a drag with
 the value where it is. **A page's background.** The picture icon in a virtual deck's top bar, on any
 page, opens the background of the page it shows, named in the panel: a
-**colour** (a swatch or its hex), an optional **image** — chosen from the same
-browser as icons, a PNG, JPEG, WebP, GIF or SVG of at most 10 MB and 4096 px
-on its longer side; one that isn't is dimmed there with the reason — shown as
-**Fill** (covering the screen, cropped) or **Fit** (all of it, the colour
-around it), and one **opacity** for the whole background, colour and image
-together, from 100% down to fully clear. Below 100%, whatever is on that screen
-behind the deck shows through, and can't be touched: a touch there does
-nothing. The buttons never fade, and the background never shows through one.
+**colour** (a swatch or its hex); a **texture** or an **image** over it, one
+or the other, so choosing either clears the other; and one **opacity** for the
+whole background, colour and picture together, from 100% down to fully clear.
+A texture is a small image repeated over the whole page at the screen's own
+pixels, so it looks the same on a small deck and a large one: **Carbon fibre**,
+**Brushed aluminium** or **Brushed dark**, or one of your own, added with **+**
+and from then on offered on every page of every virtual deck. Yours stays where
+it is on your disk, as an icon does; if the file goes away, the page shows its colour.
+**Remove…** takes it off the list, and pages that have it go back to their
+colour; when other pages do, it first says how many. An image is chosen from the same
+browser as icons and shown as
+**Fill** (covering the screen, cropped), **Fit** (all of it, the colour
+around it) or **Tile** (repeated, on this page alone). Either is a PNG, JPEG,
+WebP, GIF or SVG of at most 10 MB and 4096 px
+on its longer side; one that isn't is dimmed in the browser with the reason.
+Below 100% opacity, whatever is on that screen
+behind the deck shows through. On a deck that fills a touchscreen it can't be
+touched: a touch there does nothing. The buttons never fade, and the background never shows through one.
 The background covers the whole screen, also when a layout is shown scaled on
 a screen of another size. A new page starts black; Change layout… keeps a
 page's background. Brightness and Sleep all decks dim the background with
@@ -651,16 +661,24 @@ A virtual deck's page can have a `background`:
 ```jsonc
 "background": {
   "color": "#102030",           // black unless set
-  "image": "~/Pictures/dusk.png", // optional, a path as an icon's; never copied
-  "fit": "fill",                // fill (the default: covers the screen, cropped) or fit
+  "texture": "builtin:carbon-fibre", // optional: repeated over the page; or a path as an icon's, never copied
+  "image": "~/Pictures/dusk.png", // instead of a texture, never with one; a path as an icon's
+  "fit": "fill",                // the image: fill (the default: covers the screen, cropped), fit or tile
   "opacity": 60                 // 0–100, of the whole background; 100 unless set
 }
 ```
 
-With none — black, opaque — the screen is drawn as it always was. An image
+The built-in textures are `builtin:carbon-fibre`, `builtin:brushed-aluminium`
+and `builtin:brushed-dark`. Your own, offered on every page, are the top-level
+`"textures"`, a list of paths; a page may name one that isn't on it. A texture,
+and an image as `tile`, starts at the deck's top left corner and is drawn pixel
+for pixel — except on a deck that fills a touchscreen whose scaling isn't a whole
+number (125%, say), where the desktop resizes the whole deck.
+
+With none — black, opaque — the screen is drawn as it always was. A texture or an image
 beyond the limits (PNG, JPEG, WebP, GIF or SVG, 10 MB, 4096 px on its longer
-side) is left out, the colour shown alone, and the log says why. An export
-carries a background's image as it carries icons. On a screen of another size the canvas
+side), or not there, is left out, the colour shown alone, and the log says why. An export
+carries background images and textures, the list's too, as it carries icons. On a screen of another size the canvas
 is scaled to fit, centred. A page with no `panel`, or a `panel` with no
 controls, uses the deck's default; with none at all, a Medium grid for the
 screen, so a virtual deck never shows no keys. **Configs from
@@ -1543,7 +1561,10 @@ The checks:
   Its `smoke-appearance.mjs` drives a session on a device of its own with
   the fake input helper set before anything is imported: a key there sends
   its hotkey, and the real helper would type it into the desktop.
-  `smoke-values.mjs` does the same for sliders and dials, with the fake pactl
+  `smoke-textures.mjs` holds the files in `assets/textures/` to what
+  `scripts/make-textures.mjs` draws — to change one, change its numbers there and
+  run it — and to having no seam.
+  `smoke-values.mjs` does the same as `smoke-appearance.mjs` for sliders and dials, with the fake pactl
   and a fake logind: no test sends a volume or brightness change to the
   machine's own devices.
 - `editor/`: `npm test`, and `npm run check:shared`, `check:bridge`,
