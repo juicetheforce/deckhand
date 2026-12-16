@@ -705,8 +705,10 @@ keyboard from the window you are in. A click between the keys does nothing and
 goes no further, **except where the page's background is at `"opacity": 0`**:
 there, and on the clear corners and the shadow, it reaches what is behind.
 Brightness dims the deck and nothing around it. Asleep, it stays as a dark
-shape, and any click on it wakes it without pressing a key. Later decks in
-`decks` are shown over earlier ones where they overlap. A deck whose screen is
+shape, and any click on it wakes it without pressing a key. Where
+decks overlap, the one shown last is on top: they are shown in the order of
+`decks` when Deckhand starts, and one turned back on, or whose screen comes
+back, comes up on top. A deck whose screen is
 not connected is not shown, and comes back with it. It needs a desktop with
 the layer-shell protocol (KDE Plasma and most others on Wayland, not GNOME);
 elsewhere it is not shown, and the log says so once.

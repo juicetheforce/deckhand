@@ -290,9 +290,11 @@ driver, session, pages and hit test; what differs is below them.
   to be at the deck's own edge, and cuts the shadow there if the compositor then says
   the deck reaches another screen.
 
-- **Where decks overlap, the later under `decks` is on top**: the compositor
-  stacks them by what was shown last, so each is opened once the one before it on
-  that screen is there. Best effort after a screen goes and comes back.
+- **Where decks overlap, the one shown last is on top**, which is how the
+  compositor stacks them. At start they are shown in the order of `decks`, each
+  opened once the one before it on that screen is there; one turned back on, or
+  whose screen comes back, comes up on top. Putting it back under the others would
+  mean showing each of those again.
 
 At rest it costs what any virtual deck does: the helper blocks in `poll()` (two
 decks shown for ten minutes under a headless KWin: no CPU time at all, and KWin's
