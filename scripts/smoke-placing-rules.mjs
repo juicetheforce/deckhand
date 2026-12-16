@@ -64,6 +64,18 @@ check('its top left corner dragged: the bottom right stays', (() => { const b = 
 check('never smaller than a 32 px key, nor larger than 160', right(1).w === areaFor(keeps, KEY_SIDE.min).width + 24 && resized({ ...middle, x: 0, y: 0 }, { x: 1, y: 1 }, { x: 9999, y: 9999 }, keeps, 12, { w: 9999, h: 9999 }).w === areaFor(keeps, KEY_SIDE.max).width + 24);
 check('never past the room: the key stops at what fits', HANDLES.every((h) => { const b = resized(middle, h, { x: h.x < 0 ? -500 : 5000, y: h.y < 0 ? -500 : 5000 }, keeps, 12, laptop.room); return b.x >= 0 && b.y >= 0 && b.x + b.w <= laptop.room.w && b.y + b.h <= laptop.room.h; }));
 
+{
+  // A grid whose keys are under 32 already (written by hand, or from a touchscreen deck): 24 × 2 of 20, in a room 884 would not fit.
+  const small = { size: { width: 24 * 20 + 23 * 3, height: 43 }, preset: 'custom', controls: Array.from({ length: 48 }, (_, i) => ({ id: `k${i + 1}`, x: (i % 24) * 23, y: Math.floor(i / 24) * 23, w: 20, h: 20 })) };
+  const was = { x: 10, y: 10, w: 573, h: 67 };
+  const room = { w: 800, h: 600 };
+  const every = [700, 2000, 583, 300].map((x) => resized(was, { x: 1, y: 1 }, { x, y: 77 }, keepsOf(small), 12, room));
+  check('a grid of smaller keys than that is never made too large for the room by a resize', every.every((b) => b.x + b.w <= room.w && b.y + b.h <= room.h), every);
+  check('…is left its size by a handle not moved, grows, and is not made smaller still', every[2].w === 573 && every[1].w > 573 && every[3].w === 573, every);
+  const narrow = resized({ x: 0, y: 0, w: 300, h: 100 }, { x: 1, y: 0 }, { x: 320, y: 0 }, keepsOf(grid(12, 1)), 12, { w: 330, h: 600 });
+  check('a screen too narrow for keys of 32: the largest that fit', narrow.w <= 330 && narrow.w > 290, narrow);
+}
+
 console.log('resizing a custom page');
 const free = resized(middle, { x: 1, y: 1 }, { x: 1300.4, y: 900 }, null, 12, laptop.room);
 check('it goes where the handle goes, freely', same(free, { x: 700, y: 500, w: 600, h: 400 }), free);

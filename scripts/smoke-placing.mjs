@@ -372,6 +372,30 @@ await until(() => run.over !== null);
 await sleep(300);
 check('taken out of the config while it is placed: cancelled, and gone', run.over?.code === 'cancelled' && (await until(() => !sessions.has(KEY))), run.over);
 
+console.log('the first screen turned off in the desktop\'s settings');
+// A laptop's with its lid closed: still plugged in, and no overlay can be on it.
+config = validateConfig(configOf());
+await sysfs.plug('DP-0', 'connected', monitor('0000', 'Closed'), ['1920x1080']);
+await useHelper(FAKE.replace('exec ', `FAKE_PANEL_DESKS='${JSON.stringify({ ...DESKS, 'DP-0': { off: true } })}' exec `));
+await scan();
+await until(() => sessions.has(KEY));
+await sleep(300);
+run = await begin();
+{
+  // One that is still there: an overlay started again is the newer of two on its screen.
+  const there = (await frames()).slice(run.from).filter((f) => ['start', 'Q'].includes(f.type) && (f.type === 'Q' || f.overlay));
+  const open = new Map();
+  for (const f of there) if (f.type === 'start' && f.output !== 'DP-0') open.set(f.output, f);
+  check('the others are placed on, and one of them has the keyboard, for Esc', open.size === 2 && [...open.values()].filter((f) => f.keyboard).length === 1 && run.over === null, there);
+  await tell([...open.values()].find((f) => f.keyboard)?.output ?? 'Virtual-0', { ev: 'esc' });
+  await until(() => run.over !== null);
+  check('…Esc ends it', run.over.code === 'cancelled');
+}
+await sysfs.unplugConnector('DP-0');
+config = validateConfig({ ...configOf(), decks: { 'TST-0003': configOf().decks['TST-0003'] } });
+await scan();
+await until(() => !sessions.has(KEY));
+
 console.log('its screen missing');
 config = validateConfig(configOf({ output: 'Virtual-9', place: { ...PLACE, screen: 'TST-0009', screenName: 'Gone', corner: 'top-left', offset: { x: 5000, y: 100 } } }));
 await scan();

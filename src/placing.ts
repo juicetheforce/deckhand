@@ -180,8 +180,11 @@ export function resized(from: Box, handle: Handle, to: { x: number; y: number },
       const area = areaFor(keeps, key);
       return area.width + pad <= across && area.height + pad <= down;
     };
-    let key: number = KEY_SIDE.min;
-    for (let k = KEY_SIDE.min; k <= KEY_SIDE.max; k++) {
+    // A grid whose keys are smaller already keeps them, and a room too small for the least key has what fits.
+    let least = Math.min(KEY_SIDE.min, Math.max(1, Math.floor(keeps.key)));
+    while (least > 1 && !fits(least, x.most, y.most)) least--;
+    let key = least;
+    for (let k = least; k <= KEY_SIDE.max; k++) {
       // As large as the edge dragged asks for — the further of two — and the room allows.
       const reaches = (handle.x !== 0 && fits(k, x.want, Infinity)) || (handle.y !== 0 && fits(k, Infinity, y.want));
       if (reaches && fits(k, x.most, y.most)) key = k;

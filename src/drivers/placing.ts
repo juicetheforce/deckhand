@@ -259,6 +259,13 @@ export class Placing {
     const started = await Promise.all(screens.map((s, i) => Overlay.start(bin, s, i === 0)));
     this.overlays = started.filter((o): o is Overlay => o instanceof Overlay);
     if (started.includes('unplaceable')) throw new PlacingError('unplaceable', 'this desktop cannot place a deck on a screen');
+    if (this.overlays.length > 0 && !(started[0] instanceof Overlay)) {
+      // The one for Esc is not there: a screen plugged in but turned off in the desktop's settings, a closed laptop's. Another has the keyboard.
+      const [instead] = this.overlays.splice(0, 1);
+      await instead.quit();
+      const again = await Overlay.start(bin, instead.info, true);
+      if (again instanceof Overlay) this.overlays.unshift(again);
+    }
     if (this.overlays.length === 0) throw new PlacingError('action_failed', 'the placing overlay could not be shown on any screen');
     for (const overlay of this.overlays) {
       overlay.onEvent = (event) => this.onEvent(overlay, event);

@@ -30,7 +30,8 @@
  *
  *   FAKE_PANEL_DESKS     JSON: for a placing overlay (--overlay), each output's
  *                        { screen: [x,y,w,h], room: [w,h], start: [x,y], scale,
- *                        before: […] },
+ *                        before: […] }, or { off: true }: plugged in, and
+ *                        turned off in the desktop's settings;
  *                        `before` said ahead of "ready"; it listens on
  *                        <dir>/overlay-<output>.sock
  *
@@ -60,6 +61,10 @@ const overlay = process.argv.includes('--overlay');
 let place = process.argv.includes('--place') ? process.argv[process.argv.indexOf('--place') + 1] : null;
 record({ type: 'start', output, pid: process.pid, ...(place ? { place } : {}), ...(overlay ? { overlay, keyboard: process.argv.includes('--keyboard') } : {}) });
 if (process.env.FAKE_PANEL_FAIL === 'no-output') {
+  say({ ev: 'error', message: `no output named ${output}` });
+  process.exit(2);
+}
+if (overlay && JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output]?.off) {
   say({ ev: 'error', message: `no output named ${output}` });
   process.exit(2);
 }
