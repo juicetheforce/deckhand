@@ -117,7 +117,11 @@ async function helperSays(connector, ...events) {
   if (!said) throw new Error(`no fake helper listening on ${connector}`);
   await sleep(100);
 }
-const frames = async () => (await fs.readFile(PANEL_LOG, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+/** The log's whole lines: the last may still be being written. */
+const frames = async () => {
+  const text = await fs.readFile(PANEL_LOG, 'utf8').catch(() => '');
+  return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+};
 
 await fs.mkdir(CONFIG_DIR, { recursive: true });
 await writeConfig(configWith(grid('k', 2, 3, 240)));

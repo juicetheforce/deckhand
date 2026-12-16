@@ -8,7 +8,29 @@
  * changed. It does nothing at rest: one poll() over its stdin and the
  * windowing system, no timer.
  *
- *   deckhand-panel --output DP-4 [--dump FILE]
+ *   deckhand-panel --output DP-4 [--place PLACE] [--dump FILE]
+ *
+ * With --place, a deck on a screen it does not fill (struct panel_place): a
+ * surface of its own size, above the desktop's windows, pressed with the mouse
+ * or a finger the desktop gives it, never taking the keyboard. PLACE is
+ *   corner,x,y,w,h,left,top,right,bottom,radius,above
+ * — "top-left", "top-right", "bottom-left" or "bottom-right", then whole
+ * numbers in the screen's own units: how far in from that corner, the deck's
+ * outside, the shadow's room on each side, its corners' radius, and 1 to stay
+ * above fullscreen apps or 0. What differs from a whole screen:
+ *   - "ready" gives the size in pixels of the deck's whole picture, the
+ *     shadow's room included, and the screen's real scaling ("scale":1.25). The
+ *     daemon draws at those pixels, so the canvas ('K') is that picture.
+ *   - Nothing is shown until its first background ('G'), and 'K' clears
+ *     nothing: the page before stays until the new one's background replaces
+ *     it, so a page change never flashes.
+ *   - The background is a picture of the whole deck — shadow, frame and page,
+ *     clear outside them — and is never declared opaque.
+ *   - 'B' dims what the deck draws and nothing behind it: where it is clear it
+ *     stays clear, at 0 too.
+ *   - A click is the deck's where it is inside its rounded outline and
+ *     something is drawn; anywhere else — its shadow, a corner, a background
+ *     turned down to nothing — it goes to what is behind.
  *
  * stdin, from the daemon — binary frames, little-endian:
  *   u32 length (of everything after it), u8 type, then the body
@@ -53,6 +75,10 @@
  *                its way down. Ignored for a contact not down. Movement of any
  *                other contact is never reported, so a button's touch is
  *                exactly what it always was.
+ *   'H' hold     u8 1: show nothing new until 0, so what is drawn between
+ *                them — a page's background and every key — is seen at once.
+ *   'P' place    a PLACE as above: moves or resizes the deck. "ready" follows
+ *                when its picture has a new size, or must be drawn again.
  *   'Q' quit
  *
  * stdout, to the daemon — one JSON object per line:
@@ -73,7 +99,8 @@
  *        moved, in canvas units: at most once per frame of the touchscreen
  *   {"ev":"touch","contact":…,"edge":"up"}
  *   {"ev":"tap","device":…}   pairing: the first touchscreen touched
- *   {"ev":"error","message":…}  before a non-zero exit
+ *   {"ev":"unplaceable"}  before exit 6: --place on a desktop that cannot
+ *   {"ev":"error","message":…}  before any other non-zero exit
  *
  * A touch's position is mapped back through the output's transform (a
  * rotated screen's touchscreen still reports in its own orientation) and the
@@ -83,7 +110,7 @@
  *
  * Exit: 0 asked to (Q, or stdin closed), 2 bad arguments or no such output,
  * 3 the compositor would not show the panel, 4 the windowing system went away,
- * 5 a bad frame. Losing the output is not an exit ("output-lost").
+ * 5 a bad frame, 6 this desktop has no way to place a deck (--place). Losing the output is not an exit ("output-lost").
  *
  * deckhand-panel --idle DIM_MS SLEEP_MS, and --idle-probe: idle.c. Nothing is shown.
  *
@@ -112,6 +139,8 @@
 #define MAX_FRAME (8192u * 8192u * 4u + 64u)
 
 static struct panel_output out;
+/* Where the deck is on its screen; place.on is 0 when it is the whole screen. */
+static struct panel_place place;
 
 /* The canvas, in the daemon's units, and where it lands on the screen. */
 static unsigned canvas_w, canvas_h;
@@ -197,8 +226,8 @@ static void emit_device(const char *ev, const char *path, const char *message) {
 static void emit_ready(void) {
   char line[400];
   snprintf(line, sizeof line,
-           "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%d,\"transform\":%d,\"surface\":\"%s\"}",
-           out.name, out.width, out.height, out.scale, out.transform, out.surface_kind);
+           "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%.10g,\"transform\":%d,\"surface\":\"%s\"}",
+           out.name, place.on ? out.picture_w : out.width, place.on ? out.picture_h : out.height, out.scale, out.transform, out.surface_kind);
   emit(line);
 }
 
@@ -209,10 +238,17 @@ static uint32_t u32_at(const unsigned char *p) {
   return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-/* Work out where the canvas lands on the screen: as large as fits, centred. */
+/* Work out where the canvas lands on the screen: as large as fits, centred. A
+ * placed deck's is its whole picture, of which the surface shows a part. */
 static void place_canvas(void) {
   int w, h, stride;
   platform_canvas(&w, &h, &stride);
+  if (place.on) {
+    scale = canvas_w > 0 ? (double)out.picture_w / canvas_w : 1.0;
+    origin_x = -out.cut_x;
+    origin_y = -out.cut_y;
+    return;
+  }
   if (canvas_w == 0 || canvas_h == 0) {
     scale = 1.0;
     origin_x = origin_y = 0;
@@ -249,21 +285,52 @@ static void dim_out(uint32_t *dst, const uint32_t *src, size_t count) {
   }
 }
 
+/* dim_out for a placed deck: the colours alone, so it covers exactly what it covered. */
+static void dim_drawn(uint32_t *dst, const uint32_t *src, size_t count) {
+  const uint32_t f = light256;
+  for (size_t i = 0; i < count; i++) {
+    uint32_t p = src[i];
+    uint32_t rb = ((p & 0x00ff00ffu) * f >> 8) & 0x00ff00ffu;
+    uint32_t g = ((p & 0x0000ff00u) * f >> 8) & 0x0000ff00u;
+    dst[i] = (p & 0xff000000u) | rb | g;
+  }
+}
+
+/* What is handed to the compositor below full brightness, and to a test's dump. */
+static void dim(uint32_t *dst, const uint32_t *src, size_t count) {
+  if (place.on) dim_drawn(dst, src, count);
+  else dim_out(dst, src, count);
+}
+
 /* A new brightness: the whole screen shown at it with the next frame, nothing redrawn. */
 static void set_brightness(unsigned level) {
   if (level == brightness) return;
   brightness = level;
   light256 = (LIGHT[level] * 256 + 500) / 1000;
   veil_add = 255 - (255 * light256 >> 8);
-  platform_set_copy(brightness == 100 ? NULL : dim_out);
+  platform_set_copy(brightness == 100 ? NULL : dim);
   int w, h, stride;
   platform_canvas(&w, &h, &stride);
   platform_damage(0, 0, w, h);
 }
 
+/* A placed deck: something has become clear or stopped being, so where it takes clicks is worked out again. */
+static int clickable_stale;
+/* It has been given a background since its surface was made: until then nothing is shown. */
+static int ground_given;
+/* The daemon's 'H'. */
+static int held;
+
 /* The background under a screen pixel, premultiplied. */
 static uint32_t ground_at(int x, int y, int sw, int sh) {
   if (!ground_px) return ground;
+  if (place.on) {
+    x += out.cut_x;
+    y += out.cut_y;
+    sw = out.picture_w;
+    sh = out.picture_h;
+    if (x < 0 || y < 0 || x >= sw || y >= sh) return 0;
+  }
   unsigned gx = (unsigned)((uint64_t)x * ground_w / (unsigned)sw), gy = (unsigned)((uint64_t)y * ground_h / (unsigned)sh);
   if (gx >= ground_w) gx = ground_w - 1;
   if (gy >= ground_h) gy = ground_h - 1;
@@ -282,7 +349,8 @@ static void set_ground(uint32_t colour, uint32_t *picture, unsigned w, unsigned 
   ground_px = picture;
   ground_w = picture ? w : 0;
   ground_h = picture ? h : 0;
-  platform_translucent(ground_see_through());
+  if (place.on) clickable_stale = 1;
+  else platform_translucent(ground_see_through());
 }
 
 static void fill_background(void) {
@@ -316,6 +384,10 @@ static int take_ground(const unsigned char *body, size_t len) {
   }
   set_ground(colour, picture, w, h);
   fill_background();
+  if (place.on && !ground_given) {
+    ground_given = 1;
+    platform_hold(held);
+  }
   return 0;
 }
 
@@ -351,6 +423,7 @@ static void draw_image(int x, int y, unsigned w, unsigned h, const unsigned char
       const unsigned char *s = rgba + ((size_t)sy * w + (size_t)sx) * 4;
       uint32_t *d = &px[ty * stride + tx];
       unsigned a = s[3];
+      if (place.on && !(*d >> 24)) clickable_stale = 1;
       if (a == 255) {
         *d = 0xff000000u | (uint32_t)s[0] << 16 | (uint32_t)s[1] << 8 | s[2];
         continue;
@@ -359,6 +432,7 @@ static void draw_image(int x, int y, unsigned w, unsigned h, const unsigned char
       uint32_t under = ground_at(tx, ty, sw, sh);
       if (a == 0) {
         *d = under;
+        if (place.on && !(under >> 24)) clickable_stale = 1;
         continue;
       }
       unsigned ua = under >> 24, ur = (under >> 16) & 0xff, ug = (under >> 8) & 0xff, ub = under & 0xff;
@@ -371,6 +445,98 @@ static void draw_image(int x, int y, unsigned w, unsigned h, const unsigned char
   platform_damage(x0, y0, x1 - x0, y1 - y0);
 }
 
+/* Whether a pixel's centre is inside a box with rounded corners. */
+static int in_rounded(double x, double y, double w, double h, double r) {
+  if (x < 0 || y < 0 || x >= w || y >= h) return 0;
+  double cx = x < r ? r : x > w - r ? w - r : x, cy = y < r ? r : y > h - r ? h - r : y;
+  return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
+}
+
+/* Where a placed deck takes clicks: inside its rounded outline, wherever
+ * something is drawn. Runs of pixels, equal neighbouring rows as one. */
+static void update_clickable(void) {
+  static struct panel_rect *rects;
+  static int room;
+  clickable_stale = 0;
+  int w, h, stride, count = 0, open = 0; /* open: the first rectangle of the row before, which this row may extend */
+  const uint32_t *px = platform_canvas(&w, &h, &stride);
+  if (!px) return;
+  double unit = out.scale, left = (int)(place.shadow_left * unit + 0.5) - out.cut_x, top = (int)(place.shadow_top * unit + 0.5) - out.cut_y;
+  double dw = place.w * unit, dh = place.h * unit, r = place.radius * unit;
+  /* No rounder than it is drawn (src/shapes.ts cornerRadius): half the shorter side. */
+  if (r > dw / 2) r = dw / 2;
+  if (r > dh / 2) r = dh / 2;
+  for (int y = 0; y < h; y++) {
+    int first = count;
+    for (int x = 0; x < w;) {
+#define TAKES(x) ((px[(size_t)y * stride + (x)] >> 24) && in_rounded((x) + 0.5 - left, y + 0.5 - top, dw, dh, r))
+      if (!TAKES(x)) { x++; continue; }
+      int x1 = x + 1;
+      while (x1 < w && TAKES(x1)) x1++;
+#undef TAKES
+      if (count == room) {
+        int more = room ? room * 2 : 256;
+        struct panel_rect *grown = realloc(rects, (size_t)more * sizeof *rects);
+        if (!grown) return;
+        rects = grown;
+        room = more;
+      }
+      rects[count++] = (struct panel_rect){ x, y, x1 - x, 1 };
+      x = x1;
+    }
+    int same = count - first == first - open && first > open;
+    for (int i = 0; same && i < count - first; i++)
+      same = rects[open + i].x == rects[first + i].x && rects[open + i].w == rects[first + i].w && rects[open + i].y + rects[open + i].h == y;
+    if (same) {
+      for (int i = open; i < first; i++) rects[i].h++;
+      count = first;
+    } else {
+      open = first;
+    }
+  }
+  platform_clickable(rects, count);
+}
+
+/* Show what changed; a placed deck's clicks go with what is shown. */
+static void present(void) {
+  if (place.on && clickable_stale && ground_given) update_clickable();
+  platform_present();
+}
+
+/* The surface's canvas is new and blank: a placed deck shows nothing until its background is sent again. */
+static void blank_canvas(void) {
+  place_canvas();
+  if (place.on) {
+    free(ground_px);
+    ground_px = NULL;
+    ground = 0;
+    ground_given = 0;
+    platform_hold(1);
+    return;
+  }
+  fill_background();
+}
+
+/* A PLACE (see the top). Returns 0, or -1 when it is not one. */
+static int parse_place(const char *text, struct panel_place *p) {
+  char corner[16];
+  int end = 0;
+  memset(p, 0, sizeof *p);
+  if (sscanf(text, "%15[a-z-],%d,%d,%d,%d,%d,%d,%d,%d,%d,%d%n", corner, &p->x, &p->y, &p->w, &p->h, &p->shadow_left, &p->shadow_top, &p->shadow_right,
+             &p->shadow_bottom, &p->radius, &p->above, &end) != 11 || text[end])
+    return -1;
+  if (!strcmp(corner, "top-left")) p->right = 0, p->bottom = 0;
+  else if (!strcmp(corner, "top-right")) p->right = 1, p->bottom = 0;
+  else if (!strcmp(corner, "bottom-left")) p->right = 0, p->bottom = 1;
+  else if (!strcmp(corner, "bottom-right")) p->right = 1, p->bottom = 1;
+  else return -1;
+  const int numbers[] = { p->x, p->y, p->w, p->h, p->shadow_left, p->shadow_top, p->shadow_right, p->shadow_bottom, p->radius, p->above };
+  for (size_t i = 0; i < sizeof numbers / sizeof *numbers; i++)
+    if (numbers[i] < 0 || numbers[i] > MAX_IMAGE_COORD / 4) return -1;
+  if (p->w < 1 || p->h < 1 || p->above > 1) return -1;
+  p->on = 1;
+  return 0;
+}
 
 
 /* ---- touch ---- */
@@ -412,18 +578,9 @@ static void untransform(double u, double v, double *lu, double *lv) {
   }
 }
 
-static void on_contact(int source, int contact, int down, double u, double v) {
-  if (touch_role[source] != 't') return;
-  if (touch_mode == 2) {
-    if (down && !tapped) {
-      tapped = 1;
-      emit_device("tap", touch_path(source), NULL);
-    }
-    return;
-  }
+/* Tell the daemon of a contact, at a point of the surface in its pixels: down 1, moved 2 — only one it follows — or lifted 0. */
+static void say_contact(int id, int down, double px, double py) {
   char line[200];
-  /* Unique across sources: the daemon tracks contacts by this alone. */
-  int id = source * 100 + contact;
   int at = contact_slot(id);
   if (!down) {
     if (at >= 0) contacts_down[at] = contacts_down[--contacts_down_n];
@@ -437,13 +594,27 @@ static void on_contact(int source, int contact, int down, double u, double v) {
     if (at < 0 && contacts_down_n < MAX_CONTACTS) at = contacts_down_n++;
     if (at >= 0) contacts_down[at].id = id, contacts_down[at].followed = 0;
   }
-  double lu, lv;
-  untransform(u, v, &lu, &lv);
-  int w, h, stride;
-  platform_canvas(&w, &h, &stride);
-  double x = (lu * w - origin_x) / scale, y = (lv * h - origin_y) / scale;
+  double x = (px - origin_x) / scale, y = (py - origin_y) / scale;
   snprintf(line, sizeof line, "{\"ev\":\"touch\",\"contact\":%d,\"edge\":\"%s\",\"x\":%.1f,\"y\":%.1f}", id, down == 2 ? "move" : "down", x, y);
   emit(line);
+}
+
+/* A touchscreen Deckhand reads itself. */
+static void on_contact(int source, int contact, int down, double u, double v) {
+  if (touch_role[source] != 't') return;
+  if (touch_mode == 2) {
+    if (down && !tapped) {
+      tapped = 1;
+      emit_device("tap", touch_path(source), NULL);
+    }
+    return;
+  }
+  double lu = 0, lv = 0;
+  if (down) untransform(u, v, &lu, &lv);
+  int w, h, stride;
+  platform_canvas(&w, &h, &stride);
+  /* Unique across sources: the daemon tracks contacts by this alone. */
+  say_contact(source * 100 + contact, down, lu * w, lv * h);
 }
 
 /* A 'T' frame: close what was read, open what it names. */
@@ -491,6 +662,11 @@ static int handle_frames(void) {
         if (body_len != 11) { emit_error("bad canvas frame"); return 5; }
         canvas_w = u32_at(body);
         canvas_h = u32_at(body + 4);
+        if (place.on) {
+          /* What is shown stays until the page's background replaces it. */
+          place_canvas();
+          break;
+        }
         /* An opaque colour: the page's own background, if it has one, follows ('G'). */
         set_ground(0xff000000u | (uint32_t)body[8] << 16 | (uint32_t)body[9] << 8 | body[10], NULL, 0, 0);
         place_canvas();
@@ -517,7 +693,7 @@ static int handle_frames(void) {
         break;
       }
       case 'C':
-        fill_background();
+        if (!place.on || ground_given) fill_background();
         break;
       case 'B':
         if (body_len != 1 || body[0] > 100) { emit_error("bad brightness frame"); return 5; }
@@ -532,6 +708,26 @@ static int handle_frames(void) {
         if (body_len != 4) { emit_error("bad follow frame"); return 5; }
         int at = contact_slot((int)u32_at(body));
         if (at >= 0) contacts_down[at].followed = 1;
+        break;
+      }
+      case 'H':
+        if (body_len != 1) { emit_error("bad hold frame"); return 5; }
+        held = body[0] != 0;
+        platform_hold(held || (place.on && !ground_given));
+        break;
+      case 'P': {
+        char text[256];
+        struct panel_place next;
+        if (!place.on || body_len >= sizeof text) { emit_error("bad place frame"); return 5; }
+        memcpy(text, body, body_len);
+        text[body_len] = 0;
+        if (parse_place(text, &next)) { emit_error("bad place frame"); return 5; }
+        place = next;
+        clickable_stale = 1;
+        if (platform_move(&place)) {
+          blank_canvas();
+          emit_ready();
+        }
         break;
       }
       case 'Q':
@@ -586,7 +782,7 @@ static void write_dump(const char *path) {
   for (int y = 0; y < h; y++)
     for (int x = 0; x < w; x++) {
       uint32_t p;
-      dim_out(&p, &px[y * stride + x], 1);
+      dim(&p, &px[y * stride + x], 1);
       unsigned char rgb[3] = { (p >> 16) & 0xff, (p >> 8) & 0xff, p & 0xff };
       fwrite(rgb, 1, 3, f);
     }
@@ -599,7 +795,7 @@ static void write_dump(const char *path) {
   for (int y = 0; y < h; y++)
     for (int x = 0; x < w; x++) {
       uint32_t p;
-      dim_out(&p, &px[y * stride + x], 1);
+      dim(&p, &px[y * stride + x], 1);
       fputc((int)(p >> 24), f);
     }
   fclose(f);
@@ -626,6 +822,9 @@ int main(int argc, char **argv) {
   if (argc > 1 && !strncmp(argv[1], "--idle", 6)) return idle_main(argc, argv);
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--output") && i + 1 < argc) output = argv[++i];
+    else if (!strcmp(argv[i], "--place") && i + 1 < argc) {
+      if (parse_place(argv[++i], &place)) { fprintf(stderr, "bad place: %s\n", argv[i]); return 2; }
+    }
     else if (!strcmp(argv[i], "--dump") && i + 1 < argc) dump = argv[++i];
     else if (!strcmp(argv[i], "--present-log") && i + 1 < argc) {
       present_log = fopen(argv[++i], "a");
@@ -634,21 +833,22 @@ int main(int argc, char **argv) {
     }
     else if (!strcmp(argv[i], "--touch-test-range") && i + 1 < argc) touch_test_max = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--version")) { puts("deckhand-panel 1"); return 0; }
-    else { fprintf(stderr, "usage: deckhand-panel --output NAME [--dump FILE] [--touch-test-range MAX]\n"); return 2; }
+    else { fprintf(stderr, "usage: deckhand-panel --output NAME [--place PLACE] [--dump FILE] [--touch-test-range MAX]\n"); return 2; }
   }
-  if (!output) { fprintf(stderr, "usage: deckhand-panel --output NAME [--dump FILE] [--touch-test-range MAX]\n"); return 2; }
+  if (!output) { fprintf(stderr, "usage: deckhand-panel --output NAME [--place PLACE] [--dump FILE] [--touch-test-range MAX]\n"); return 2; }
 
   signal(SIGPIPE, SIG_IGN);
   char err[256] = "";
-  int code = platform_open(output, &out, err, sizeof err);
+  platform_on_contact(say_contact);
+  int code = platform_open(output, &place, &out, err, sizeof err);
+  if (code == 6) emit("{\"ev\":\"unplaceable\"}");
+  else if (code) emit_error(err);
   if (code) {
-    emit_error(err);
     return code;
   }
   fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);
-  place_canvas();
-  fill_background();
-  platform_present();
+  blank_canvas();
+  present();
   emit_ready();
 
   int exit_code = 0;
@@ -667,8 +867,7 @@ int main(int argc, char **argv) {
       if (c) { exit_code = c; emit_error(c == 3 ? "the compositor would not show the panel" : "lost the windowing system"); break; }
       if (lost) emit("{\"ev\":\"output-lost\"}");
       if (resized) {
-        place_canvas();
-        fill_background();
+        blank_canvas();
         emit_ready();
       }
     }
@@ -686,7 +885,7 @@ int main(int argc, char **argv) {
       if (r == 1) break;
       if (r > 1) { exit_code = r; break; }
     }
-    platform_present();
+    present();
   }
   if (dump) write_dump(dump);
   touch_close_all();

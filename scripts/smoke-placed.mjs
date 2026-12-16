@@ -1,0 +1,675 @@
+/**
+ * A virtual deck placed on a screen it does not fill (types.ts PlaceDef),
+ * pressed with the mouse.
+ *
+ * With a stand-in helper (scripts/test/fake-panel.mjs):
+ * - what the config accepts of a place and a frame, and refuses;
+ * - its sizes (src/deck-place.ts): drawn at its screen's real pixels, a page
+ *   made for another size fitted and centred;
+ * - the driver: no touchscreen, so no pairing and no touch frame; the frame and
+ *   the page's background as one picture, sent with every key between "hold"
+ *   and "let go", never before the whole page is drawn;
+ * - a click between keys does nothing, and wakes a deck asleep, as a click on a
+ *   key does without pressing it; asleep it is a dark shape with nothing drawn
+ *   on it; a locked session refuses clicks and lets go of what was held;
+ * - moved and resized in the config while shown, by the same helper; a move to
+ *   another screen; its screen gone and back; a desktop that cannot place one
+ *   is said once and not asked again.
+ *
+ * With the real helper under a headless KWin at 125% (skipped, saying so,
+ * without kwin_wayland or the helper's build), pressed with KWin's own fake
+ * mouse and finger (scripts/test/fake-pointer.mjs):
+ * - it is drawn at 1.25 pixels a unit; a click and a tap reach the key under
+ *   them, the right and middle buttons nothing; a click outside the rounded
+ *   outline, on the shadow, or on a background at 0% never reaches the deck; one
+ *   on a background at 5% does, and on nothing but the deck;
+ * - a drag of a slider follows the mouse past the deck's edge;
+ * - a page change is one frame: every frame KWin is given is wholly the page
+ *   before or wholly the page after;
+ * - at 0% brightness nothing outside the deck is darkened;
+ * - at rest, no CPU time.
+ *
+ *   make -C panel && npm run build:ts && node scripts/smoke-placed.mjs
+ */
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { promises as fs } from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+
+const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+if (!process.env.DECKHAND_SMOKE_PRIVATE_BUS) {
+  // A private bus nothing can be activated on, as scripts/smoke-unattached.mjs: the session's and, for the lock, the system's.
+  const busConfig = path.join(os.tmpdir(), `deckhand-smoke-placed-bus-${process.pid}.conf`);
+  await fs.writeFile(
+    busConfig,
+    `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:tmpdir=${os.tmpdir()}</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>\n`,
+  );
+  const rerun = spawnSync('dbus-run-session', [`--config-file=${busConfig}`, '--', process.execPath, ...process.argv.slice(1)], { stdio: 'inherit', env: { ...process.env, DECKHAND_SMOKE_PRIVATE_BUS: '1' } });
+  await fs.rm(busConfig, { force: true });
+  process.exit(rerun.status ?? 1);
+}
+
+let failures = 0;
+const check = (name, ok, detail = '') => {
+  if (!ok) failures++;
+  console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${!ok && detail !== '' ? ` — ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : ''}`);
+};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(fn, ms = 5000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await fn()) return true;
+    await sleep(15);
+  }
+  return false;
+}
+
+const TMP = await fs.mkdtemp(path.join(os.tmpdir(), 'dh-placed-'));
+const PANEL_LOG = path.join(TMP, 'panel.log');
+const INPUT_LOG = path.join(TMP, 'input.log');
+const SCALE_FILE = path.join(TMP, 'scale');
+const { edid, fakeSysfs } = await import('./test/fake-sysfs.mjs');
+const { startFakeLogind } = await import('./test/fake-logind.mjs');
+const sysfs = fakeSysfs(TMP);
+// Every fake before anything of the daemon's is imported: the real input helper would type into this desktop.
+Object.assign(process.env, {
+  DECKHAND_DRM_DIR: sysfs.drm,
+  DECKHAND_INPUT_DIR: sysfs.input,
+  DECKHAND_UDEV_DATA_DIR: sysfs.udev,
+  DECKHAND_DEV_INPUT_DIR: sysfs.dev,
+  DECKHAND_STATE_DIR: path.join(TMP, 'state'),
+  DECKHAND_CONFIG_DIR: path.join(TMP, 'config'),
+  DECKHAND_INPUT_BIN: path.join(REPO, 'scripts/test/fake-input-helper.mjs'),
+  FAKE_INPUT_LOG: INPUT_LOG,
+  DECKHAND_PANEL_BIN: path.join(TMP, 'panel.sh'),
+  DBUS_SYSTEM_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
+});
+/** Which helper the driver starts: one script, rewritten, since the driver reads its path once. */
+const useHelper = async (line) => {
+  await fs.writeFile(`${process.env.DECKHAND_PANEL_BIN}.new`, `#!/bin/sh\n${line}\n`, { mode: 0o755 });
+  await fs.rename(`${process.env.DECKHAND_PANEL_BIN}.new`, process.env.DECKHAND_PANEL_BIN);
+};
+const FAKE = `FAKE_PANEL_LOG='${PANEL_LOG}' FAKE_PANEL_INPUT_DIR='${TMP}' FAKE_PANEL_SCALE_FILE='${SCALE_FILE}' FAKE_PANEL_RGBA_MAX=200000 exec '${path.join(REPO, 'scripts/test/fake-panel.mjs')}' "$@"`;
+await useHelper(FAKE);
+await fs.writeFile(INPUT_LOG, '');
+const logind = await startFakeLogind(process.env.DBUS_SYSTEM_BUS_ADDRESS);
+
+const load = (file) => import(path.join(REPO, 'dist', file));
+const { validateConfig } = await load('config.js');
+const { deckBox, frameOf, pixels, placedGeometry, placeText } = await load('deck-place.js');
+const { geometryOfPanel } = await load('geometry.js');
+const { createVirtualDriver } = await load('drivers/virtual.js');
+const { DeckSession } = await load('deck.js');
+const { KeyFailures } = await load('key-failures.js');
+const { input } = await load('input.js');
+const { sleep: decksAsleep } = await load('sleep.js');
+input.start();
+
+const A = 'TST-0001';
+const B = 'TST-0002';
+const monitor = (product, name) => edid({ maker: 'TST', product, name, widthMm: 527, heightMm: 296 });
+await sysfs.plug('Virtual-0', 'connected', monitor('0001', 'Screen A'), ['1920x1080']);
+await sysfs.plug('Virtual-1', 'connected', monitor('0002', 'Screen B'), ['1920x1080']);
+
+const grid = (columns, rows) => ({
+  size: { width: columns * 82 - 10, height: rows * 82 - 10 },
+  preset: 'custom',
+  controls: Array.from({ length: columns * rows }, (_, i) => ({ id: `k${i + 1}`, x: (i % columns) * 82, y: Math.floor(i / columns) * 82, w: 72, h: 72 })),
+});
+const PLACE = { screen: A, screenName: 'Screen A', corner: 'bottom-right', offset: { x: 24, y: 24 }, size: { width: 482, height: 154 } };
+const KEY = 'deck-test';
+const pages = {
+  one: { panel: grid(6, 2), buttons: { k1: { background: '#c00000', action: { type: 'hotkey', keys: 'a' } }, k2: { background: '#c00000', action: { type: 'keyHold', keys: 'b', state: 'down' }, onRelease: { type: 'keyHold', keys: 'b', state: 'up' } } } },
+  two: { panel: grid(3, 1), background: { color: '#204060', opacity: 50 }, buttons: { k1: { background: '#00c000' } } },
+  clear: { panel: grid(6, 2), background: { opacity: 0 }, buttons: {} },
+  faint: { panel: grid(6, 2), background: { opacity: 5 }, buttons: {} },
+  narrow: { panel: grid(5, 2), buttons: Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`k${i + 1}`, { label: `slow ${i}`, background: `#30${i}050` }])) },
+  label: { panel: grid(6, 2), buttons: { k1: { label: 'H', background: '#000000' } } },
+};
+const configOf = (virtual = {}, more = {}) => ({
+  version: 2,
+  decks: { [KEY]: { name: 'Media bar', virtual: { output: 'Virtual-0', panel: grid(6, 2), place: PLACE, ...virtual } } },
+  profiles: { p: { layouts: { [KEY]: { startPage: 'one', pages } } } },
+  ...more,
+});
+const refused = (config) => {
+  try {
+    validateConfig(structuredClone(config));
+    return null;
+  } catch (err) {
+    return err.message;
+  }
+};
+
+console.log('the config');
+check('a place and no frame is accepted', refused(configOf()) === null, refused(configOf()));
+check('a whole frame, and one with no border', refused(configOf({ frame: { border: { width: 5, color: '#2b3050' }, radius: 26, padding: 16, shadow: false } })) === null && refused(configOf({ frame: { border: null } })) === null);
+for (const [what, virtual, says] of [
+  ['a corner that is not one', { place: { ...PLACE, corner: 'middle' } }, /place\.corner/],
+  ['an offset off the screen', { place: { ...PLACE, offset: { x: -4, y: 0 } } }, /place\.offset/],
+  ['half a unit', { place: { ...PLACE, size: { width: 482.5, height: 154 } } }, /place\.size/],
+  ['an area smaller than one very small key', { place: { ...PLACE, size: { width: 31, height: 154 } } }, /place\.size/],
+  ['no screen', { place: { ...PLACE, screen: undefined } }, /place\.screen/],
+  ['a touchscreen as well', { touch: { vendor: '222a', product: '0001' } }, /cannot have a "touch"/],
+  ['a border that is not a colour', { frame: { border: { width: 1, color: 'red' } } }, /frame\.border/],
+  ['a border 9 wide', { frame: { border: { width: 9, color: '#2b3050' } } }, /frame\.border/],
+  ['corners of 49', { frame: { radius: 49 } }, /frame\.radius/],
+  ['padding of 49', { frame: { padding: 49 } }, /frame\.padding/],
+]) {
+  const said = refused(configOf(virtual));
+  check(`refused: ${what}`, said !== null && says.test(said), said);
+}
+
+console.log('its sizes');
+const frame = frameOf(undefined);
+check('a 6 × 2 grid of 72 px keys is 506 × 178 outside, as the boards have it', JSON.stringify([deckBox(PLACE, frame).width, deckBox(PLACE, frame).height]) === '[506,178]');
+check('the frame never touches the page: a wider one leaves its area alone', deckBox(PLACE, frameOf({ padding: 16 })).width === 514);
+check('the place as the helper takes it', placeText(PLACE, frame) === 'bottom-right,24,24,506,178,29,17,29,41,16,1', placeText(PLACE, frame));
+check('…not above fullscreen apps, no shadow', placeText({ ...PLACE, aboveFullscreen: false }, frameOf({ shadow: false })).endsWith('0,0,0,0,16,0'));
+check('lengths are rounded as the helper rounds them, halves up', pixels(29, 1.5) === 44 && pixels(12, 145 / 120) === 15 && pixels(506, 1.25) === 633);
+{
+  const at = (panel, scale) => placedGeometry(geometryOfPanel(panel, 'D'), PLACE, frame, { width: pixels(564, scale), height: pixels(236, scale), scale });
+  const one = at(grid(6, 2), 1.25);
+  check('at 125% a 72 px key is 90 pixels, its corners in proportion', one.keys.every((k) => k.w === 90 && k.h === 90 && Math.abs(k.radius - 20) < 1e-9), JSON.stringify(one.keys[0]));
+  check('…the first in from the deck\'s own edge by its padding', one.keys[0].x === pixels(29, 1.25) + 15 && one.keys[0].y === pixels(17, 1.25) + 15, JSON.stringify(one.keys[0]));
+  const small = at(grid(3, 1), 1);
+  check('a page made for another size is fitted and centred: 3 × 1 fills the width, its keys grown', small.keys[0].x === 29 + 12 && small.keys[0].w === 147 && Math.abs(small.keys[0].y - (17 + 12 + (154 - 147) / 2)) <= 1, JSON.stringify(small.keys[0]));
+}
+
+// ---------------------------------------------------------------------------
+/** A log's whole lines: the last may still be being written. */
+const linesOf = async (file) => {
+  const text = await fs.readFile(file, 'utf8').catch(() => '');
+  return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter(Boolean);
+};
+const frames = async () => (await linesOf(PANEL_LOG)).map((l) => JSON.parse(l));
+const typed = async () => (await linesOf(INPUT_LOG)).map((l) => JSON.parse(l)).filter((e) => ['TAP', 'DOWN', 'UP', 'COMBO'].includes(e.cmd)).map((e) => `${e.cmd} ${e.codes.join('+')}`);
+const says = async (output, ...events) => {
+  for (const event of events) {
+    await new Promise((resolve, reject) => {
+      const c = net.connect(path.join(TMP, `${output}.sock`), () => c.end(JSON.stringify(event) + '\n', resolve));
+      c.on('error', reject);
+    });
+    await sleep(30);
+  }
+};
+const logged = [];
+for (const stream of ['log', 'error']) {
+  const real = console[stream].bind(console);
+  console[stream] = (...args) => {
+    const line = args.join(' ');
+    if (/^\[/.test(line)) logged.push(line);
+    else real(...args);
+  };
+}
+
+let config = validateConfig(configOf());
+const driver = createVirtualDriver(() => config);
+const rescans = [];
+driver.watch((why) => rescans.push(why));
+let session;
+let device;
+async function attach() {
+  const [found] = await driver.list();
+  device = found ? await found.open() : null;
+  if (!device) return false;
+  session = new DeckSession(device, { serial: KEY, hardware: config.decks[KEY], layout: config.profiles.p.layouts[KEY], defaults: {}, switchProfile: async () => {}, failures: new KeyFailures(), profileOf: () => 'p' });
+  await session.start();
+  return true;
+}
+/** The frames since `from`, as their types in one string; a run of images as one "I". */
+const shape = (list) => list.map((f) => (f.type === 'H' ? `H${f.on ? 1 : 0}` : f.type)).join(' ').replace(/I( I)*/g, 'I');
+const whole = async (from) => until(async () => (await frames()).slice(from).some((f) => f.type === 'H' && !f.on));
+const pixelOf = (g, x, y) => [...Buffer.from(g.rgba, 'base64').subarray((y * g.w + x) * 4, (y * g.w + x) * 4 + 4)];
+
+console.log('shown');
+check('listed by its own key, its screen found by what it names', (await driver.list()).map((f) => f.id).join() === KEY);
+check('attached', await attach());
+await whole(0);
+let all = await frames();
+check('its helper started at its place', all[0].output === 'Virtual-0' && all[0].place === 'bottom-right,24,24,506,178,29,17,29,41,16,1', all[0]);
+check('no touchscreen: no touch frame, and its clicks work', !all.some((f) => f.type === 'T') && device.touchState() === 'ready', device.touchState());
+let from = all.findIndex((f) => f.type === 'H');
+check('held, then the canvas, the background, every key, and let go: one whole page', /^H1 B K G I H0$/.test(shape(all.slice(from))) && all.slice(from).filter((f) => f.type === 'I').length === 12, shape(all));
+let ground = all.find((f) => f.type === 'G');
+check('the picture is the deck and its shadow\'s room', ground.w === 564 && ground.h === 236, [ground.w, ground.h]);
+check('…clear at its corner, the line at its edge, the page\'s black inside', pixelOf(ground, 29, 17)[3] < 80 && pixelOf(ground, 282, 17).join() === '58,64,102,255' && pixelOf(ground, 282, 23).join() === '0,0,0,255', [pixelOf(ground, 29, 17), pixelOf(ground, 282, 17), pixelOf(ground, 282, 23)]);
+check('…and a shadow below it, deeper than above', pixelOf(ground, 282, 17 + 178 + 4)[3] > 60 && pixelOf(ground, 282, 12)[3] < pixelOf(ground, 282, 17 + 178 + 4)[3], [pixelOf(ground, 282, 199), pixelOf(ground, 282, 12)]);
+
+console.log('a page change');
+from = all.length;
+process.env.DECKHAND_TEST_GROUND_DELAY = '564x236:400';
+const went = session.goToPage('two');
+await sleep(250);
+check('nothing is sent while the next page is being drawn: the last one stays', (await frames()).length === from, shape((await frames()).slice(from)));
+await went;
+await whole(from);
+delete process.env.DECKHAND_TEST_GROUND_DELAY;
+all = await frames();
+check('then all of it at once', /^H1 B K G I H0$/.test(shape(all.slice(from))), shape(all.slice(from)));
+ground = all.slice(from).find((f) => f.type === 'G');
+const inside = pixelOf(ground, 60, 150);
+check('its background at 50%, and no shadow under it', inside[3] === 128 && Math.abs(inside[0] - 0x20) <= 1 && Math.abs(inside[2] - 0x60) <= 1, inside);
+
+await session.goToPage('one');
+await sleep(200);
+from = (await frames()).length;
+await session.goToPage('narrow');
+await whole(from);
+all = (await frames()).slice(from);
+check('a page whose background is ready before its keys waits for them all the same', /^H1 B K G I H0$/.test(shape(all)) && all.filter((f) => f.type === 'I').length === 10, shape(all));
+
+await session.goToPage('one');
+await sleep(200);
+from = (await frames()).length;
+await session.goToPage('label');
+await whole(from);
+all = (await frames()).slice(from);
+check('two pages alike but for their keys: the keys alone, all at once', /^H1 I H0$/.test(shape(all)) && all.filter((f) => f.type === 'I').length === 12, shape(all));
+await session.goToPage('one');
+await sleep(200);
+
+console.log('clicks');
+await session.goToPage('one');
+await sleep(200);
+const point = (column, row) => ({ x: 29 + 12 + column * 82 + 36, y: 17 + 12 + row * 82 + 36 });
+const click = (at, contact = 9000) => says('Virtual-0', { ev: 'touch', contact, edge: 'down', ...at }, { ev: 'touch', contact, edge: 'up' });
+await click(point(0, 0));
+check('a click on a key presses it', (await typed()).join() === 'TAP 30', await typed());
+await click({ x: 29 + 12 + 77, y: point(0, 0).y });
+check('a click between keys does nothing', (await typed()).length === 1 && decksAsleep.allActive() === false);
+logind.lock(true);
+await until(() => device.touchState() === 'locked');
+await click(point(0, 0));
+check('locked: refused', (await typed()).length === 1 && device.touchState() === 'locked');
+logind.lock(false);
+await until(() => device.touchState() === 'ready');
+await says('Virtual-0', { ev: 'touch', contact: 9000, edge: 'down', ...point(1, 0) });
+logind.lock(true);
+await until(async () => (await typed()).at(-1) === 'UP 48');
+check('a key held when the lock comes is let go', (await typed()).slice(-2).join() === 'DOWN 48,UP 48', await typed());
+logind.lock(false);
+await until(() => device.touchState() === 'ready');
+
+console.log('asleep');
+from = (await frames()).length;
+decksAsleep.toggleAll({ mode: 'off' });
+await whole(from);
+all = await frames();
+check('drawn once as a dark shape, with no key on it', /^H1 B K G H0$/.test(shape(all.slice(from))), shape(all.slice(from)));
+ground = all.slice(from).find((f) => f.type === 'G');
+check('…very dark, its corners still clear, its empty keys told apart', pixelOf(ground, 282, 23).join() === '5,6,9,255' && pixelOf(ground, 29, 17)[3] < 80 && pixelOf(ground, point(0, 0).x, point(0, 0).y).join() === '10,11,17,255' && pixelOf(ground, 282, 10)[3] === 0, [pixelOf(ground, 282, 23), pixelOf(ground, 29, 17), pixelOf(ground, 77, 65)]);
+check('…at full level: the helper is not asked to black it out', all.slice(from).find((f) => f.type === 'B').percent === 100);
+from = all.length;
+await session.repaint();
+check('drawn again while asleep, its keys stay off', !(await frames()).slice(from).some((f) => f.type === 'I' || f.type === 'G'));
+let presses = (await typed()).length;
+await click({ x: 29 + 12 + 77, y: point(0, 0).y });
+check('a click between keys wakes it', decksAsleep.allActive() === false && (await whole(from)) && /^H1 B K G I H0$/.test(shape((await frames()).slice(from))), shape((await frames()).slice(from)));
+decksAsleep.toggleAll({ mode: 'off' });
+await sleep(200);
+await click(point(0, 0));
+check('a click on a key wakes it and does not press the key', decksAsleep.allActive() === false && (await typed()).length === presses, (await typed()).slice(presses));
+await sleep(200);
+await click(point(0, 0));
+check('…and the next one does', (await typed()).length === presses + 1);
+// Asleep in the middle of a page being drawn: what is shown in the end is the deck asleep.
+from = (await frames()).length;
+process.env.DECKHAND_TEST_GROUND_DELAY = '564x236:150';
+const crossing = session.goToPage('clear');
+await sleep(40);
+decksAsleep.toggleAll({ mode: 'off' });
+await crossing;
+await sleep(500);
+delete process.env.DECKHAND_TEST_GROUND_DELAY;
+all = (await frames()).slice(from);
+check('put to sleep while a page is being drawn: it ends asleep, nothing of the page after', pixelOf(all.filter((f) => f.type === 'G').at(-1), 282, 23).join() === '5,6,9,255' && all.findLastIndex((f) => f.type === 'I') < all.findLastIndex((f) => f.type === 'G'), shape(all));
+decksAsleep.toggleAll({ mode: 'off' });
+await sleep(200);
+await session.goToPage('one');
+await sleep(200);
+
+console.log('dimmed');
+from = (await frames()).length;
+await session.setBrightness(40);
+check('a level is the level alone', shape((await frames()).slice(from)) === 'B' || (await until(async () => shape((await frames()).slice(from)) === 'B')), shape((await frames()).slice(from)));
+await session.setBrightness(100);
+
+console.log('moved, resized, its frame changed, while shown');
+const edit = async (virtual) => {
+  config = validateConfig(configOf(virtual));
+  await session.reconfigure(config.decks[KEY], config.profiles.p.layouts[KEY], {}, true);
+  await sleep(100);
+  const at = (await frames()).length;
+  const listed = await driver.list();
+  return { at, listed };
+};
+const starts = async () => (await frames()).filter((f) => f.type === 'start').length;
+let before = await starts();
+let { at } = await edit({ place: { ...PLACE, corner: 'top-left', offset: { x: 100, y: 0 } } });
+await sleep(300);
+check('moved: told its place, nothing drawn again, the same helper', shape((await frames()).slice(at)) === 'P' && (await starts()) === before, shape((await frames()).slice(at)));
+({ at } = await edit({ place: PLACE, frame: { border: { width: 3, color: '#ff0000' } } }));
+await whole(at);
+all = (await frames()).slice(at);
+check('its border changed: drawn again', /^P H1 B K G I H0$/.test(shape(all)) && pixelOf(all.find((f) => f.type === 'G'), 282, 19).join() === '255,0,0,255', shape(all));
+({ at } = await edit({ place: { ...PLACE, size: { width: 964, height: 308 } } }));
+await whole(at);
+all = (await frames()).slice(at);
+check('twice the size: the keys twice as large, in one go', /^P H1 B K G I H0$/.test(shape(all)) && all.filter((f) => f.type === 'I').every((f) => f.w === 144), [shape(all), all.find((f) => f.type === 'I')?.w]);
+await fs.writeFile(SCALE_FILE, '1.25');
+({ at } = await edit({ place: PLACE }));
+await whole(at);
+all = (await frames()).slice(at);
+check('its screen at 125%: every face drawn at 90 pixels', all.filter((f) => f.type === 'I').length === 12 && all.filter((f) => f.type === 'I').every((f) => f.w === 90), [shape(all), all.find((f) => f.type === 'I')?.w]);
+{
+  // The padding takes what the page gives up, so the outside, and the helper's picture, are the size they were.
+  const { at } = await edit({ place: { ...PLACE, size: { width: 474, height: 146 } }, frame: { padding: 16 } });
+  await whole(at);
+  await sleep(150);
+  const first = (await frames()).slice(at).find((f) => f.type === 'I');
+  const { place, frame: padded } = config.decks[KEY].virtual;
+  const now = placedGeometry(geometryOfPanel(grid(6, 2), 'D'), place, frameOf(padded), { width: 705, height: 295, scale: 1.25 }).keys[0];
+  check('its padding changed and its page with it, the outside the same: its keys are where they now belong', first?.x === now.x && first.w === now.w && now.w < 90, [first?.x, first?.w, now.x, now.w, shape((await frames()).slice(at))]);
+  const back = await edit({ place: PLACE });
+  await whole(back.at);
+}
+{
+  // The label and the outline are in the page's units, so on a screen at 200% they are twice the pixels.
+  const faceAt = async (scale) => {
+    await fs.writeFile(SCALE_FILE, String(scale));
+    const { at } = await edit({ place: { ...PLACE, offset: { x: 24, y: scale } }, frame: { padding: 12 + scale } });
+    await whole(at);
+    const n = (await frames()).length;
+    await session.goToPage('label');
+    await until(async () => (await frames()).slice(n).some((f) => f.type === 'I' && f.w === 72 * scale));
+    await sleep(150);
+    const f = (await frames()).slice(n).find((f) => f.type === 'I');
+    await session.goToPage('one');
+    await sleep(150);
+    const px = Buffer.from(f.rgba, 'base64');
+    const red = (x, y) => px[(y * f.w + x) * 4];
+    let tall = 0;
+    for (let y = Math.floor(f.h / 2); y < f.h - 4 * scale; y++) if (Array.from({ length: f.w - 16 * scale }, (_, x) => red(x + 8 * scale, y)).some((v) => v > 200)) tall++;
+    let edge = 0;
+    while (red(edge, f.h / 2) > 30) edge++;
+    return { tall, edge };
+  };
+  const one = await faceAt(1);
+  const two = await faceAt(2);
+  check('its labels and outlines are drawn in proportion at 200%', one.tall >= 8 && Math.abs(two.tall - 2 * one.tall) <= 2 && one.edge === 1 && two.edge === 2, { one, two });
+}
+await fs.writeFile(SCALE_FILE, '');
+{
+  // The screen's scaling changes while a slow face is still being drawn for the old one — a preview of a large image,
+  // taken back at once: that face is of no use, and handed on at the wrong size it would stop every face after it.
+  const sharp = (await import('sharp')).default;
+  const large = path.join(TMP, 'large.jpg');
+  await sharp({ create: { width: 4000, height: 4000, channels: 3, background: '#808080', noise: { type: 'gaussian', mean: 128, sigma: 40 } } }).jpeg({ quality: 50 }).toFile(large);
+  check('(a large image, within the limits)', (await fs.stat(large)).size < 10_000_000, (await fs.stat(large)).size);
+  const helper = (await frames()).filter((f) => f.type === 'start').at(-1).pid;
+  logged.length = 0;
+  const slow = session.setPreview('k9', { icon: large }).catch(() => undefined);
+  await sleep(5);
+  void session.clearPreview('k9');
+  await fs.writeFile(SCALE_FILE, '1.25');
+  process.kill(helper, 'SIGUSR1');
+  await slow;
+  await sleep(300);
+  const n = (await frames()).length;
+  await session.goToPage('two');
+  await whole(n);
+  const after = (await frames()).slice(n).filter((f) => f.type === 'I');
+  check('its scaling changed while a slow face was being drawn: that face is dropped, and it still draws', after.length === 3 && !logged.some((l) => /bytes|failed/.test(l)), [after.length, logged.filter((l) => /bytes|failed/.test(l)).slice(0, 2)]);
+  await session.goToPage('one');
+  await sleep(200);
+}
+await fs.writeFile(SCALE_FILE, '');
+
+console.log('its screen');
+{
+  const { listed } = await edit({ output: 'Virtual-1', place: { ...PLACE, screen: B } });
+  check('on another screen in the config: left out of that scan, so its session closes', listed.length === 0);
+  await session.close();
+  check('…and a scan asked for, which shows it there', await until(() => rescans.some((w) => /moved/.test(w))));
+  check('…by a helper on that screen', (await attach()) && (await frames()).filter((f) => f.type === 'start').at(-1).output === 'Virtual-1');
+  await sysfs.plug('Virtual-1', 'disconnected');
+  check('its screen unplugged: not listed, like an unplugged deck', (await driver.list()).length === 0);
+  await session.close();
+  await sysfs.plug('Virtual-1', 'connected', monitor('0002', 'Screen B'), ['1920x1080']);
+  check('…and back with it', (await attach()) && (await driver.list()).length === 1);
+  await session.close();
+}
+console.log('two on one screen');
+{
+  // The compositor puts what was shown last on top: the config's order is kept even when the first is slower to draw.
+  const two = configOf({ place: { ...PLACE, screen: A }, output: 'Virtual-0' });
+  two.decks.second = structuredClone(two.decks[KEY]);
+  two.profiles.p.layouts.second = structuredClone(two.profiles.p.layouts[KEY]);
+  const both = validateConfig(two);
+  const other = createVirtualDriver(() => both);
+  from = (await frames()).length;
+  process.env.DECKHAND_TEST_GROUND_DELAY = '564x236:400';
+  const opened = [];
+  for (const found of await other.list()) {
+    const dev = await found.open();
+    const s = new DeckSession(dev, { serial: found.id, hardware: {}, layout: both.profiles.p.layouts[found.id], defaults: {}, switchProfile: async () => {}, failures: new KeyFailures(), profileOf: () => 'p' });
+    await s.start();
+    opened.push(s);
+  }
+  delete process.env.DECKHAND_TEST_GROUND_DELAY;
+  const order = (await frames()).slice(from).filter((f) => f.type === 'start' || f.type === 'G').map((f) => f.type);
+  check('both are shown on it, the second started once the first is there', opened.length === 2 && order.slice(0, 3).join() === 'start,G,start', order);
+  for (const s of opened) await s.close();
+}
+console.log('a desktop that cannot place one');
+await useHelper(`FAKE_PANEL_FAIL=unplaceable ${FAKE}`);
+{
+  const other = createVirtualDriver(() => config);
+  const [found] = await other.list();
+  logged.length = 0;
+  before = await starts();
+  check('not opened, and said why', (await found.open()) === null && logged.filter((l) => /cannot place a deck/.test(l)).length === 1, logged);
+  check('not tried again', (await other.list()).length === 0 && (await starts()) === before + 1);
+}
+
+// ---------------------------------------------------------------------------
+const which = (cmd) => spawnSync('sh', ['-c', `command -v ${cmd}`]).status === 0;
+const HELPER = path.join(REPO, 'panel/deckhand-panel');
+let stopKwin = async () => {};
+if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
+  console.log(`the real helper: skipped — ${existsSync(HELPER) ? 'no kwin_wayland or kscreen-doctor on this machine' : 'no helper built (make -C panel)'}`);
+} else {
+  console.log('the real helper, on a screen at 125%');
+  const { fakePointer } = await import('./test/fake-pointer.mjs');
+  const SOCKET = `dh-placed-${process.pid}`;
+  const env = { ...process.env, KWIN_WAYLAND_NO_PERMISSION_CHECKS: '1', ...Object.fromEntries(['CONFIG', 'DATA', 'STATE', 'CACHE'].map((k) => [`XDG_${k}_HOME`, path.join(TMP, `kwin-${k}`)])) };
+  delete env.WAYLAND_DISPLAY;
+  delete env.DISPLAY;
+  const kwin = spawn('kwin_wayland', ['--virtual', '--socket', SOCKET, '--width', '1920', '--height', '1080', '--no-lockscreen'], { env: { ...env, QT_QPA_PLATFORM: 'offscreen' }, stdio: 'ignore', detached: true });
+  const gone = new Promise((resolve) => kwin.on('exit', resolve));
+  stopKwin = async () => {
+    for (const signal of ['SIGTERM', 'SIGKILL']) {
+      try {
+        process.kill(-kwin.pid, signal);
+      } catch {}
+      if (await Promise.race([gone.then(() => true), sleep(5000).then(() => false)])) return;
+    }
+  };
+  try {
+    const socketPath = path.join(process.env.XDG_RUNTIME_DIR, SOCKET);
+    check('a headless KWin', await until(() => existsSync(socketPath), 10000));
+    await sleep(500);
+    const desk = { ...env, WAYLAND_DISPLAY: SOCKET, QT_QPA_PLATFORM: 'wayland', KSCREEN_BACKEND: 'kwayland' };
+    execFileSync('kscreen-doctor', ['output.Virtual-0.scale.1.25'], { env: desk, stdio: 'ignore', timeout: 20000 });
+    await sleep(500);
+    const pointer = await fakePointer(socketPath);
+    const PRESENTS = path.join(TMP, 'presents.log');
+    const SHOT = path.join(TMP, 'shot.ppm');
+    const PID = path.join(TMP, 'helper.pid');
+    const SAID = path.join(TMP, 'said.log');
+    // The helper itself, its frames logged, what it says kept, and its picture written when it quits.
+    await useHelper(`echo $$ > '${PID}'\nWAYLAND_DISPLAY='${SOCKET}' '${HELPER}' "$@" --present-log '${PRESENTS}' --dump '${SHOT}' | tee -a '${SAID}'`);
+    const said = async () => (await linesOf(SAID)).map((l) => JSON.parse(l));
+    {
+      // A surface is always a whole number of the screen's pixels, or KWin stretches it: at 125%, of 5 to every 4 units.
+      const sizes = [];
+      for (const place of ['bottom-right,24,24,505,177,29,17,29,41,16,1', 'top-left,3,0,333,98,0,0,0,0,0,1', 'top-right,0,0,250,101,29,17,29,41,0,0']) {
+        const alone = spawn(HELPER, ['--output', 'Virtual-0', '--place', place, '--dump', SHOT], { env: desk, stdio: ['pipe', 'pipe', 'inherit'] });
+        await new Promise((resolve) => alone.stdout.once('data', resolve));
+        alone.stdin.end();
+        await new Promise((resolve) => alone.once('exit', resolve));
+        sizes.push((await fs.readFile(SHOT)).subarray(0, 20).toString('latin1').match(/^P6\n(\d+) (\d+)/).slice(1).map(Number));
+      }
+      check('every size of deck is shown on a surface of whole pixels', sizes.flat().every((n) => n % 5 === 0) && sizes[1][0] >= 333 * 1.25, sizes);
+      const bad = spawnSync(HELPER, ['--output', 'Virtual-0', '--place', 'bottom-right,24,24,505'], { env: desk });
+      check('a place that is not one is refused', bad.status === 2 && /bad place/.test(bad.stderr.toString()), bad.status);
+    }
+    config = validateConfig(configOf({}, {}));
+    const red = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`k${i + 1}`, { background: '#ff0000' }]));
+    const green = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`k${i + 1}`, { background: '#00ff00' }]));
+    red.k1 = { background: '#ff0000', action: { type: 'hotkey', keys: 'a' } };
+    config.profiles.p.layouts[KEY].pages = {
+      red: { panel: grid(6, 2), background: { color: '#400000' }, buttons: red },
+      green: { panel: grid(6, 2), background: { color: '#004000' }, buttons: green },
+      clear: { panel: grid(6, 2), background: { opacity: 0 }, buttons: {} },
+      faint: { panel: grid(6, 2), background: { opacity: 5 }, buttons: {} },
+      // The red page's own background and grid, with green keys.
+      alike: { panel: grid(6, 2), background: { color: '#400000' }, buttons: green },
+      slider: { panel: { size: PLACE.size, preset: 'free', controls: [{ id: 's', x: 0, y: 0, w: 60, h: 154, kind: 'slider' }] }, buttons: { s: { action: { type: 'brightness' } } } },
+    };
+    config.profiles.p.layouts[KEY].startPage = 'red';
+    check('attached', await attach());
+    await sleep(600);
+    const ready = (await said()).filter((e) => e.ev === 'ready');
+    check('its picture at the screen\'s real pixels, right the first time', ready.length === 1 && ready[0].scale === 1.25 && ready[0].width === 705 && ready[0].height === 295, ready);
+    // The screen is 1536 × 864 of its own units; the deck's outside is 24 in from the bottom right.
+    const left = 1536 - 24 - 506;
+    const top = 864 - 24 - 178;
+    const contacts = async () => (await said()).filter((e) => e.ev === 'touch');
+    const during = async (fn) => {
+      const n = (await contacts()).length;
+      await fn();
+      await sleep(120);
+      return (await contacts()).slice(n);
+    };
+    const key = { x: left + 12 + 36, y: top + 12 + 36 };
+    presses = (await typed()).length;
+    let got = await during(() => pointer.click(key.x, key.y));
+    check('a click is told at the pixel it was on, down and up', got.length === 2 && got[0].edge === 'down' && Math.abs(got[0].x - (29 + 48) * 1.25) <= 1.5 && Math.abs(got[0].y - (17 + 48) * 1.25) <= 1.5 && got[1].edge === 'up', got);
+    check('…and presses its key', (await typed()).length === presses + 1);
+    got = await during(() => pointer.tap(key.x, key.y));
+    check('a finger presses it too', got.map((e) => e.edge).join() === 'down,up' && (await typed()).length === presses + 2, got);
+    got = await during(async () => {
+      await pointer.click(key.x, key.y, 0x111);
+      await pointer.click(key.x, key.y, 0x112);
+    });
+    check('the right and middle buttons do nothing', got.length === 0, got);
+    got = await during(async () => {
+      await pointer.click(left + 1.5, top + 1.5);
+      await pointer.click(left - 10, top + 90);
+      await pointer.click(left + 250, top + 178 + 12);
+    });
+    check('a click on a clear corner or on the shadow is not the deck\'s', got.length === 0, got);
+    got = await during(() => pointer.click(left + 12 + 77, key.y));
+    check('one on the background between keys is, and stops there', got.length === 2, got);
+    await session.goToPage('clear');
+    await sleep(300);
+    got = await during(() => pointer.click(left + 12 + 77, key.y));
+    check('a background at 0%: a click between keys is not the deck\'s', got.length === 0, got);
+    got = await during(async () => {
+      await pointer.click(key.x, key.y);
+      await pointer.click(left + 250, top + 0.3);
+    });
+    check('…one on an empty key, or on the border, is', got.length === 4, got);
+    await session.goToPage('faint');
+    await sleep(300);
+    got = await during(() => pointer.click(left + 12 + 77, key.y));
+    check('a background at 5% stops it', got.length === 2, got);
+
+    await session.goToPage('slider');
+    await sleep(300);
+    await session.setBrightness(50);
+    got = await during(async () => {
+      await pointer.move(left + 12 + 30, top + 100);
+      await pointer.down();
+      for (let i = 1; i <= 20; i++) await pointer.move(left + 12 + 30, top + 100 - i * 12);
+      await pointer.up();
+    });
+    check('a slider dragged off the deck\'s edge follows the mouse until it is let go', got.filter((e) => e.edge === 'move').length >= 15 && got.at(-1).edge === 'up' && session.currentBrightness() === 100, [got.length, session.currentBrightness()]);
+
+    {
+      // Corners rounder than the deck is tall are drawn as round as they can be, and take clicks as they are drawn.
+      const alone = spawn(HELPER, ['--output', 'Virtual-0', '--place', 'top-left,100,100,32,32,0,0,0,0,48,1'], { env: desk, stdio: ['pipe', 'pipe', 'inherit'] });
+      let heard = '';
+      alone.stdout.on('data', (chunk) => (heard += chunk));
+      await until(() => /"ready"/.test(heard));
+      const { canvasFrame, groundFrame } = await load('drivers/panel-frames.js');
+      alone.stdin.write(canvasFrame(40, 40));
+      alone.stdin.write(groundFrame([255, 255, 255], 255));
+      await sleep(300);
+      await pointer.click(116.5, 108.5);
+      await pointer.click(101, 101);
+      check('a small deck with large corners takes a click wherever it is drawn, and not outside', (heard.match(/"down"/g) ?? []).length === 1, heard);
+      alone.stdin.end();
+    }
+
+    // A page change, frame by frame: the samples of the log are the surface's, 16 across and 6 down.
+    await session.goToPage('red');
+    await sleep(300);
+    await fs.writeFile(PRESENTS, '');
+    for (const page of ['green', 'red', 'green', 'red', 'green', 'red']) {
+      await session.goToPage(page);
+      await sleep(90);
+    }
+    const shown = (await linesOf(PRESENTS)).map((l) => l.split(' ').slice(2));
+    const mixed = shown.filter((samples) => samples.some((s) => /^ff0000$|^400000$/.test(s)) && samples.some((s) => /^00ff00$|^004000$/.test(s)));
+    const blank = shown.filter((samples) => samples.filter((s) => /^(ff0000|00ff00)$/.test(s)).length < 20);
+    check(`six page changes, ${shown.length} frames: each wholly one page or the other, none without its keys`, shown.length >= 6 && mixed.length === 0 && blank.length === 0, { mixed: mixed.length, blank: blank.length, frames: shown.length });
+
+    await fs.writeFile(PRESENTS, '');
+    for (const page of ['alike', 'red', 'alike', 'red']) {
+      await session.goToPage(page);
+      await sleep(90);
+    }
+    const alike = (await linesOf(PRESENTS)).map((l) => l.split(' ').slice(2));
+    const both = alike.filter((samples) => samples.includes('ff0000') && samples.includes('00ff00'));
+    check(`…and between two pages alike but for their keys, ${alike.length} frames`, alike.length >= 4 && both.length === 0, { mixed: both.length, frames: alike.length });
+
+    const helperPid = Number((await fs.readFile(PID, 'utf8')).trim());
+    const child = execFileSync('pgrep', ['-P', String(helperPid), '-f', 'deckhand-panel']).toString().trim().split('\n')[0];
+    const ticks = async () => (await fs.readFile(`/proc/${child}/stat`, 'utf8')).split(') ')[1].split(' ').slice(11, 13).map(Number).reduce((x, y) => x + y);
+    const t0 = await ticks();
+    await sleep(3000);
+    const t1 = await ticks();
+    check(`at rest for 3 s: no CPU time used (${t1 - t0} ticks)`, t1 === t0);
+
+    // Dimmed: what it draws, and nothing else. What the helper hands KWin, colour and alpha.
+    await session.setBrightness(5);
+    await sleep(200);
+    await session.close();
+    const ppm = await fs.readFile(SHOT);
+    const alpha = await fs.readFile(`${SHOT}.alpha`);
+    const [, w] = ppm.subarray(0, 20).toString('latin1').match(/^P6\n(\d+) (\d+)/).map(Number);
+    const o = ppm.length - w * Math.round((ppm.length - 15) / w / 3) * 3;
+    const ao = alpha.length - (ppm.length - o) / 3;
+    const pixel = (x, y) => [...ppm.subarray(o + (y * w + x) * 3, o + (y * w + x) * 3 + 3), alpha[ao + y * w + x]];
+    const edge = pixels(29, 1.25) + 1;
+    check('at brightness 5: its page dim and opaque, its corner still clear', pixel(edge + 300, pixels(17, 1.25) + 8).join() === '16,0,0,255' && pixel(edge, pixels(17, 1.25))[3] < 60, [pixel(edge + 300, 29), pixel(edge, 21)]);
+    pointer.close();
+  } finally {
+    await session?.close().catch(() => {});
+    await stopKwin();
+  }
+}
+
+input.stop();
+await logind.stop();
+await sleep(200);
+await fs.rm(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+console.log(failures === 0 ? '\nplaced: all checks passed' : `\n${failures} check(s) failed`);
+process.exit(failures === 0 ? 0 : 1);

@@ -1,7 +1,8 @@
 /*
- * What deckhand-panel's core needs from a windowing system: one fullscreen
- * surface on a named output, a pixel buffer to draw into, and a way to show
- * what changed. wayland.c implements it; an X11, Windows or macOS file would
+ * What deckhand-panel's core needs from a windowing system: one surface on a
+ * named output — the whole of it, or a deck placed on it — a pixel buffer to
+ * draw into, a way to show what changed, and, for a placed deck, the mouse and
+ * the fingers the desktop gives it. wayland.c implements it; an X11, Windows or macOS file would
  * implement the same few functions, and panel.c would not change.
  */
 #ifndef DECKHAND_PANEL_PLATFORM_H
@@ -10,21 +11,65 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/*
+ * Where a deck sits on a screen it does not fill, in the screen's own units
+ * (logical pixels, whatever its scaling): a corner, how far in from that
+ * corner's two edges the deck's outside is, its size, and the room around it
+ * that its shadow is drawn in. Nothing here is any windowing system's.
+ */
+struct panel_place {
+  int on; /* 0: no place, the whole screen */
+  int right, bottom; /* which corner */
+  int x, y; /* in from that corner's edges, which a taskbar moves in */
+  int w, h; /* the deck's outside, shadow left out */
+  int shadow_left, shadow_top, shadow_right, shadow_bottom;
+  int radius; /* of the deck's corners */
+  int above; /* stay above fullscreen apps */
+};
+
 struct panel_output {
   char name[64];
   /* The surface's size in buffer pixels: logical size × scale. */
   int width, height;
-  int scale;
+  /* Buffer pixels for each of the screen's own units: whole for a whole
+   * screen, and the screen's real scaling (1.25) for a placed deck. */
+  double scale;
+  /* A placed deck: the picture of it, its shadow's room included, is picture_w
+   * × picture_h pixels, and the surface shows the part of it that starts at
+   * cut_x, cut_y — a shadow is cut at the screen's edge, or it would be drawn
+   * on the next screen; below 0, clear pixels come first. Otherwise the
+   * surface's size, and 0. */
+  int picture_w, picture_h, cut_x, cut_y;
   /* wl_output's transform: 0 normal, 1–3 rotated 90/180/270, 4–7 flipped. */
   int transform;
   /* "layer-shell" or "fullscreen-window". */
   const char *surface_kind;
 };
 
-/* Connect, find the output by name, map a fullscreen surface on it and wait
- * for its size. 0 on success; otherwise an exit code (see panel.c) with the
- * reason in err. */
-int platform_open(const char *output, struct panel_output *info, char *err, size_t errlen);
+/* Connect, find the output by name, make the surface on it — over the whole
+ * output, or at a place (place->on) — and wait for its size. 0 on success;
+ * otherwise an exit code (see panel.c) with the reason in err: 6 when this
+ * desktop has no way to place one. */
+int platform_open(const char *output, const struct panel_place *place, struct panel_output *info, char *err, size_t errlen);
+
+/* Move or resize a placed deck. Returns 1 when its canvas is new and blank at
+ * once; where the surface's size changes, platform_dispatch says *resized when
+ * the compositor has agreed to it. */
+int platform_move(const struct panel_place *place);
+
+/* A placed deck's contacts, as a touchscreen's: the left mouse button held is
+ * one, each finger another. what: 1 down, 2 moved, 0 lifted; x, y in buffer
+ * pixels. One the desktop takes away without saying it lifted (the session
+ * locked, the surface gone) is lifted. No other button does anything. */
+void platform_on_contact(void (*fn)(int contact, int what, double x, double y));
+
+/* The rectangles of a placed deck that take clicks, in buffer pixels; a click
+ * anywhere else on the surface goes to what is behind it. With the next frame. */
+struct panel_rect { int x, y, w, h; };
+void platform_clickable(const struct panel_rect *rects, int count);
+
+/* 1: show nothing new until 0 — a placed deck with nothing drawn yet. */
+void platform_hold(int on);
 
 /* The fd to poll for the windowing system's events. */
 int platform_fd(void);

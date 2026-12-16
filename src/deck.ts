@@ -204,7 +204,10 @@ export class DeckSession implements DeckHandle {
       if (this.valueKeys.has(event.control)) this.onValue(event.control, event.edge, event.at);
       else if (event.edge !== 'move') this.onKey(event.control, event.edge);
     });
-    this.device.onRedraw?.(() => void this.repaint());
+    this.device.onRedraw?.(() => void this.refit());
+    this.device.onTouchElsewhere?.(() => {
+      if (!this.closed) sleep.press(this);
+    });
     this.device.onLetGo?.((reason) => void this.letGo(reason));
     // A virtual deck's touch opening, going or needing a pairing is state the editor shows.
     this.device.onTouchState?.(() => this.onStateChange());
@@ -221,6 +224,8 @@ export class DeckSession implements DeckHandle {
     this.sleepLevel = sleep.levelFor(this);
     await this.setBrightness(this.brightness);
     await this.device.clear?.();
+    // A placed deck's screen may have said its real scaling since the controls were worked out.
+    this.relayoutFor(this.layout, this.page);
     await this.renderPage(true);
 
     this.ticker = setInterval(() => void this.tick(), TICK_MS);
@@ -276,6 +281,25 @@ export class DeckSession implements DeckHandle {
     if (!next || sameControls(next, this.geometry)) return false;
     this.useGeometry(next);
     return true;
+  }
+
+  /**
+   * The device asked for everything again: its screen is another size, or back.
+   * A placed deck's controls are in its screen's pixels, so another size is
+   * another set, and what was held is let go as on any panel change.
+   */
+  private async refit(): Promise<void> {
+    if (this.closed) return;
+    const next = this.geometryOf(this.layout, this.page);
+    if (next && !sameControls(next, this.geometry)) {
+      await this.fireHeldReleases('a panel change');
+      await this.releaseLatches('a panel change');
+      this.pressed.clear();
+      this.endDrags();
+      // Worked out again: the page may have changed while those were let go.
+      this.relayoutFor(this.layout, this.page);
+    }
+    await this.repaint();
   }
 
   /** "key 5": a key as people count them, in reading order from 1. */
@@ -686,7 +710,7 @@ export class DeckSession implements DeckHandle {
         ...(action ? { type: action.type } : {}),
         ...(display.label ? { label: display.label } : {}),
         labelColor: display.labelColor,
-        labelSize: display.labelSize,
+        labelSize: display.labelSize * (this.geometry.scale ?? 1),
         ...(display.labelFont ? { labelFont: display.labelFont } : {}),
         background: button?.background ?? null,
         failed: !this.previews.has(index) && this.failures.has(this.serial, this.profileOf(), this.page, index),
@@ -959,12 +983,14 @@ export class DeckSession implements DeckHandle {
     // inside its edge (render.ts OUTLINE_PX). A Stream Deck's key is
     // drawn exactly as before: square, filled out to a screen that is not.
     const buffer = this.geometry.units === 'pixels'
-      ? await renderFace(display, { ...screen, outline: true }, strictIcon)
+      ? await renderFace(scaledLabel(display, this.geometry.scale), { ...screen, outline: true, ...placedOutline(this.geometry.scale) }, strictIcon)
       : await fillScreen(await renderButton(display, side, strictIcon), side, screen.width, screen.height, display.background);
 
     this.lastRenderAt.set(index, Date.now());
     // Drawn for a page the deck has since left (a touch's pressed face, under a page action): the new page's own draw is what shows.
     if (this.page !== page) return;
+    // Drawn for controls since replaced — another size of screen, another panel: the repaint that came with them shows.
+    if (this.screens.get(index) !== screen) return;
     // Drawn pressed or at rest for a touch that has changed since (Codex, PR #11): a quick tap's lift
     // can finish first — its resting face cached and skipped as already sent — and the press's slower
     // face must not land after it and stay. The draw for the current state is the one that shows.
@@ -991,6 +1017,7 @@ export class DeckSession implements DeckHandle {
     for (const i of this.screens.keys()) {
       await this.renderButtonAt(i, force);
     }
+    if (force) this.device.pageDrawn?.();
   }
 
   /**
@@ -1328,6 +1355,19 @@ export class DeckSession implements DeckHandle {
       // device may already be gone
     }
   }
+}
+
+/** A face's label at a placed deck's scale: its size is in the page's units, the face in the screen's pixels. */
+function scaledLabel(display: Display, scale: number | undefined): Display {
+  return scale ? { ...display, labelSize: display.labelSize * scale } : display;
+}
+
+/**
+ * A placed deck's key outline: one of its page's units, in whole pixels — on its
+ * small keys, the share of a key that OUTLINE_PX is of a touchscreen's.
+ */
+function placedOutline(scale: number | undefined): { outlinePx?: number } {
+  return scale ? { outlinePx: Math.max(1, Math.round(scale)) } : {};
 }
 
 /** Whether two sets of controls are the same, key for key: where each is, its size and its shape. */

@@ -26,6 +26,31 @@
  * part is. Measured on KDE Plasma with a GPU, an opaque panel declared so
  * costs the compositor the same as one with opaque buffers.
  *
+ * A placed deck (struct panel_place) is a layer surface of its own size,
+ * anchored to its corner:
+ *
+ * - **Real pixels**: where the compositor has wp_fractional_scale and
+ *   wp_viewporter, the buffer is the screen's own pixels at any scaling, so
+ *   nothing is stretched — **and the surface is always a whole number of them**,
+ *   a little clear room added on the side away from its corner where it would
+ *   not be: KWin rounds a surface to the screen's pixels, and one of 802.5
+ *   given 803 was stretched, every key in it blurred.
+ * - **Clear of a taskbar, its shadow over it**: exclusive zone 0 keeps the
+ *   corner clear of other panels, and a margin may be negative, which takes the
+ *   shadow's room past the edge. Past the *screen's* edge it would be drawn on
+ *   the next screen, so it is cut there. Wayland does not say where a taskbar
+ *   is, only — to a surface that asks for all the room there is — how much is
+ *   left (measure(), never shown): with nothing taken, the corner's edges are
+ *   the screen's, and the cut is exact; with something taken, it is assumed to
+ *   be at the deck's own edge, and if the compositor then says the surface
+ *   reaches another output (wl_surface.enter), the shadow is cut at the deck's
+ *   edges instead.
+ * - **The mouse and fingers are the compositor's**, given to a surface that
+ *   never takes the keyboard. Its input region is what panel.c says
+ *   (platform_clickable); a click anywhere else goes to what is behind. The
+ *   compositor does not say a button was lifted when it takes the pointer away
+ *   (a lock does), so the pointer leaving is a lift.
+ *
  * The output can go away while its screen is still plugged in: KWin removes
  * a screen's output when it wakes from power saving, and adds it back a
  * moment later. So losing the output does not end the helper: the surface is
@@ -45,6 +70,9 @@
 #include <wayland-client.h>
 
 #include "platform.h"
+#include "protocol/cursor-shape-v1-client.h"
+#include "protocol/fractional-scale-v1-client.h"
+#include "protocol/viewporter-client.h"
 #include "protocol/wlr-layer-shell-unstable-v1-client.h"
 #include "protocol/xdg-output-unstable-v1-client.h"
 #include "protocol/xdg-shell-client.h"
@@ -58,6 +86,8 @@ struct output {
   char name[64];
   int scale;
   int transform;
+  /* Its size in pixels as the mode gives it (before the transform), and in its own units. */
+  int mode_w, mode_h, logical_w, logical_h;
 };
 
 struct buffer {
@@ -101,6 +131,201 @@ static int canvas_w, canvas_h;
 static int damage_x0, damage_y0, damage_x1, damage_y1, damaged;
 static struct wl_callback *frame_pending;
 
+/* ---- a placed deck ---- */
+
+static int apply_place(void);
+
+static struct panel_place place;
+/* The room other panels leave on the output, in its own units (measure()); 0 until measured. */
+static int free_w, free_h;
+static struct wl_surface *measure_surface;
+static struct zwlr_layer_surface_v1 *measure_layer;
+static int measured;
+/* The surface was seen on another output: its shadow is cut at the deck's own edges. */
+static int spilled;
+/* What is cut from the picture's left, top, right and bottom, in the output's units. */
+static int cut_left, cut_top, cut_right, cut_bottom;
+static int held_back; /* platform_hold */
+
+static struct wp_viewporter *viewporter;
+static struct wp_viewport *viewport;
+static struct wp_fractional_scale_manager_v1 *fractional;
+static struct wp_fractional_scale_v1 *fractional_surface;
+/* The output's scaling in 120ths, as wp_fractional_scale counts it. */
+static int scale120 = 120;
+
+static struct wl_seat *seat;
+static uint32_t seat_global;
+static struct wl_pointer *pointer;
+static struct wl_touch *touch;
+static struct wp_cursor_shape_manager_v1 *cursor_shapes;
+static struct wp_cursor_shape_device_v1 *cursor_device;
+
+static void (*contact_fn)(int contact, int what, double x, double y);
+void platform_on_contact(void (*fn)(int contact, int what, double x, double y)) { contact_fn = fn; }
+
+/* The mouse's left button, and then each finger: ids of their own, apart from a grabbed touchscreen's. */
+#define POINTER_CONTACT 9000
+#define FINGER_CONTACT 9001
+#define MAX_FINGERS 16
+static double pointer_x, pointer_y;
+static int pointer_down, pointer_moved;
+static struct { int used; int32_t id; double x, y; int moved; } fingers[MAX_FINGERS];
+
+/* A point on the surface, in the output's units, as a contact in buffer pixels. */
+static void say_contact(int contact, int what, double x, double y) {
+  if (!contact_fn) return;
+  if (logical_w > 0 && logical_h > 0) {
+    x = x * canvas_w / logical_w;
+    y = y * canvas_h / logical_h;
+  }
+  contact_fn(contact, what, x, y);
+}
+
+static void lift_pointer(void) {
+  if (pointer_down) say_contact(POINTER_CONTACT, 0, 0, 0);
+  pointer_down = pointer_moved = 0;
+}
+static void lift_fingers(void) {
+  for (int i = 0; i < MAX_FINGERS; i++) {
+    if (fingers[i].used) say_contact(FINGER_CONTACT + i, 0, 0, 0);
+    fingers[i].used = 0;
+  }
+}
+
+static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
+  (void)data; (void)s;
+  pointer_x = wl_fixed_to_double(x);
+  pointer_y = wl_fixed_to_double(y);
+  if (!cursor_shapes) return;
+  if (!cursor_device) cursor_device = wp_cursor_shape_manager_v1_get_pointer(cursor_shapes, p);
+  wp_cursor_shape_device_v1_set_shape(cursor_device, serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+}
+static void pointer_leave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
+  (void)data; (void)p; (void)serial; (void)s;
+  lift_pointer();
+}
+static void pointer_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
+  (void)data; (void)p; (void)time;
+  pointer_x = wl_fixed_to_double(x);
+  pointer_y = wl_fixed_to_double(y);
+  pointer_moved = pointer_down;
+}
+#define LEFT_BUTTON 0x110 /* BTN_LEFT */
+static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state) {
+  (void)data; (void)p; (void)serial; (void)time;
+  if (button != LEFT_BUTTON) return;
+  if (!state) { lift_pointer(); return; }
+  if (pointer_down) return;
+  pointer_down = 1;
+  say_contact(POINTER_CONTACT, 1, pointer_x, pointer_y);
+}
+static void pointer_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value) {
+  (void)data; (void)p; (void)time; (void)axis; (void)value;
+}
+static void pointer_frame(void *data, struct wl_pointer *p) {
+  (void)data; (void)p;
+  if (pointer_moved && pointer_down) say_contact(POINTER_CONTACT, 2, pointer_x, pointer_y);
+  pointer_moved = 0;
+}
+static void pointer_axis_source(void *data, struct wl_pointer *p, uint32_t source) { (void)data; (void)p; (void)source; }
+static void pointer_axis_stop(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis) { (void)data; (void)p; (void)time; (void)axis; }
+static void pointer_axis_discrete(void *data, struct wl_pointer *p, uint32_t axis, int32_t steps) { (void)data; (void)p; (void)axis; (void)steps; }
+/* Designated, as the output listener: later versions of wl_pointer have more events, none asked for (bound at 5). */
+static const struct wl_pointer_listener pointer_listener = {
+  .enter = pointer_enter, .leave = pointer_leave, .motion = pointer_motion, .button = pointer_button, .axis = pointer_axis,
+  .frame = pointer_frame, .axis_source = pointer_axis_source, .axis_stop = pointer_axis_stop, .axis_discrete = pointer_axis_discrete,
+};
+
+static int finger_slot(int32_t id) {
+  for (int i = 0; i < MAX_FINGERS; i++)
+    if (fingers[i].used && fingers[i].id == id) return i;
+  return -1;
+}
+static void touch_down(void *data, struct wl_touch *t, uint32_t serial, uint32_t time, struct wl_surface *s, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+  (void)data; (void)t; (void)serial; (void)time; (void)s;
+  for (int i = 0; i < MAX_FINGERS; i++) {
+    if (fingers[i].used) continue;
+    fingers[i].used = 1;
+    fingers[i].id = id;
+    fingers[i].moved = 0;
+    say_contact(FINGER_CONTACT + i, 1, wl_fixed_to_double(x), wl_fixed_to_double(y));
+    return;
+  }
+}
+static void touch_up(void *data, struct wl_touch *t, uint32_t serial, uint32_t time, int32_t id) {
+  (void)data; (void)t; (void)serial; (void)time;
+  int i = finger_slot(id);
+  if (i < 0) return;
+  fingers[i].used = 0;
+  say_contact(FINGER_CONTACT + i, 0, 0, 0);
+}
+static void touch_motion(void *data, struct wl_touch *t, uint32_t time, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+  (void)data; (void)t; (void)time;
+  int i = finger_slot(id);
+  if (i < 0) return;
+  fingers[i].x = wl_fixed_to_double(x);
+  fingers[i].y = wl_fixed_to_double(y);
+  fingers[i].moved = 1;
+}
+static void touch_frame(void *data, struct wl_touch *t) {
+  (void)data; (void)t;
+  for (int i = 0; i < MAX_FINGERS; i++) {
+    if (fingers[i].used && fingers[i].moved) say_contact(FINGER_CONTACT + i, 2, fingers[i].x, fingers[i].y);
+    fingers[i].moved = 0;
+  }
+}
+static void touch_cancel(void *data, struct wl_touch *t) {
+  (void)data; (void)t;
+  lift_fingers();
+}
+static const struct wl_touch_listener touch_listener = { .down = touch_down, .up = touch_up, .motion = touch_motion, .frame = touch_frame, .cancel = touch_cancel };
+
+static void drop_pointer(void) {
+  lift_pointer();
+  if (cursor_device) wp_cursor_shape_device_v1_destroy(cursor_device);
+  if (pointer) wl_pointer_release(pointer);
+  cursor_device = NULL;
+  pointer = NULL;
+}
+static void drop_touch(void) {
+  lift_fingers();
+  if (touch) wl_touch_release(touch);
+  touch = NULL;
+}
+/* A mouse or touchscreen plugged in or gone. */
+static void seat_capabilities(void *data, struct wl_seat *s, uint32_t has) {
+  (void)data;
+  if (!(has & WL_SEAT_CAPABILITY_POINTER)) drop_pointer();
+  else if (!pointer) {
+    pointer = wl_seat_get_pointer(s);
+    wl_pointer_add_listener(pointer, &pointer_listener, NULL);
+  }
+  if (!(has & WL_SEAT_CAPABILITY_TOUCH)) drop_touch();
+  else if (!touch) {
+    touch = wl_seat_get_touch(s);
+    wl_touch_add_listener(touch, &touch_listener, NULL);
+  }
+}
+static void seat_name(void *data, struct wl_seat *s, const char *name) { (void)data; (void)s; (void)name; }
+static const struct wl_seat_listener seat_listener = { .capabilities = seat_capabilities, .name = seat_name };
+
+static void preferred_scale(void *data, struct wp_fractional_scale_v1 *f, uint32_t scale) {
+  (void)data; (void)f;
+  if (scale == 0 || (int)scale == scale120) return;
+  scale120 = (int)scale;
+  size_changed = 1;
+  /* Whole pixels at the new scaling are another size. */
+  if (layer_surface && surface && target) {
+    apply_place();
+    wl_surface_commit(surface);
+  }
+}
+static const struct wp_fractional_scale_v1_listener fractional_listener = { preferred_scale };
+
+/* Whether a placed deck can be drawn at the screen's real pixels; else at a whole scale, as a whole screen is. */
+static int real_pixels(void) { return place.on && viewporter && fractional; }
+
 /* ---- outputs ---- */
 
 static void output_geometry(void *data, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t subpixel,
@@ -109,7 +334,10 @@ static void output_geometry(void *data, struct wl_output *o, int32_t x, int32_t 
   ((struct output *)data)->transform = transform;
 }
 static void output_mode(void *data, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t refresh) {
-  (void)data; (void)o; (void)flags; (void)w; (void)h; (void)refresh;
+  (void)o; (void)refresh;
+  if (!(flags & WL_OUTPUT_MODE_CURRENT)) return;
+  ((struct output *)data)->mode_w = w;
+  ((struct output *)data)->mode_h = h;
 }
 static void output_done(void *data, struct wl_output *o) { (void)data; (void)o; }
 static void output_scale(void *data, struct wl_output *o, int32_t factor) {
@@ -120,7 +348,14 @@ static void output_scale(void *data, struct wl_output *o, int32_t factor) {
 static const struct wl_output_listener output_listener = { .geometry = output_geometry, .mode = output_mode, .done = output_done, .scale = output_scale };
 
 static void xdg_output_position(void *data, struct zxdg_output_v1 *x, int32_t a, int32_t b) { (void)data; (void)x; (void)a; (void)b; }
-static void xdg_output_size(void *data, struct zxdg_output_v1 *x, int32_t a, int32_t b) { (void)data; (void)x; (void)a; (void)b; }
+static int output_resized;
+static void xdg_output_size(void *data, struct zxdg_output_v1 *x, int32_t w, int32_t h) {
+  (void)x;
+  struct output *o = data;
+  if (o == target && (o->logical_w != w || o->logical_h != h)) output_resized = 1;
+  o->logical_w = w;
+  o->logical_h = h;
+}
 static void xdg_output_done(void *data, struct zxdg_output_v1 *x) { (void)data; (void)x; }
 static void xdg_output_name(void *data, struct zxdg_output_v1 *x, const char *name) {
   (void)x;
@@ -150,6 +385,16 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
     wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
   } else if (!strcmp(interface, zxdg_output_manager_v1_interface.name)) {
     output_manager = wl_registry_bind(r, name, &zxdg_output_manager_v1_interface, min_u32(version, 3));
+  } else if (place.on && !strcmp(interface, wl_seat_interface.name) && !seat) {
+    seat = wl_registry_bind(r, name, &wl_seat_interface, min_u32(version, 5));
+    seat_global = name;
+    wl_seat_add_listener(seat, &seat_listener, NULL);
+  } else if (place.on && !strcmp(interface, wp_viewporter_interface.name)) {
+    viewporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
+  } else if (place.on && !strcmp(interface, wp_fractional_scale_manager_v1_interface.name)) {
+    fractional = wl_registry_bind(r, name, &wp_fractional_scale_manager_v1_interface, 1);
+  } else if (place.on && !strcmp(interface, wp_cursor_shape_manager_v1_interface.name)) {
+    cursor_shapes = wl_registry_bind(r, name, &wp_cursor_shape_manager_v1_interface, 1);
   } else if (!strcmp(interface, wl_output_interface.name)) {
     struct output *o = NULL;
     for (int i = 0; i < MAX_OUTPUTS && !o; i++)
@@ -170,6 +415,12 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
 
 static void registry_global_remove(void *data, struct wl_registry *r, uint32_t name) {
   (void)data; (void)r;
+  if (seat && name == seat_global) {
+    drop_pointer();
+    drop_touch();
+    wl_seat_destroy(seat);
+    seat = NULL;
+  }
   for (int i = 0; i < MAX_OUTPUTS; i++) {
     struct output *o = &outputs[i];
     if (!o->wl || o->global != name) continue;
@@ -261,7 +512,7 @@ static int translucent;
  * Double-buffered: it takes effect with the next commit. */
 static void set_opaque_region(void) {
   if (!surface) return;
-  if (translucent || logical_w <= 0 || logical_h <= 0) {
+  if (translucent || place.on || logical_w <= 0 || logical_h <= 0) {
     wl_surface_set_opaque_region(surface, NULL);
     return;
   }
@@ -310,12 +561,37 @@ static int make_buffers(int w, int h, char *err, size_t errlen) {
   return make_shm_buffers(w, h, err, errlen);
 }
 
+/* The output's units as its pixels, at its scaling. */
+static int pixels(int units) { return (units * scale120 + 60) / 120; }
+
 static int fit_surface(struct panel_output *info, char *err, size_t errlen) {
   int scale = target->scale > 0 ? target->scale : 1;
-  info->scale = scale;
   info->transform = target->transform;
-  info->width = logical_w * scale;
-  info->height = logical_h * scale;
+  if (real_pixels()) {
+    /* The buffer in the screen's own pixels, shown at the surface's size: the compositor has nothing to scale. */
+    if (!viewport) viewport = wp_viewporter_get_viewport(viewporter, surface);
+    wp_viewport_set_destination(viewport, logical_w, logical_h);
+    info->width = pixels(logical_w);
+    info->height = pixels(logical_h);
+    info->scale = scale120 / 120.0;
+    scale = 1;
+  } else {
+    if (place.on) scale120 = scale * 120;
+    info->width = logical_w * scale;
+    info->height = logical_h * scale;
+    info->scale = scale;
+  }
+  info->picture_w = info->width;
+  info->picture_h = info->height;
+  info->cut_x = info->cut_y = 0;
+  if (place.on) {
+    info->picture_w = pixels(place.shadow_left + place.w + place.shadow_right);
+    info->picture_h = pixels(place.shadow_top + place.h + place.shadow_bottom);
+    /* From the deck's own edge at its corner, which is where it is drawn to the pixel (src/deck-place.ts rounds alike). */
+    int x = pixels(place.shadow_left), y = pixels(place.shadow_top);
+    info->cut_x = place.right ? x + pixels(place.w) + pixels(place.shadow_right - cut_right) - info->width : x - pixels(place.shadow_left - cut_left);
+    info->cut_y = place.bottom ? y + pixels(place.h) + pixels(place.shadow_bottom - cut_bottom) - info->height : y - pixels(place.shadow_top - cut_top);
+  }
   if (compositor_version >= 3) wl_surface_set_buffer_scale(surface, scale);
   set_opaque_region();
   return make_buffers(info->width, info->height, err, errlen);
@@ -325,8 +601,11 @@ static int fit_surface(struct panel_output *info, char *err, size_t errlen) {
 
 static struct panel_output *current;
 static void make_surface(struct panel_output *info);
+static void start_surface(struct panel_output *info);
+static void end_measure(void);
 
-int platform_open(const char *name, struct panel_output *info, char *err, size_t errlen) {
+int platform_open(const char *name, const struct panel_place *at, struct panel_output *info, char *err, size_t errlen) {
+  place = *at;
   display = wl_display_connect(NULL);
   if (!display) { snprintf(err, errlen, "no Wayland display"); return 4; }
   registry = wl_display_get_registry(display);
@@ -346,10 +625,15 @@ int platform_open(const char *name, struct panel_output *info, char *err, size_t
   if (!target) { snprintf(err, errlen, "no output named %s", name); return 2; }
 
   if (!layer_shell && !wm_base) { snprintf(err, errlen, "the compositor has neither layer-shell nor xdg-shell"); return 4; }
+  if (place.on && !layer_shell) { snprintf(err, errlen, "this desktop has no way to place a deck on a screen (no layer-shell)"); return 6; }
   if (wm_base) xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
-  make_surface(info);
+  start_surface(info);
   while (!configured && !closed_by_compositor) {
     if (wl_display_dispatch(display) < 0) { snprintf(err, errlen, "lost the Wayland connection"); return 4; }
+    if (measured) {
+      end_measure();
+      make_surface(info);
+    }
   }
   if (closed_by_compositor || logical_w <= 0 || logical_h <= 0) { snprintf(err, errlen, "the compositor would not show the surface"); return 3; }
   size_changed = 0;
@@ -359,13 +643,136 @@ int platform_open(const char *name, struct panel_output *info, char *err, size_t
   return fit_surface(info, err, errlen);
 }
 
+static void measure_configure(void *data, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t w, uint32_t h) {
+  (void)data;
+  zwlr_layer_surface_v1_ack_configure(s, serial);
+  free_w = (int)w;
+  free_h = (int)h;
+  measured = 1;
+}
+static void measure_closed(void *data, struct zwlr_layer_surface_v1 *s) {
+  (void)data; (void)s;
+  measured = 1;
+}
+static const struct zwlr_layer_surface_v1_listener measure_listener = { measure_configure, measure_closed };
+
+/* Ask how much room other panels leave on the output: a surface that wants all of it is told its
+ * size before it is ever shown, and it never is. */
+static void measure(void) {
+  measured = 0;
+  free_w = free_h = 0;
+  measure_surface = wl_compositor_create_surface(compositor);
+  measure_layer = zwlr_layer_shell_v1_get_layer_surface(layer_shell, measure_surface, target->wl, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "deckhand-panel");
+  zwlr_layer_surface_v1_add_listener(measure_layer, &measure_listener, NULL);
+  zwlr_layer_surface_v1_set_anchor(measure_layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                                                      ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+  zwlr_layer_surface_v1_set_exclusive_zone(measure_layer, 0);
+  zwlr_layer_surface_v1_set_keyboard_interactivity(measure_layer, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+  zwlr_layer_surface_v1_set_size(measure_layer, 0, 0);
+  wl_surface_commit(measure_surface);
+}
+static void end_measure(void) {
+  measured = 0;
+  if (measure_layer) zwlr_layer_surface_v1_destroy(measure_layer);
+  if (measure_surface) wl_surface_destroy(measure_surface);
+  measure_layer = NULL;
+  measure_surface = NULL;
+}
+
+/* The surface on the target output, a placed deck's once the room there is known. */
+static void start_surface(struct panel_output *info) {
+  spilled = 0;
+  if (place.on) measure();
+  else make_surface(info);
+}
+
+/*
+ * What to cut from the shadow along one axis, so that none of it is past the
+ * screen's edges: "near" is the deck's corner's side, "far" the other.
+ * full: the output's size; room: what panels leave of it.
+ */
+static void cut_axis(int at, int size, int shadow_near, int shadow_far, int full, int room, int *near, int *far) {
+  if (room <= 0 || room > full) room = full;
+  /* Something is taken along this axis: at the deck's edge, unless the surface was seen on another output. */
+  int to_near = at + (room < full && !spilled ? full - room : 0);
+  int to_far = (spilled ? room : full) - at - size;
+  *near = shadow_near > to_near ? shadow_near - to_near : 0;
+  *far = shadow_far > to_far ? shadow_far - to_far : 0;
+  if (*near > shadow_near) *near = shadow_near;
+  if (*far > shadow_far) *far = shadow_far;
+}
+
+/* A length of at least this many units that is a whole number of the screen's pixels. */
+static int whole_pixels(int units) {
+  if (!real_pixels()) return units;
+  int a = 120, b = scale120;
+  while (b) { int rest = a % b; a = b; b = rest; }
+  int step = 120 / a;
+  return (units + step - 1) / step * step;
+}
+
+/* The surface's size as last asked for. */
+static int asked_w, asked_h;
+
+/* Put the layer surface where the place says: takes effect with the next commit. Returns whether what is cut changed. */
+static int apply_place(void) {
+  int l = cut_left, t = cut_top, r = cut_right, b = cut_bottom;
+  int full_w = target && target->logical_w > 0 ? target->logical_w : free_w;
+  int full_h = target && target->logical_h > 0 ? target->logical_h : free_h;
+  if (place.right) cut_axis(place.x, place.w, place.shadow_right, place.shadow_left, full_w, free_w, &cut_right, &cut_left);
+  else cut_axis(place.x, place.w, place.shadow_left, place.shadow_right, full_w, free_w, &cut_left, &cut_right);
+  if (place.bottom) cut_axis(place.y, place.h, place.shadow_bottom, place.shadow_top, full_h, free_h, &cut_bottom, &cut_top);
+  else cut_axis(place.y, place.h, place.shadow_top, place.shadow_bottom, full_h, free_h, &cut_top, &cut_bottom);
+  int left = place.shadow_left - cut_left, right = place.shadow_right - cut_right;
+  int top = place.shadow_top - cut_top, bottom = place.shadow_bottom - cut_bottom;
+  zwlr_layer_surface_v1_set_anchor(layer_surface, (place.right ? ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT : ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) |
+                                                      (place.bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP));
+  zwlr_layer_surface_v1_set_margin(layer_surface, place.y - top, place.x - right, place.y - bottom, place.x - left);
+  asked_w = whole_pixels(left + place.w + right);
+  asked_h = whole_pixels(top + place.h + bottom);
+  zwlr_layer_surface_v1_set_size(layer_surface, (uint32_t)asked_w, (uint32_t)asked_h);
+  return l != cut_left || t != cut_top || r != cut_right || b != cut_bottom;
+}
+
+static void surface_enter(void *data, struct wl_surface *s, struct wl_output *o) {
+  (void)data;
+  if (s != surface || !place.on || !target || o == target->wl || spilled) return;
+  spilled = 1;
+  apply_place();
+  wl_surface_commit(surface);
+}
+static void surface_leave(void *data, struct wl_surface *s, struct wl_output *o) { (void)data; (void)s; (void)o; }
+/* Designated: later versions of wl_surface have more events, none asked for (bound at 4 at most). */
+static const struct wl_surface_listener surface_listener = { .enter = surface_enter, .leave = surface_leave };
+
+/* The output's scaling worked out from its sizes, so the first picture is the right size before the compositor says it. */
+static void guess_scale(void) {
+  int long_px = target->mode_w > target->mode_h ? target->mode_w : target->mode_h;
+  int long_units = target->logical_w > target->logical_h ? target->logical_w : target->logical_h;
+  if (long_px > 0 && long_units > 0) scale120 = (long_px * 120 + long_units / 2) / long_units;
+}
+
 /* The surface on the target output, committed with no buffer: its size comes
  * with the compositor's configure. */
 static void make_surface(struct panel_output *info) {
   configured = 0;
   surface_new = 1;
   surface = wl_compositor_create_surface(compositor);
-  if (layer_shell) {
+  if (place.on) {
+    wl_surface_add_listener(surface, &surface_listener, NULL);
+    if (real_pixels()) {
+      guess_scale();
+      fractional_surface = wp_fractional_scale_manager_v1_get_fractional_scale(fractional, surface);
+      wp_fractional_scale_v1_add_listener(fractional_surface, &fractional_listener, NULL);
+    }
+    layer_surface = zwlr_layer_shell_v1_get_layer_surface(layer_shell, surface, target->wl,
+                                                          place.above ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_TOP, "deckhand-panel");
+    zwlr_layer_surface_v1_add_listener(layer_surface, &layer_listener, NULL);
+    zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, 0);
+    zwlr_layer_surface_v1_set_keyboard_interactivity(layer_surface, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    apply_place();
+    info->surface_kind = "layer-shell";
+  } else if (layer_shell) {
     layer_surface = zwlr_layer_shell_v1_get_layer_surface(layer_shell, surface, target->wl, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "deckhand-panel");
     zwlr_layer_surface_v1_add_listener(layer_surface, &layer_listener, NULL);
     zwlr_layer_surface_v1_set_anchor(layer_surface, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
@@ -391,10 +798,17 @@ static void make_surface(struct panel_output *info) {
 static void drop_surface(void) {
   if (frame_pending) wl_callback_destroy(frame_pending);
   frame_pending = NULL;
+  lift_pointer();
+  lift_fingers();
+  end_measure();
   free_shm_buffers();
   if (layer_surface) zwlr_layer_surface_v1_destroy(layer_surface);
   if (toplevel) xdg_toplevel_destroy(toplevel);
   if (xdg_surface) xdg_surface_destroy(xdg_surface);
+  if (viewport) wp_viewport_destroy(viewport);
+  if (fractional_surface) wp_fractional_scale_v1_destroy(fractional_surface);
+  viewport = NULL;
+  fractional_surface = NULL;
   if (surface) wl_surface_destroy(surface);
   layer_surface = NULL;
   toplevel = NULL;
@@ -422,13 +836,32 @@ int platform_dispatch(int *resized, int *lost) {
     closed_by_compositor = 0;
     drop_surface();
     if (++reopened > 3) return 3;
-    make_surface(current);
+    start_surface(current);
   }
   if (waiting && announced) {
     target = announced;
     announced = NULL;
     waiting = 0;
-    make_surface(current);
+    output_resized = 0;
+    start_surface(current);
+  }
+  if (measured) {
+    /* The room on the output is known: make the surface, or put the one there right. */
+    end_measure();
+    if (surface) {
+      if (apply_place()) size_changed = 1;
+      wl_surface_commit(surface);
+    } else {
+      make_surface(current);
+    }
+  }
+  if (output_resized) {
+    /* The screen's resolution or scaling changed: measure it again. */
+    output_resized = 0;
+    if (place.on && surface && target && !measure_surface) {
+      spilled = 0;
+      measure();
+    }
   }
   if (surface_new && configured) {
     char err[128];
@@ -447,6 +880,39 @@ int platform_dispatch(int *resized, int *lost) {
   }
   return 0;
 }
+
+int platform_move(const struct panel_place *at) {
+  int above = place.above;
+  struct panel_place was = place;
+  place = *at;
+  /* No surface yet, or no output: it is made at the new place. */
+  if (!surface || !layer_surface || !place.on) return 0;
+  spilled = 0;
+  if (above != place.above && zwlr_layer_surface_v1_get_version(layer_surface) >= ZWLR_LAYER_SURFACE_V1_SET_LAYER_SINCE_VERSION)
+    zwlr_layer_surface_v1_set_layer(layer_surface, place.above ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_TOP);
+  int changed = apply_place() || was.w != place.w || was.h != place.h || was.shadow_left != place.shadow_left || was.shadow_top != place.shadow_top ||
+                was.shadow_right != place.shadow_right || was.shadow_bottom != place.shadow_bottom;
+  wl_surface_commit(surface);
+  /* Another size comes with the compositor's configure; the same size showing another part of the picture does not. */
+  char err[128];
+  if (!changed || !configured || surface_new || asked_w != logical_w || asked_h != logical_h) return 0;
+  return fit_surface(current, err, sizeof err) == 0;
+}
+
+void platform_clickable(const struct panel_rect *rects, int count) {
+  if (!surface || canvas_w <= 0 || canvas_h <= 0) return;
+  struct wl_region *region = wl_compositor_create_region(compositor);
+  double kx = (double)logical_w / canvas_w, ky = (double)logical_h / canvas_h;
+  for (int i = 0; i < count; i++) {
+    int x0 = (int)(rects[i].x * kx), y0 = (int)(rects[i].y * ky);
+    int x1 = (int)((rects[i].x + rects[i].w) * kx + 0.999), y1 = (int)((rects[i].y + rects[i].h) * ky + 0.999);
+    wl_region_add(region, x0, y0, x1 - x0, y1 - y0);
+  }
+  wl_surface_set_input_region(surface, region);
+  wl_region_destroy(region);
+}
+
+void platform_hold(int on) { held_back = on; }
 
 uint32_t *platform_canvas(int *width, int *height, int *stride) {
   *width = canvas_w;
@@ -504,7 +970,7 @@ void platform_set_copy(void (*fn)(uint32_t *dst, const uint32_t *src, size_t cou
 void platform_on_present(void (*fn)(const uint32_t *px, int width, int height, int stride)) { present_hook = fn; }
 
 void platform_present(void) {
-  if (!damaged || frame_pending || !surface || surface_new) return;
+  if (!damaged || frame_pending || !surface || surface_new || held_back) return;
   struct buffer *b = !buffers[0].busy ? &buffers[0] : !buffers[1].busy ? &buffers[1] : NULL;
   if (!b) return; /* shown when a buffer comes back: its release is an event, and dispatch presents again */
   /* Only what changed since this buffer was last shown: a key's redraw copies the key, not the screen. */
@@ -532,6 +998,7 @@ void platform_present(void) {
 }
 
 void platform_close(void) {
+  end_measure();
   free_buffers();
   if (layer_surface) zwlr_layer_surface_v1_destroy(layer_surface);
   if (toplevel) xdg_toplevel_destroy(toplevel);

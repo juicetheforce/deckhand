@@ -1,0 +1,109 @@
+import sharp from 'sharp';
+import type { OverlayOptions } from 'sharp';
+import { deckBox, pixels, SHADOW, type Frame, type Picture } from './deck-place.js';
+import type { DeckGeometry } from './geometry.js';
+import { renderGround, type Ground } from './page-background.js';
+import { cornerRadius, shapePath } from './shapes.js';
+import type { PageBackgroundDef, PlaceDef } from './types.js';
+
+/**
+ * A placed deck's frame, drawn (deck-place.ts has its sizes): shadow, the
+ * page's background inside the rounded outline, and border, as one picture the
+ * display helper puts under the controls. Drawn here, so it looks the same on
+ * every desktop and the helper stays a placer of images.
+ */
+
+const CLEAR = { r: 0, g: 0, b: 0, alpha: 0 };
+
+/** The deck's outside in the picture: whole pixels, and its outline as a path at its own place. */
+function outside(place: PlaceDef, frame: Frame, picture: Picture) {
+  const box = deckBox(place, frame);
+  const x = pixels(box.room.left, picture.scale);
+  const y = pixels(box.room.top, picture.scale);
+  const w = Math.max(1, pixels(box.width, picture.scale));
+  const h = Math.max(1, pixels(box.height, picture.scale));
+  const radius = cornerRadius({ w, h, radius: frame.radius * picture.scale });
+  return { x, y, w, h, radius, path: shapePath({ w, h, radius }) };
+}
+
+const svgOf = (picture: Picture, body: string) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${picture.width}" height="${picture.height}">${body}</svg>`);
+
+/** The border: a ring between the outline and the outline drawn in by its width, whole pixels wide so its edge is sharp. */
+function borderSvg(frame: Frame, at: ReturnType<typeof outside>, picture: Picture, paint: string): string {
+  if (!frame.border) return '';
+  const width = Math.max(1, Math.round(frame.border.width * picture.scale));
+  const w = at.w - 2 * width;
+  const h = at.h - 2 * width;
+  if (w <= 0 || h <= 0) return `<path transform="translate(${at.x} ${at.y})" d="${at.path}" ${paint}/>`;
+  const inner = shapePath({ w, h, radius: Math.max(0, at.radius - width) });
+  // The inner outline as a hole: evenodd, each drawn from its own corner.
+  return `<g transform="translate(${at.x} ${at.y})"><path fill-rule="evenodd" ${paint} d="${at.path}${shift(inner, width)}"/></g>`;
+}
+
+/** A path made by shapePath moved by `by` both ways: its commands are all absolute. */
+function shift(path: string, by: number): string {
+  return path.replace(/([MHVA])([^MHVAZ]*)/g, (_all, command: string, rest: string) => {
+    const n = rest.trim().split(/[ ,]+/).map(Number);
+    if (command === 'A') return `A${n[0]} ${n[1]} ${n[2]} ${n[3]} ${n[4]} ${n[5] + by} ${n[6] + by}`;
+    return `${command}${n.map((v) => v + by).join(' ')}`;
+  });
+}
+
+/**
+ * A page's background with the deck's frame round it, the whole picture:
+ * shadow, then the background inside the rounded outline — with its one
+ * opacity — then the border. Clear outside them, and the shadow is only
+ * outside the outline, so a see-through page shows the desktop, not a shadow.
+ */
+export async function renderFramed(bg: PageBackgroundDef | undefined, place: PlaceDef, frame: Frame, picture: Picture): Promise<Ground> {
+  const at = outside(place, frame, picture);
+  const ground = await renderGround(bg, at.w, at.h);
+  const [r, g, b] = ground.color;
+  const page = ground.picture
+    ? sharp(ground.picture.rgba, { raw: { width: at.w, height: at.h, channels: 4 } })
+    : sharp({ create: { width: at.w, height: at.h, channels: 4, background: { r, g, b, alpha: ground.alpha / 255 } } });
+  const body = await page
+    .composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${at.w}" height="${at.h}"><path d="${at.path}" fill="#fff"/></svg>`), blend: 'dest-in' }])
+    .png()
+    .toBuffer();
+  const layers: OverlayOptions[] = [];
+  if (frame.shadow) {
+    const s = picture.scale;
+    const outline = `<path transform="translate(${at.x} ${at.y})" d="${at.path}"`;
+    layers.push({
+      input: svgOf(
+        picture,
+        `<defs><filter id="blur" filterUnits="userSpaceOnUse" x="0" y="0" width="${picture.width}" height="${picture.height}"><feGaussianBlur stdDeviation="${(SHADOW.blur / 2) * s}"/></filter>` +
+          `<mask id="outside" maskUnits="userSpaceOnUse" x="0" y="0" width="${picture.width}" height="${picture.height}"><rect width="100%" height="100%" fill="#fff"/>${outline} fill="#000"/></mask></defs>` +
+          `<g mask="url(#outside)"><g filter="url(#blur)"><path transform="translate(${at.x} ${at.y + SHADOW.down * s})" d="${at.path}" fill="#000" fill-opacity="${SHADOW.opacity}"/></g></g>`,
+      ),
+      top: 0,
+      left: 0,
+    });
+  }
+  layers.push({ input: body, top: at.y, left: at.x });
+  if (frame.border) layers.push({ input: svgOf(picture, borderSvg(frame, at, picture, `fill="${frame.border.color}"`)), top: 0, left: 0 });
+  return { color: [0, 0, 0], alpha: 0, picture: await flat(picture, layers), ...(ground.refused ? { refused: ground.refused } : {}) };
+}
+
+/**
+ * A deck asleep (brightness 0): its shape, its border and its empty keys, very
+ * dark — so there is something to click, and nothing of the desktop is darkened.
+ */
+export async function renderAsleep(place: PlaceDef, frame: Frame, picture: Picture, keys: DeckGeometry['keys']): Promise<Ground> {
+  const at = outside(place, frame, picture);
+  const edge = 2 * Math.max(1, Math.round(picture.scale)); // twice as wide, its outer half cut away, as a key's outline
+  const faces = keys
+    .map((k, i) => {
+      const d = shapePath({ w: k.w, h: k.h, shape: k.shape, radius: k.radius });
+      return `<clipPath id="k${i}"><path d="${d}"/></clipPath><g transform="translate(${k.x} ${k.y})"><path d="${d}" fill="#0a0b11"/><path d="${d}" clip-path="url(#k${i})" fill="none" stroke="#fff" stroke-opacity="0.05" stroke-width="${edge}"/></g>`;
+    })
+    .join('');
+  const body = `<path transform="translate(${at.x} ${at.y})" d="${at.path}" fill="#050609"/>${faces}${borderSvg(frame, at, picture, 'fill="#fff" fill-opacity="0.07"')}`;
+  return { color: [0, 0, 0], alpha: 0, picture: await flat(picture, [{ input: svgOf(picture, body), top: 0, left: 0 }]) };
+}
+
+async function flat(picture: Picture, layers: OverlayOptions[]): Promise<NonNullable<Ground['picture']>> {
+  const rgba = await sharp({ create: { width: picture.width, height: picture.height, channels: 4, background: CLEAR } }).composite(layers).raw().toBuffer();
+  return { width: picture.width, height: picture.height, rgba };
+}

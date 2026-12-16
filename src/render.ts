@@ -216,6 +216,8 @@ export interface FaceBox {
   radius?: number;
   /** A virtual deck's control: drawn with its outline (OUTLINE_PX), never a Stream Deck's key. */
   outline?: boolean;
+  /** How wide that outline is, in pixels: OUTLINE_PX unless set. */
+  outlinePx?: number;
 }
 
 /**
@@ -258,7 +260,7 @@ export async function renderFace(display: Display, box: FaceBox, strictIcon = fa
   const iconPath = display.icon ? (builtinPath ?? expandPath(display.icon)) : undefined;
   const stamp = iconPath ? await iconStamp(iconPath) : 'none';
   const shapeKey = cut ? `|${shapeName(box.shape)}:${cornerRadius(shapeBox)}` : '';
-  const cacheKey = `${width}x${height}${shapeKey}${box.outline ? '|outline' : ''}|${stamp}|${JSON.stringify(display)}`;
+  const cacheKey = `${width}x${height}${shapeKey}${box.outline ? `|outline${box.outlinePx ?? OUTLINE_PX}` : ''}|${stamp}|${JSON.stringify(display)}`;
 
   if (strictIcon && stamp === 'missing') throw new Error(`cannot read icon ${iconPath}: file not found`);
   const hit = strictIcon ? undefined : cache.get(cacheKey);
@@ -304,7 +306,7 @@ export async function renderFace(display: Display, box: FaceBox, strictIcon = fa
   // mask below, or falls outside the image for a box with square corners. So
   // it is inside every shape by one rule. Under the badge, which is inside it.
   if (box.outline) {
-    const outline = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><path d="${shapePath(shapeBox)}" fill="none" stroke="#fff" stroke-opacity="${OUTLINE_OPACITY}" stroke-width="${OUTLINE_PX * 2}"/></svg>`;
+    const outline = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><path d="${shapePath(shapeBox)}" fill="none" stroke="#fff" stroke-opacity="${OUTLINE_OPACITY}" stroke-width="${(box.outlinePx ?? OUTLINE_PX) * 2}"/></svg>`;
     layers.push({ input: Buffer.from(outline), top: 0, left: 0 });
   }
 

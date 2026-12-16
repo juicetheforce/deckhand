@@ -80,6 +80,10 @@ export function followFrame(contact: number): Buffer {
   body.writeUInt32LE(contact >>> 0, 0);
   return frame('M', body);
 }
+/** Where a placed deck is (src/deck-place.ts placeText): moves or resizes it while it is shown. */
+export const placeFrame = (place: string): Buffer => frame('P', Buffer.from(place, 'latin1'));
+/** Show nothing new until it is let go: what is sent between the two is seen at once. */
+export const holdFrame = (on: boolean): Buffer => frame('H', Buffer.from([on ? 1 : 0]));
 export const quitFrame = (): Buffer => frame('Q', Buffer.alloc(0));
 
 /**
