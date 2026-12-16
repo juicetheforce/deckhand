@@ -55,7 +55,7 @@ check('which edges it is against', same(against({ ...box, x: 0, y: 1236 - 178 },
 
 console.log('resizing a grid');
 const keeps = keepsOf(grid(6, 2));
-check('a grid keeps its rows, its columns and its gaps', keeps.columns === 6 && keeps.rows === 2 && keeps.key === 72 && keeps.tight && same(areaFor(keeps, 72), { width: 482, height: 154 }), keeps);
+check('a grid keeps its rows and its columns', keeps.columns === 6 && keeps.rows === 2 && keeps.key === 72 && same(areaFor(keeps, 72), { width: 482, height: 154 }), keeps);
 const middle = { x: 700, y: 500, w: 506, h: 178 };
 const right = (n) => resized(middle, { x: 1, y: 0 }, { x: middle.x + n, y: 0 }, keeps, 12, laptop.room);
 check('its right edge dragged out: larger square keys, the left and top where they were', right(800).w > 506 && right(800).x === middle.x && right(800).y === middle.y && right(800).w <= 800, right(800));
@@ -99,9 +99,31 @@ for (const key of [32, 57, 89, 100, 133, 160]) {
 check('resized down and back up, it is what it was', same(remakeGrid(remakeGrid(grid(6, 2), areaFor(keeps, 33)), areaFor(keepsOf(remakeGrid(grid(6, 2), areaFor(keeps, 33))), 72)), grid(6, 2)));
 check('another page\'s grid on the same deck: as large as fits, square, centred', (() => { const p = remakeGrid(grid(3, 3), { width: 670, height: 214 }); const [a, z] = [p.controls[0], p.controls[8]]; return a.w === a.h && z.y + z.h <= 214 && Math.abs(a.x - (670 - z.x - z.w)) <= 1 && a.w > 60; })());
 {
-  const wide = makePanel({ width: 482, height: 154 }, 'custom', { rows: 2, columns: 6 });
-  const again = remakeGrid(wide, { width: 964, height: 308 });
-  check('one that kept clear of its edges still does', again.controls[0].x > 0 && Math.abs(again.controls[0].w - 2 * wide.controls[0].w) <= 3, [wide.controls[0], again.controls[0]]);
+  // Every other page of a deck is made again at each resize: however often, what comes of it depends on the size alone.
+  const other = { width: 701, height: 227 };
+  const sizes = [];
+  let seed = 7;
+  const next = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let i = 0; i < 300; i++) sizes.push({ width: 60 + next(1300), height: 40 + next(700) });
+  const kinds = {
+    'made by Change layout…, 6 × 2': makePanel({ width: 482, height: 154 }, 'custom', { rows: 2, columns: 6 }),
+    '…4 × 3': makePanel({ width: 482, height: 154 }, 'custom', { rows: 3, columns: 4 }),
+    '…a preset': makePanel({ width: 670, height: 214 }, 'medium'),
+    'keys edge to edge, 6 × 2': grid(6, 2),
+    'keys edge to edge one way, 3 × 3': remakeGrid(grid(3, 3), { width: 670, height: 214 }),
+    'a row': grid(5, 1),
+    'no gaps': { size: { width: 240, height: 80 }, preset: 'custom', controls: Array.from({ length: 12 }, (_, i) => ({ id: `k${i + 1}`, x: (i % 6) * 40, y: Math.floor(i / 6) * 40, w: 40, h: 40 })) },
+  };
+  for (const [name, first] of Object.entries(kinds)) {
+    const once = remakeGrid(first, other);
+    let p = first;
+    for (const size of sizes) p = remakeGrid(p, size);
+    check(`${name}: after 300 resizes it is what one makes it`, same(remakeGrid(p, other), once), [remakeGrid(p, other).controls[0], once.controls[0]]);
+    check('…its keys to the edge one way, inside the other, square', (() => { const z = once.controls.at(-1); const a = once.controls[0]; return a.w === a.h && a.x >= 0 && a.y >= 0 && z.x + z.w <= other.width && z.y + z.h <= other.height; })());
+    const k = keepsOf(once);
+    const wrong = Array.from({ length: 129 }, (_, i) => 32 + i).filter((key) => remakeGrid(first, areaFor(k, key)).controls[0].w !== key);
+    check('…and by its handle, the area for a key of 32 to 160 gives that key', wrong.length === 0, wrong.slice(0, 5));
+  }
 }
 const custom = { size: { width: 482, height: 154 }, preset: 'free', controls: [{ id: 'a', x: 0, y: 0, w: 60, h: 60, shape: 'round' }] };
 check('a custom page is left as it is', remakeGrid(custom, { width: 964, height: 308 }) === custom);

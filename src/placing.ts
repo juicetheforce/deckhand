@@ -122,31 +122,57 @@ export function against(box: Box, room: { w: number; h: number }): { left: boole
 /**
  * What a page keeps when its deck is resized: a fixed grid its rows, columns
  * and square keys, so the key's size is what changes; a custom page nothing.
+ *
+ * **A resized grid is as large as fits, edge to edge the way that is tighter**,
+ * whatever it was before: it depends on the deck's size alone, never on its own
+ * last measurements. Those were rounded, so a page that kept its margin by them
+ * shrank a little at every resize, at last to nothing. The margin round the
+ * keys is the deck's padding.
  */
-export type Keeps = { columns: number; rows: number; key: number; area: { width: number; height: number }; tight: boolean; gap: number } | null;
+export interface Grid {
+  columns: number;
+  rows: number;
+  /** The largest key the area takes. */
+  key: number;
+  area: { width: number; height: number };
+  /** The gap, as a share of a key: Deckhand's, or none where there was none. */
+  gap: number;
+}
+export type Keeps = Grid | null;
 
-/** The gap a grid's keys are made with, as a share of a key (panel-presets.ts): measured back from whole pixels it would drift with every resize. */
+/** The gap Deckhand's grids are made with, as a share of a key (panel-presets.ts). */
 const GAP = 0.12 / 0.88;
+
+/** That many keys side by side, with their gaps. */
+const extent = (count: number, key: number, gap: number) => count * key + (count - 1) * Math.round(gap * key);
+
+/** The largest key whose grid fits an area. */
+function largestKey({ columns, rows, gap }: Pick<Grid, 'columns' | 'rows' | 'gap'>, area: { width: number; height: number }): number {
+  let key = 1;
+  while (extent(columns, key + 1, gap) <= area.width && extent(rows, key + 1, gap) <= area.height) key++;
+  return key;
+}
+
+const sideOf = (panel: PanelDef) => Math.min(...panel.controls.map((c) => Math.min(c.w, c.h)));
 
 export function keepsOf(panel: PanelDef): Keeps {
   if (isCustomLayout(panel) || panel.controls.length === 0) return null;
   const { rows, columns } = geometryOfPanel(panel, '');
-  const key = Math.min(...panel.controls.map((c) => Math.min(c.w, c.h)));
-  const lefts = panel.controls.map((c) => c.x);
-  const tops = panel.controls.map((c) => c.y);
-  const across = Math.max(...panel.controls.map((c) => c.x + c.w)) - Math.min(...lefts);
-  const down = Math.max(...panel.controls.map((c) => c.y + c.h)) - Math.min(...tops);
-  const gap = columns > 1 ? (across - columns * key) / (columns - 1) : rows > 1 ? (down - rows * key) / (rows - 1) : GAP * key;
-  // Its keys reach the area's edges, as a grid made for a placed deck does: then the size is worked out from the key, exactly.
-  const tight = Math.abs(across - panel.size.width) <= 1 && Math.abs(down - panel.size.height) <= 1;
-  return { columns, rows, key, area: { ...panel.size }, tight, gap: Math.abs(gap - Math.round(GAP * key)) <= 1 ? GAP : gap / key };
+  const side = sideOf(panel);
+  const along = (count: number, at: 'x' | 'y', size: 'w' | 'h') => Math.max(...panel.controls.map((c) => c[at] + c[size])) - Math.min(...panel.controls.map((c) => c[at])) - count * side;
+  // Under 4 the usual gap rounds to nothing too, so nothing is learned from it.
+  const gapless = side >= 4 && columns * rows > 1 && (columns > 1 ? along(columns, 'x', 'w') : along(rows, 'y', 'h')) <= 0;
+  const grid = { columns, rows, area: { ...panel.size }, gap: gapless ? 0 : GAP };
+  return { ...grid, key: largestKey(grid, grid.area) };
 }
 
-/** The area a kept grid needs with keys this large. */
-export function areaFor(keeps: NonNullable<Keeps>, key: number): { width: number; height: number } {
-  if (!keeps.tight) return { width: Math.round((keeps.area.width * key) / keeps.key), height: Math.round((keeps.area.height * key) / keeps.key) };
-  const gap = Math.round(keeps.gap * key);
-  return { width: keeps.columns * key + (keeps.columns - 1) * gap, height: keeps.rows * key + (keeps.rows - 1) * gap };
+/** The area a kept grid needs with keys this large: to its keys' edges the way that was tight, its share of it the other. */
+export function areaFor(keeps: Grid, key: number): { width: number; height: number } {
+  const along = (count: number, full: number) => {
+    const needs = extent(count, key, keeps.gap);
+    return extent(count, keeps.key + 1, keeps.gap) > full ? needs : Math.max(needs, Math.round((full * key) / keeps.key));
+  };
+  return { width: along(keeps.columns, keeps.area.width), height: along(keeps.rows, keeps.area.height) };
 }
 
 /** A handle, by the edges it moves. */
@@ -219,29 +245,21 @@ export function remakeGrid(panel: PanelDef, size: { width: number; height: numbe
   const keeps = keepsOf(panel);
   if (!keeps || (panel.size.width === size.width && panel.size.height === size.height)) return panel;
   const { columns, rows, gap } = keeps;
-  // A grid that kept clear of its area's edges goes on doing so, by the same share.
-  const inset = keeps.tight ? 1 : Math.max(areaOf(keeps).width / panel.size.width, areaOf(keeps).height / panel.size.height);
-  const fits = (k: number) => columns * k + (columns - 1) * Math.round(gap * k) <= size.width * inset + 0.5 && rows * k + (rows - 1) * Math.round(gap * k) <= size.height * inset + 0.5;
-  let key = 1;
-  while (fits(key + 1)) key++;
-  const space = Math.round(gap * key);
-  const left = Math.max(0, Math.round((size.width - columns * key - (columns - 1) * space) / 2));
-  const top = Math.max(0, Math.round((size.height - rows * key - (rows - 1) * space) / 2));
+  const key = largestKey(keeps, size);
+  const pitch = key + Math.round(gap * key);
+  const left = Math.max(0, Math.round((size.width - extent(columns, key, gap)) / 2));
+  const top = Math.max(0, Math.round((size.height - extent(rows, key, gap)) / 2));
   const at = new Map(geometryOfPanel(panel, '').keys.map((k) => [k.id, k]));
+  const was = sideOf(panel);
   return {
     ...panel,
     size: { ...size },
     controls: panel.controls.map((c) => {
       const { row, column } = at.get(c.id)!;
       const { radius, ...rest } = c;
-      return { ...rest, x: left + column * (key + space), y: top + row * (key + space), w: key, h: key, ...(radius !== undefined ? { radius: (radius * key) / keeps.key } : {}) };
+      return { ...rest, x: left + column * pitch, y: top + row * pitch, w: key, h: key, ...(radius !== undefined ? { radius: (radius * key) / was } : {}) };
     }),
   };
-}
-
-/** The grid's own extent, edge to edge, at its present key. */
-function areaOf(keeps: NonNullable<Keeps>): { width: number; height: number } {
-  return { width: keeps.columns * keeps.key * (1 + keeps.gap) - keeps.key * keeps.gap, height: keeps.rows * keeps.key * (1 + keeps.gap) - keeps.key * keeps.gap };
 }
 
 /** A key's side in millimetres when it is under the very-small size, 0 when that is not known but it is small; null when it is not small. */

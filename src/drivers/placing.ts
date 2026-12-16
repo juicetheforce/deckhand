@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import readline from 'node:readline';
 import { deckBox, frameOf, pixels, type Frame } from '../deck-place.js';
-import { against, boxOf, deskAt, HANDLES, inRoomOf, keepsOf, kept, moved, onDesktop, placeFrom, resized, roomStart, shrunk, verySmall, type Box, type Desk, type Handle } from '../placing.js';
+import { against, boxOf, deskAt, HANDLES, inRoomOf, keepsOf, kept, moved, onDesktop, placeFrom, resized, roomStart, shrunk, verySmall, type Box, type Desk, type Handle, type Keeps } from '../placing.js';
 import { card, EDGE, ghost, guide, handle, HANDLE_SIZE, tag, type Card, type Drawn } from '../placing-art.js';
 import { mmPerUnit } from '../panel-presets.js';
 import type { PanelDef, PlaceDef, VirtualDeckDef } from '../types.js';
@@ -84,7 +84,7 @@ const ID = { edge: 0, handle: 1, ghost: 2, was: 3, taskbar: 4, screenEdge: 5, ac
 interface Contact {
   overlay: Overlay;
   id: number;
-  does: { kind: 'move'; grab: { x: number; y: number } } | { kind: 'resize'; handle: Handle; from: Box; off: { x: number; y: number } } | { kind: 'done' };
+  does: { kind: 'move'; grab: { x: number; y: number } } | { kind: 'resize'; handle: Handle; from: Box; off: { x: number; y: number }; keeps: Keeps } | { kind: 'done' };
 }
 
 /** One screen's overlay: its helper, and where its room is. */
@@ -388,7 +388,7 @@ export class Placing {
     for (const h of HANDLES) {
       const x = box.x + ((h.x + 1) / 2) * box.w;
       const y = box.y + ((h.y + 1) / 2) * box.h;
-      if (Math.abs(p.x - x) <= HANDLE_REACH && Math.abs(p.y - y) <= HANDLE_REACH) return { kind: 'resize', handle: h, from: { ...box }, off: { x: x - p.x, y: y - p.y } };
+      if (Math.abs(p.x - x) <= HANDLE_REACH && Math.abs(p.y - y) <= HANDLE_REACH) return { kind: 'resize', handle: h, from: { ...box }, off: { x: x - p.x, y: y - p.y }, keeps: this.keeps() };
     }
     if (p.x >= box.x && p.y >= box.y && p.x < box.x + box.w && p.y < box.y + box.h) return { kind: 'move', grab: { x: p.x - box.x, y: p.y - box.y } };
     return null;
@@ -398,7 +398,7 @@ export class Placing {
     this.at = at;
     if (does.kind === 'done') return;
     if (does.kind === 'resize') {
-      this.box = resized(does.from, does.handle, { x: at.x + does.off.x, y: at.y + does.off.y }, this.keeps(), this.frame.padding, this.desk.room);
+      this.box = resized(does.from, does.handle, { x: at.x + does.off.x, y: at.y + does.off.y }, does.keeps, this.frame.padding, this.desk.room);
       this.size = { w: this.box.w, h: this.box.h };
       this.resizedHere = true;
       return this.show();
