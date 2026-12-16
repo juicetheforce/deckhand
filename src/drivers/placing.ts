@@ -389,6 +389,8 @@ export class Placing {
 
   private async bring(item: Item): Promise<void> {
     if (item.was) item.desk.picture(item.id('ghost'), await ghost(item.was.box.w, item.was.box.h, item.frame.radius, item.desk.scale));
+    // Given up meanwhile: the deck still has its own surface, and nothing would give it back.
+    if (this.over) return;
     const device = await this.options.bring(item.deck, { ...item.virtual, ...item.target() }, (drawn, scale) => {
       item.drawing = false;
       item.picture = { drawn, scale };

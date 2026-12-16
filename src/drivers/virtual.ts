@@ -1345,11 +1345,16 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
         if (err instanceof PlacingError) throw new PairingError(err.code, err.message);
         throw err;
       } finally {
-        for (const { id } of decks) {
+        const there = listScreens();
+        const inUseNow = filledOf(there);
+        for (const { id, virtual } of decks) {
           if (goes.has(id)) continue;
-          // Brought up only to be placed, and left alone: its screen is still not there, so it goes again.
+          // Brought up only to be placed, and left alone. With its screen there — its helper had just stopped, say, or
+          // the screen came back meanwhile — it is shown on it; else it goes again.
           forgetPlaced(id);
-          open.get(id)?.stopPreview();
+          const screen = findScreen(there, virtual.place!.screen, virtual.output);
+          if (screen && screen !== 'ambiguous' && !inUseNow.has(screen.connector)) goes.set(id, { ...virtual, output: screen.connector });
+          else open.get(id)?.stopPreview();
         }
         placing = null;
         signal?.removeEventListener('abort', onAbort);

@@ -466,6 +466,38 @@ await become({ under: {} });
 await until(() => run.over !== null);
 check('one taken out of the config while they are placed: cancelled, and gone', run.over?.code === 'cancelled' && (await until(() => !sessions.has(KEY) && sessions.has('under'))), run.over);
 
+console.log('given up before the decks are up');
+await become({ [KEY]: {}, under: {} });
+await sleep(300);
+await onDesks({ ...DESKS, 'Virtual-0': { ...DESKS['Virtual-0'], dimmed: [{ ev: 'esc' }] } });
+{
+  const from = (await frames()).length;
+  let over = null;
+  void driver.place().then(() => (over = 'done'), (err) => (over = err.code));
+  await until(() => over !== null);
+  await sleep(600);
+  // Each deck's surface, as last told: taken down and not made again, it would be listed and never seen.
+  const told = new Map((await frames()).slice(from).filter((f) => f.type === 'W').map((f) => [f.by, f.output]));
+  check('Esc as the screens dim: no deck is left without a surface', over === 'cancelled' && ![...told.values()].includes('') && sessions.size === 2, [over, [...told]]);
+}
+await onDesks(DESKS);
+
+console.log('a deck whose helper had just stopped');
+// It is not shown, though its screen is there, and is brought up to be placed.
+await become({ [KEY]: {}, under: {} });
+await sleep(300);
+for (const how of ['given up', 'left alone']) {
+  const helper = (await frames()).filter((f) => f.type === 'start' && f.place?.startsWith('bottom-right,24,24')).at(-1).pid;
+  process.kill(helper, 'SIGKILL');
+  await until(() => !sessions.has(KEY));
+  run = await begin(2);
+  const from = (await frames()).length;
+  if (how === 'given up') await giveUp(run);
+  else await pressDone(run);
+  await sleep(400);
+  check(`${how}: it is on its own screen, shown`, shownOn(KEY) === 'Virtual-0' && (await frames()).slice(from).some((f) => f.type === 'W' && f.output === 'Virtual-0'), [shownOn(KEY), (await frames()).slice(from).filter((f) => f.type === 'W')]);
+}
+
 console.log('the first screen turned off in the desktop\'s settings');
 // A laptop's with its lid closed: still plugged in, and no overlay can be on it.
 await become({ [KEY]: {}, under: {} });
