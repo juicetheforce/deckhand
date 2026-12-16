@@ -9,7 +9,7 @@ import { migrateStateIcons } from './state-icons.js';
 import { migratePagePanels } from './panel-presets.js';
 import type { Config, LayoutDef } from './types.js';
 import { FRAME_LIMITS } from './deck-place.js';
-import { LAYERS, LAYERS_THAT_MAY_BE_NONE, migrateValueControls, validAngles, type LayerName } from './value-controls.js';
+import { LAYERS, LAYERS_THAT_MAY_BE_NONE, migrateValueControls, STEP, validAngles, validStep, type LayerName } from './value-controls.js';
 
 // Defaults and reference resolution live in config-common.ts, which needs no
 // file system, so the editor's renderer can import them. Re-exported here so
@@ -136,6 +136,9 @@ function validateValueArt(button: Record<string, unknown>, where: string): void 
     if (!isObject(level)) throw new Error(`${where}: "level" must be an object`);
     if (level.show !== undefined && typeof level.show !== 'boolean') throw new Error(`${where}: "level.show" must be true or false`);
     if (level.color !== undefined && (typeof level.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(level.color))) throw new Error(`${where}: "level.color" must be a colour like "#1a2b3c"`);
+  }
+  if (button.step !== undefined && !validStep(button.step)) {
+    throw new Error(`${where}: "step" must be a whole number from ${STEP.min} to ${STEP.max}: how far a notch of the wheel moves a slider or dial`);
   }
   if (button.angles !== undefined && !validAngles(button.angles)) {
     throw new Error(`${where}: "angles" must be { "start", "end" }, degrees from straight up between −360 and 360, the end at least 10° and at most one turn after the start`);

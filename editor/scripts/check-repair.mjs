@@ -239,7 +239,7 @@ if (r.tapPanelOn.includes(HERE)) {
   r.tapNotice = await noticeText();
   r.after = await onDisk();
   r.afterTouch = (await until(async () => (await touchNow()) === 'ready', 8000)) ? 'ready' : await touchNow();
-  r.afterRow = (await until(async () => (await rowDetail()) === `${HERE} · touch works`, 5000)) ? `${HERE} · touch works` : await rowDetail();
+  r.afterRow = (await until(async () => (await rowDetail()) === 'Touchscreen · 1920 × 720', 5000)) ? 'Touchscreen · 1920 × 720' : await rowDetail();
   r.layoutsKept = JSON.stringify(r.after.profiles) === JSON.stringify(layoutsBefore);
 }
 
@@ -256,7 +256,7 @@ if (r.repaired) {
   await scan();
   await until(async () => (await touchNow()) === 'ready', 5000);
   r.restoreTouch = await touchNow();
-  await until(async () => (await rowDetail()) === `${HERE} · touch works`, 5000);
+  await until(async () => (await rowDetail()) === 'Touchscreen · 1920 × 720', 5000);
   r.restoreRow = await rowDetail();
   r.restoreAsked = { password: (await pkexecRuns()).length - runsBeforeRestore, pairing: (await frames()).filter((f) => f.type === 'start').length - startsBeforeRestore };
   r.restorePairing = (await onDisk()).decks[KEY].virtual;
@@ -273,8 +273,8 @@ if (r.repaired) {
 check('paired here first: touch works', () => assert.equal(r.beforeTouch, 'ready'));
 check('the pairing from elsewhere imported: the panel stays on the screen it is on, never restarted', () => assert.deepEqual(r.shownOn, [HERE]));
 check('…touch says it needs pairing on this computer, never not connected or broken', () => assert.equal(r.elsewhereTouch, 'not-paired'));
-check('…Settings names the connector it is on now, says it needs pairing on this computer, and offers Tap again', () => {
-  assert.equal(r.elsewhereRow, `${HERE} · needs pairing with its touchscreen on this computer: Tap again`);
+check('…Settings says it needs pairing on this computer, and offers Tap again', () => {
+  assert.equal(r.elsewhereRow, `Touchscreen · needs pairing with its touchscreen on this computer: Tap again`);
   assert.deepEqual(r.elsewhereButton, { disabled: false });
 });
 check('Tap again pairs on the screen the deck is on now, after the password', () => {
@@ -289,19 +289,19 @@ check('…and repairs the deck in place: the connector and touchscreen stored af
   assert.equal(r.layoutsKept, true, 'the layouts untouched');
   assert.match(r.tapNotice ?? '', /is paired with ILITEK Multi-Touch-V3000\./);
 });
-check('…touch works, and Settings says so on the connector it is on', () => {
+check('…touch works, and its row says only what it is', () => {
   assert.equal(r.afterTouch, 'ready');
-  assert.equal(r.afterRow, `${HERE} · touch works`);
+  assert.equal(r.afterRow, 'Touchscreen · 1920 × 720');
 });
 check('a restore on the same computer, its pairing fitting: touch works, and no password or pairing is asked', () => {
   assert.equal(r.restoreTouch, 'ready');
-  assert.equal(r.restoreRow, `${HERE} · touch works`);
+  assert.equal(r.restoreRow, 'Touchscreen · 1920 × 720');
   assert.deepEqual(r.restoreAsked, { password: 0, pairing: 0 });
   assert.deepEqual(r.restorePairing, { output: HERE, touch: { vendor: '222a', product: '0001', path: HERE_PATH }, panel });
 });
 check('the touchscreen unplugged, its pairing fitting: not connected, as before', () => {
   assert.equal(r.unpluggedTouch, 'missing');
-  assert.equal(r.unpluggedRow, `${HERE} · its touchscreen is not connected`);
+  assert.equal(r.unpluggedRow, 'Touchscreen · its touchscreen is not connected');
 });
 
 console.log(`\nrecorded: ${JSON.stringify({ ...r, after: undefined }, null, 0)}`);

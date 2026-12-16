@@ -12,6 +12,9 @@
  * - a click between keys does nothing, and wakes a deck asleep, as a click on a
  *   key does without pressing it; asleep it is a dark shape with nothing drawn
  *   on it; a locked session refuses clicks and lets go of what was held;
+ * - the wheel over a slider or dial: its own step a notch, 5 unless set, held to
+ *   the range; not on a key, nor while it is dragged, locked or asleep; and a
+ *   drag never goes by the step;
  * - moved and resized in the config while shown, by the same helper; a move to
  *   another screen; its screen gone and back; a desktop that cannot place one
  *   is said once and not asked again.
@@ -23,7 +26,9 @@
  *   them, the right and middle buttons nothing; a click outside the rounded
  *   outline, on the shadow, or on a background at 0% never reaches the deck; one
  *   on a background at 5% does, and on nothing but the deck;
- * - a drag of a slider follows the mouse past the deck's edge;
+ * - a drag of a slider follows the mouse past the deck's edge; the wheel over it
+ *   moves it by its step, small movements adding up to notches, and over a key
+ *   does nothing;
  * - a page change is one frame: every frame KWin is given is wholly the page
  *   before or wholly the page after;
  * - at 0% brightness nothing outside the deck is darkened;
@@ -102,6 +107,7 @@ const load = (file) => import(path.join(REPO, 'dist', file));
 const { validateConfig } = await load('config.js');
 const { deckBox, frameOf, pixels, placedGeometry, placeText } = await load('deck-place.js');
 const { geometryOfPanel } = await load('geometry.js');
+const { remakeGrid } = await load('placing.js');
 const { createVirtualDriver } = await load('drivers/virtual.js');
 const { DeckSession } = await load('deck.js');
 const { KeyFailures } = await load('key-failures.js');
@@ -128,6 +134,10 @@ const pages = {
   clear: { panel: grid(6, 2), background: { opacity: 0 }, buttons: {} },
   faint: { panel: grid(6, 2), background: { opacity: 5 }, buttons: {} },
   narrow: { panel: grid(5, 2), buttons: Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`k${i + 1}`, { label: `slow ${i}`, background: `#30${i}050` }])) },
+  turn: {
+    panel: { size: PLACE.size, preset: 'free', controls: [{ id: 's', x: 0, y: 0, w: 60, h: 154, kind: 'slider' }, { id: 'd', x: 100, y: 0, w: 150, h: 150, kind: 'dial' }, { id: 'b', x: 300, y: 0, w: 60, h: 60 }, { id: 'none', x: 400, y: 0, w: 60, h: 150, kind: 'slider' }] },
+    buttons: { s: { action: { type: 'brightness' } }, d: { step: 12, action: { type: 'brightness' } }, b: { action: { type: 'brightness', delta: -10 } } },
+  },
   label: { panel: grid(6, 2), buttons: { k1: { label: 'H', background: '#000000' } } },
 };
 const configOf = (virtual = {}, more = {}) => ({
@@ -162,6 +172,17 @@ for (const [what, virtual, says] of [
 ]) {
   const said = refused(configOf(virtual));
   check(`refused: ${what}`, said !== null && says.test(said), said);
+}
+
+{
+  const stepped = (step) => {
+    const c = configOf();
+    c.profiles.p.layouts[KEY].pages = { turn: structuredClone(pages.turn) };
+    c.profiles.p.layouts[KEY].startPage = 'turn';
+    c.profiles.p.layouts[KEY].pages.turn.buttons.s.step = step;
+    return refused(c);
+  };
+  check('a step is a whole number from 1 to 50', stepped(1) === null && stepped(50) === null && [0, 51, 2.5, '5', null].every((v) => /"step" must be/.test(stepped(v) ?? '')), [0, 51, 2.5, '5', null].map(stepped));
 }
 
 console.log('its sizes');
@@ -339,6 +360,58 @@ await session.setBrightness(40);
 check('a level is the level alone', shape((await frames()).slice(from)) === 'B' || (await until(async () => shape((await frames()).slice(from)) === 'B')), shape((await frames()).slice(from)));
 await session.setBrightness(100);
 
+console.log('the wheel');
+{
+  await session.goToPage('turn');
+  await sleep(200);
+  const wheel = (x, y, notches) => says('Virtual-0', { ev: 'wheel', x: 41 + x, y: 29 + y, notches });
+  const level = () => session.currentBrightness();
+  await session.setBrightness(50);
+  await wheel(30, 80, 1);
+  check('a notch up over a slider: 5 more', await until(() => level() === 55), level());
+  await wheel(30, 80, -2);
+  check('…two down: 10 less', await until(() => level() === 45), level());
+  await wheel(175, 75, 1);
+  check('over a dial with a step of its own: that', await until(() => level() === 57), level());
+  for (let i = 0; i < 8; i++) await wheel(175, 75, 1);
+  check('never past the range', await until(() => level() === 100), level());
+  for (let i = 0; i < 12; i++) await wheel(175, 75, -1);
+  check('…nor under it: a brightness stops at 5', await until(() => level() === 5), level());
+  await session.setBrightness(50);
+  await wheel(330, 30, 1);
+  await wheel(280, 100, 1);
+  await wheel(430, 70, 1);
+  await sleep(100);
+  check('over a key, the background, or a slider with nothing to set: nothing', level() === 50, level());
+  logind.lock(true);
+  await until(() => device.touchState() === 'locked');
+  await wheel(30, 80, 1);
+  logind.lock(false);
+  await until(() => device.touchState() === 'ready');
+  check('locked: nothing', level() === 50, level());
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(150);
+  await wheel(30, 80, 1);
+  check('asleep: nothing, and it stays asleep', level() === 50 && decksAsleep.allActive());
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(150);
+  // A drag follows the finger to any level, never only to the step's; and the wheel waits for it.
+  await says('Virtual-0', { ev: 'touch', contact: 9000, edge: 'down', x: 41 + 30, y: 29 + 80 });
+  const seen = new Set();
+  for (let i = 1; i <= 24; i++) {
+    await says('Virtual-0', { ev: 'touch', contact: 9000, edge: 'move', x: 41 + 30, y: 29 + 80 - i });
+    seen.add(level());
+  }
+  const held = level();
+  await wheel(30, 80, 1);
+  check('a drag is as smooth as it was: levels between the steps', seen.size > 10 && [...seen].some((v) => v % 5 !== 0), [...seen]);
+  check('…and the wheel does nothing while it lasts', level() === held, [held, level()]);
+  await says('Virtual-0', { ev: 'touch', contact: 9000, edge: 'up' });
+  await session.setBrightness(100);
+  await session.goToPage('one');
+  await sleep(200);
+}
+
 console.log('moved, resized, its frame changed, while shown');
 const edit = async (virtual) => {
   config = validateConfig(configOf(virtual));
@@ -373,7 +446,7 @@ check('its screen at 125%: every face drawn at 90 pixels', all.filter((f) => f.t
   await sleep(150);
   const first = (await frames()).slice(at).find((f) => f.type === 'I');
   const { place, frame: padded } = config.decks[KEY].virtual;
-  const now = placedGeometry(geometryOfPanel(grid(6, 2), 'D'), place, frameOf(padded), { width: 705, height: 295, scale: 1.25 }).keys[0];
+  const now = placedGeometry(geometryOfPanel(remakeGrid(grid(6, 2), place.size), 'D'), place, frameOf(padded), { width: 705, height: 295, scale: 1.25 }).keys[0];
   check('its padding changed and its page with it, the outside the same: its keys are where they now belong', first?.x === now.x && first.w === now.w && now.w < 90, [first?.x, first?.w, now.x, now.w, shape((await frames()).slice(at))]);
   const back = await edit({ place: PLACE });
   await whole(back.at);
@@ -432,11 +505,13 @@ await fs.writeFile(SCALE_FILE, '');
 
 console.log('its screen');
 {
-  const { listed } = await edit({ output: 'Virtual-1', place: { ...PLACE, screen: B } });
-  check('on another screen in the config: left out of that scan, so its session closes', listed.length === 0);
-  await session.close();
-  check('…and a scan asked for, which shows it there', await until(() => rescans.some((w) => /moved/.test(w))));
-  check('…by a helper on that screen', (await attach()) && (await frames()).filter((f) => f.type === 'start').at(-1).output === 'Virtual-1');
+  before = await starts();
+  const page = session.currentPage();
+  const { at: from1, listed } = await edit({ output: 'Virtual-1', place: { ...PLACE, screen: B } });
+  await whole(from1);
+  all = (await frames()).slice(from1);
+  check('on another screen in the config: the same helper makes its surface there, and draws it whole', listed.length === 1 && (await starts()) === before && all.some((f) => f.type === 'W' && f.output === 'Virtual-1') && /H1 B K G I H0$/.test(shape(all)), shape(all));
+  check('…still on its page, and said to be there', session.currentPage() === page && device.output() === 'Virtual-1', device.output());
   await sysfs.plug('Virtual-1', 'disconnected');
   check('its screen unplugged: not listed, like an unplugged deck', (await driver.list()).length === 0);
   await session.close();
@@ -616,6 +691,25 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
       await pointer.click(101, 101);
       check('a small deck with large corners takes a click wherever it is drawn, and not outside', (heard.match(/"down"/g) ?? []).length === 1, heard);
       alone.stdin.end();
+    }
+
+    {
+      await session.setBrightness(50);
+      await pointer.move(left + 12 + 30, top + 100);
+      const turned = async (...distances) => {
+        for (const d of distances) await pointer.wheel(d);
+        await sleep(150);
+        return session.currentBrightness();
+      };
+      const up = await turned(-15);
+      const small = [await turned(5), await turned(5), await turned(5)];
+      const fast = await turned(-45);
+      check('the wheel over a slider: a notch up is its step up', up === 55, up);
+      check('…small movements of a touchpad add up to one', JSON.stringify(small) === '[55,55,50]', small);
+      check('…and one movement is one step, however fast the desktop makes it', fast === 55, fast);
+      await pointer.move(left + 12 + 77, top + 100);
+      check('…off it, nothing', (await turned(-15)) === 55);
+      await session.setBrightness(100);
     }
 
     // A page change, frame by frame: the samples of the log are the surface's, 16 across and 6 down.

@@ -122,6 +122,22 @@ export function knobAngle(value: number, angles: { start: number; end: number })
   return angles.start + clamp01(value) * (angles.end - angles.start);
 }
 
+/** A wheel notch's step on a slider or dial (types.ts ButtonDef.step): whole points of its action's range. */
+export const STEP = { min: 1, max: 50, default: 5 } as const;
+
+export function validStep(step: unknown): step is number {
+  return typeof step === 'number' && Number.isInteger(step) && step >= STEP.min && step <= STEP.max;
+}
+
+export function stepOf(button: { step?: number } | undefined): number {
+  return validStep(button?.step) ? button.step : STEP.default;
+}
+
+/** The value `notches` of the wheel from `value`, both in the action's own points, held to its range. */
+export function wheeled(value: number, notches: number, step: number, range: { min: number; max: number }): number {
+  return Math.max(range.min, Math.min(range.max, Math.round(value) + notches * step));
+}
+
 export function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }

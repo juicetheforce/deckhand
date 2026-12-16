@@ -25,6 +25,13 @@ struct panel_place {
   int shadow_left, shadow_top, shadow_right, shadow_bottom;
   int radius; /* of the deck's corners */
   int above; /* stay above fullscreen apps */
+  /*
+   * The placing overlay, instead of a deck (on is 0): a clear surface over the
+   * room other panels leave on the output, and behind it one that dims the
+   * whole output (platform_dim), both taking the mouse and fingers. keyboard:
+   * it takes the keyboard too, for Esc, while it is there.
+   */
+  int overlay, keyboard;
 };
 
 struct panel_output {
@@ -51,6 +58,30 @@ struct panel_output {
  * otherwise an exit code (see panel.c) with the reason in err: 6 when this
  * desktop has no way to place one. */
 int platform_open(const char *output, const struct panel_place *place, struct panel_output *info, char *err, size_t errlen);
+
+/* The output's place and size on the desktop, and the size of the surface on it, in its own units. */
+void platform_layout(int *x, int *y, int *w, int *h, int *surface_w, int *surface_h);
+
+/* Where the room the overlay covers starts on the output, in its own units, as far as the desktop says: 0, 0 when it does not. */
+void platform_room_start(int *x, int *y);
+
+/* The overlay's dimming: a premultiplied colour over the whole output. Returns 0 where this desktop cannot
+ * stretch one pixel over it, and the caller has to draw the dimming itself. */
+int platform_dim(uint32_t colour);
+
+/* The pointer came onto the overlay (dimmed 0) or onto the dimming behind it (1), at x, y in the output's units
+ * from that surface's corner; and Esc, where the overlay has the keyboard. */
+void platform_on_overlay(void (*entered)(int dimmed, double x, double y), void (*esc)(void));
+
+/* A placed deck's wheel: whole notches, up above 0, with the pointer at x, y in buffer pixels. */
+void platform_on_wheel(void (*fn)(double x, double y, int notches));
+
+/* Take the surface down (NULL), or put it on an output by name, above what is there: *resized as when an output
+ * comes back, once it is shown. */
+void platform_show(const char *output);
+
+/* Whether a deck can be placed on this desktop: 1, 0, or -1 when there is no compositor to ask. */
+int platform_can_place(void);
 
 /* Move or resize a placed deck. Returns 1 when its canvas is new and blank at
  * once; where the surface's size changes, platform_dispatch says *resized when

@@ -652,6 +652,8 @@ function Editor({
     if (editingBlocked || !Object.prototype.hasOwnProperty.call(config.profiles, selection.profile)) return;
     for (const serial of [selection.serial, ...Object.keys(selection.others)]) {
       if (serial === '' || geometryFor(daemon, serial) === null || layoutFor(config, selection.profile, serial) !== null) continue;
+      // A virtual deck the config no longer has — just removed, the daemon a moment behind — is not a deck with no keys yet.
+      if (geometryFor(daemon, serial)?.model === 'virtual' && !config.decks?.[serial]?.virtual) continue;
       const slot = `${selection.profile}:${serial}`;
       if (creatingLayouts.current.has(slot)) continue;
       creatingLayouts.current.add(slot);
@@ -1035,7 +1037,7 @@ function Editor({
                     // the value it started from, and the next change made here must not carry an unsaved one.
                     background={def.background}
                     iconStamps={iconStamps}
-                    fullscreenWindow={daemon.status?.decks.find((d) => d.serial === serial)?.surface === 'fullscreen-window'}
+                    fullscreenWindow={daemon.status?.decks.find((d) => d.serial === serial)?.seeThrough === false}
                     disabled={editingBlocked}
                     onPreview={(background) => setGroundPreview(background ? { serial, page: pageId, background } : null)}
                     onChange={(background) => void window.deckhand.apply({ kind: 'setPageBackground', profile: selection.profile, serial, page: pageId, background })}

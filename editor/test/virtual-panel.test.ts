@@ -184,6 +184,27 @@ check('the editor draws a virtual deck\'s page at that page\'s grid, not the one
   assert.equal(pageGeometry(config, { decks: [] } as unknown as DaemonView, KEY, 'default', first), null, 'not described by the daemon: nothing drawn');
 });
 
+check('Reposition…: the place saved as given, its fullscreen choice kept; over a later deck it goes last; only a size changes its pages', () => {
+  const size = { width: 482, height: 154 };
+  const grid = { size, preset: 'custom', controls: Array.from({ length: 12 }, (_, i) => ({ id: `k${i + 1}`, x: (i % 6) * 82, y: Math.floor(i / 6) * 82, w: 72, h: 72 })) };
+  const place = { screen: 'A', corner: 'top-left' as const, offset: { x: 1, y: 2 }, size };
+  const make = (): Config => ({
+    decks: { bar: { name: 'Bar', virtual: { output: 'DP-1', panel: structuredClone(grid), place: { ...place, aboveFullscreen: false } } }, pads: { virtual: { output: 'DP-1', panel: structuredClone(grid), place } }, XL: {} },
+    profiles: { p: { layouts: { bar: { pages: { one: { panel: structuredClone(grid), buttons: {} } } } } } },
+  });
+  let c = make();
+  const to = { ...place, screen: 'B', screenName: 'Side', offset: { x: 30, y: 40 } };
+  apply(c, { kind: 'placeVirtualDeck', key: 'bar', output: 'DP-2', place: to });
+  assert.deepEqual(c.decks!.bar.virtual, { output: 'DP-2', panel: grid, place: { ...to, aboveFullscreen: false } });
+  assert.deepEqual(c.profiles.p.layouts.bar.pages.one.panel, grid, 'the same size: no page touched');
+  assert.deepEqual(Object.keys(c.decks!), ['bar', 'pads', 'XL'], 'nothing it lies over: where it was in the list');
+  c = make();
+  apply(c, { kind: 'placeVirtualDeck', key: 'bar', output: 'DP-1', place, onTop: true });
+  assert.deepEqual(Object.keys(c.decks!), ['pads', 'XL', 'bar']);
+  assert.throws(() => apply(c, { kind: 'placeVirtualDeck', key: 'XL', output: 'DP-1', place }), /not a deck placed/);
+  validateConfig(structuredClone(c));
+});
+
 check('the picker set from a Grid Size panel makes that same panel again, on a portrait screen too (Codex, PR #6)', () => {
   for (const screen of [SCREEN, { width: 720, height: 1920, widthMm: 91, heightMm: 243 }]) {
     const panel = makePanel(screen, 'custom', { rows: 3, columns: 8 });

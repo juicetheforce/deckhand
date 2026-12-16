@@ -40,6 +40,7 @@ const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 const HELPER = path.join(REPO, 'panel/deckhand-panel');
 const { brightnessFrame, canvasFrame, followFrame, groundFrame, imageFrame, imageFrameParts, quitFrame, touchFrame } = await import(path.join(REPO, 'dist/drivers/panel-frames.js'));
 import { openSync, writeSync, closeSync } from 'node:fs';
+import { fakeTaskbar } from './test/fake-taskbar.mjs';
 
 let failures = 0;
 const check = (name, ok, detail = '') => {
@@ -638,6 +639,20 @@ try {
   t.proc.stdin.write(quitFrame());
   check('quit: exit 0', (await t.exited) === 0);
   for (const f of [sibling, a, b]) closeSync(f.fd);
+
+  console.log('the placing overlay, beside a taskbar');
+  // Where the room it leaves starts: Wayland has no word for it, so the helper asks in a roundabout way (ask_start).
+  for (const [edge, room, start] of [['top', [1920, 680], [0, 40]], ['left', [1880, 720], [40, 0]], ['bottom', [1920, 680], [0, 0]]]) {
+    const bar = await fakeTaskbar(path.join(runtime, SOCKET), edge, 40);
+    const o = helper(['--output', 'Virtual-0', '--overlay']);
+    await until(() => o.events.some((e) => e.ev === 'ready'));
+    const told = o.events.find((e) => e.ev === 'ready');
+    check(`along the ${edge}: the room's size, and where it starts`, JSON.stringify([told?.room, told?.start]) === JSON.stringify([room, start]), JSON.stringify(told));
+    o.proc.stdin.write(quitFrame());
+    await o.exited;
+    bar.close();
+    await sleep(200);
+  }
 
   const strict = helper(['--output', 'Virtual-1']);
   await until(() => strict.events.some((e) => e.ev === 'ready'));

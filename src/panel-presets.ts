@@ -92,6 +92,12 @@ function physical(screen: ScreenSize): [number, number] {
   return pxPortrait === mmPortrait ? [wMm, hMm] : [hMm, wMm];
 }
 
+/** A unit of this screen in millimetres, or null when its physical size is not known. */
+export function mmPerUnit(screen: ScreenSize): number | null {
+  const perMm = pxPerMm(screen);
+  return perMm === null ? null : 1 / perMm;
+}
+
 /** Pixels per mm along the short side, or null when the size is not plausible. */
 function pxPerMm(screen: ScreenSize): number | null {
   if (!plausibleSize(screen)) return null;
