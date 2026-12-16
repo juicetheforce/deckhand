@@ -633,7 +633,10 @@ dial's key may carry `layers` — `background`, `track` and `thumb`, or
 absent for Deckhand's own art (a background: none), and `null` for none (`base`
 only) — its `level`, `{ "show": false }` to switch the fill or ring off and
 `"color": "#rrggbb"` for its colour, and a dial's `angles`,
-`{ "start": -135, "end": 135 }`, degrees from straight up. A slider or dial is
+`{ "start": -135, "end": 135 }`, degrees from straight up. Its `step`, a whole
+number from 1 to 50 (5 unless set; **Step** in the Key tab), is how far one
+notch of the mouse wheel moves it, in its action's own points — the wheel's
+alone: a drag goes wherever the finger or the mouse does. A slider or dial is
 always a rectangle: an older config's round one is drawn as one, and its
 `fill` or `ring` image as the drawn level. A key's background fills its
 whole shape and its icon is the square at the shorter side, centred; its label
@@ -669,7 +672,15 @@ The daemon reads them that way without writing anything; the editor moves
 each panel onto its pages, and saves, when it opens the file.
 
 **A virtual deck can be placed on any screen**, as a panel with a frame of
-its own, pressed with the mouse. Its key under `decks` is then one of its own,
+its own, pressed with the mouse. **Reposition…** in **Settings › Decks** moves and
+resizes one by hand: every screen dims, and the deck can be dragged to any place
+on any of them (but not onto a touchscreen that is a deck itself) and resized by
+its handles. Its edges go to the screen's and the taskbar's when they come
+near, and never past them. A page that is a fixed grid keeps its rows and columns,
+and its keys grow or shrink, from 32 to 160; with a custom page showing it
+takes any size, and its controls are scaled to fit. **Done** keeps it, **Esc**
+puts it back. A deck whose screen is not connected comes up on a laptop's own
+screen, or else the one the pointer is on. Its key under `decks` is then one of its own,
 never a screen's, so a screen can hold several, and it has no touchscreen:
 
 ```jsonc
@@ -705,7 +716,8 @@ keyboard from the window you are in. A click between the keys does nothing and
 goes no further, **except where the page's background is at `"opacity": 0`**:
 there, and on the clear corners and the shadow, it reaches what is behind.
 Brightness dims the deck and nothing around it. Asleep, it stays as a dark
-shape, and any click on it wakes it without pressing a key. Where
+shape, and any click on it wakes it without pressing a key. **The wheel** over a
+slider or dial moves it by its step, up for more; over a key it does nothing. Where
 decks overlap, the one shown last is on top: they are shown in the order of
 `decks` when Deckhand starts, and one turned back on, or whose screen comes
 back, comes up on top. A deck whose screen is
@@ -1307,7 +1319,8 @@ answered with the code `busy`.
 | --- | --- | --- |
 | `status` | | active profile, every deck, the config's last reload, backups; a virtual deck's `touch`: `ready`, or why not (`not-paired`, `missing`, `opening`, `failed`, `locked`, `inactive`, `unknown`), and the connector it is shown on (`output`); `off: true` on a virtual deck turned off; `previewingSound`, the clip `sound.preview` is playing |
 | `decks` | | connected decks: serial, model, geometry (each key's ID, place and size: grid cells on a Stream Deck, pixels of the canvas on a virtual deck), unsupported controls |
-| `screens` | | connected screens, each with its key, EDID details, native resolution, whether it is built in (`eDP`, `LVDS`, `DSI`) and the virtual deck on it if any; and the touchscreens |
+| `screens` | | connected screens, each with its key, EDID details, native resolution, whether it is built in (`eDP`, `LVDS`, `DSI`) and the virtual deck on it if any; the touchscreens; and `canPlace`, whether this desktop can place a deck on a screen (null when it could not be asked) |
+| `virtual.place` | `deck` (a placed deck's key) | Reposition…: lets the person put the deck somewhere, on the screens themselves. Replies when Done is clicked, with its `output` and `place` as the config keeps them, and `onTop: true` when it now lies over a deck listed after it; the caller saves them, and the deck stays there for 10 seconds without. `cancelled` on Esc, a lock or a change of screens, and, with no reply to give, when the connection closes: the deck goes back. `busy` while one is being placed or paired, `unplaceable` where the desktop cannot |
 | `virtual.pair` | `output` (a connector) | shows "Tap this screen" on that screen and waits up to 30 s for a tap — the touchscreens must already be readable, which the editor arranges; replies with the screen's key, the touchscreen tapped and the screen's size. Writes nothing. Cancelled if this connection closes |
 | `sound.preview` | `file`, optional `node`, `label`, `volume`; or `stop: true` | plays a clip once, as a Play sound key with those settings would — the editor's ▶ — replacing any clip it was playing; replies when it has started. `status` and the `state` event carry `previewingSound` while it plays |
 | `virtual.power` | `deck` (a screen key), optional `on` (true or false; absent: the other way) | turns a virtual deck on or off, as its key does; replies `{ deck, on }`. `not_found` for a screen that is not a virtual deck |
@@ -1479,7 +1492,9 @@ colour, opacity, size and a few pixels, and with `FAKE_PANEL_SURFACE_FILE`
 reports the surface that file names when it says it is ready (a full-screen
 window, as on GNOME). Started with `--place`, it reports the picture's size
 for that place, at the scaling `FAKE_PANEL_SCALE_FILE` names, and logs holds
-(`H`) and moves (`P`). `scripts/test/fake-sound-player.sh`
+(`H`) and moves (`P`, `W`). Started with `--overlay`, it stands for a screen's
+placing overlay: `FAKE_PANEL_DESKS` says where each screen is, its frames are
+logged with `of`, the screen, and it listens on a socket of its own. `scripts/test/fake-sound-player.sh`
 stands in for `pw-play` and `paplay` (`scripts/smoke-sounds.mjs`): it plays
 nothing, for as many milliseconds as the file's text says, and exits on
 SIGTERM as each real one does. `scripts/smoke-panel.mjs` runs the real
@@ -1490,7 +1505,9 @@ drew pixel by pixel; without `kwin_wayland` or a built helper it says
 driver and session against the stand-in helper, then against the real one under
 a headless KWin at 125%, pressed with a mouse and a finger that exist only
 there (`scripts/test/fake-pointer.mjs`, KWin's fake-input protocol, which KWin
-allows with `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`). `scripts/smoke-brightness-drag.mjs`
+allows with `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`). Placing one by hand is
+`scripts/smoke-placing-rules.mjs`, the rules alone, and `scripts/smoke-placing.mjs`,
+the driver on stand-in overlays; the editor's side is `check:placing`. `scripts/smoke-brightness-drag.mjs`
 runs the real daemon session and virtual driver against the real helper
 under a headless KWin, through `scripts/test/panel-shim.mjs` (it stands in
 for the touchscreen and says a test's touches); the helper's `--present-log`
@@ -1517,7 +1534,7 @@ The checks:
 - `editor/`: `npm test`, and `npm run check:shared`, `check:bridge`,
   `check:live`, `check:hotkey`, `check:icons`, `check:panes`,
   `check:structure`, `check:navigate`, `check:bulk`, `check:forms`,
-  `check:tray`, `check:settings`, `check:virtual`, `check:repair`, `check:layout`, `check:background`, `check:appearance`, `check:values`, `check:value-art`, `check:titlebar`, `check:failures`,
+  `check:tray`, `check:settings`, `check:virtual`, `check:repair`, `check:placing`, `check:layout`, `check:background`, `check:appearance`, `check:values`, `check:value-art`, `check:titlebar`, `check:failures`,
   `check:backup`, `check:empty`, `check:one-deck`, `check:multi-deck`,
   `check:obs`, `check:vts`, `check:twitch`, `check:discord` — real
   Electron against a test harness for the control socket.

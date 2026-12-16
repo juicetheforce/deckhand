@@ -296,6 +296,54 @@ driver, session, pages and hit test; what differs is below them.
   whose screen comes back, comes up on top. Putting it back under the others would
   mean showing each of those again.
 
+**A deck is moved and resized on the screens themselves**, never by dragging it in
+normal use: Reposition… in the editor starts it, over the socket
+(`virtual.place`), and the daemon does it (`src/drivers/placing.ts`), because a
+Wayland window of the editor's could not choose a place, nor be dragged to
+another screen.
+
+- **An overlay on every screen, one display helper each** (`--overlay`), and the
+  deck shown on them while its own surface is taken down. A layer surface belongs
+  to one screen, and making it again on another would end the press that is
+  dragging it. The compositor leaves a press with the overlay it began on and goes
+  on telling it positions past its edge, so that overlay says where the pointer is
+  on any screen (checked between four real monitors at two scalings, every way).
+- **The overlay covers the room other panels leave, not the screen.** A position
+  on it is already what a deck's offset is measured in, so a taskbar needs no
+  working out to be stayed clear of. Behind it one stretched pixel dims the whole
+  screen, on the layer below: KWin now and then stacked two surfaces of one
+  layer the wrong way round. Where the room begins on its screen matters only to a
+  drag from another one, and Wayland does not say; a still pointer told its place
+  on both does. Until then it is taken to begin at the screen's corner, and the
+  deck is only held a taskbar's height off; what is seen is what is stored.
+- **The deck stays live.** Its session goes on drawing, and the driver hands the
+  picture to the overlay instead of the helper (`PreviewDevice`), so a key that
+  changes is seen to; a press picks the deck up and is never a key's. The picture is
+  stretched by the helper at once and drawn again at the size, and the screen's real
+  pixels, as soon as the last one is done: one in flight, the newest waiting.
+- **The helper still only places pictures**: each is sent once (`S`) and moved by
+  a short list of where each one is (`A`), so a step of a drag is a few hundred bytes.
+- **The daemon writes nothing.** It answers with the place, shows the deck there,
+  above the others, and keeps it there until a reload — the editor saves at once —
+  or, when none comes, for ten seconds, after which what the config says is what
+  is shown. The one timer, and one-shot.
+- **A resize keeps what the page is.** A fixed grid keeps its rows, columns and
+  square keys, so its handle changes the key's size; every grid page of the deck is
+  made again for the new size, and custom pages are left as they are and scaled to
+  fit, as on a screen of another size.
+- **Anything that makes the picture wrong ends it, the deck back where it was**:
+  Esc (an overlay has the keyboard, the one time anything of Deckhand's does), a
+  lock, a screen gone or come, the deck turned off or removed, the editor gone.
+- **A deck whose screen is missing is brought up only while it is placed**, on a
+  laptop's own screen, else where the pointer is. KDE says which screen is
+  its main one, over a protocol whose own text says no ordinary program may use
+  it, so Deckhand does not.
+
+**The wheel moves a slider or dial by the control's own step**, never a drag by
+it. One movement the compositor reports is at most one step: desktops multiply a
+wheel by the person's scroll speed, and a notch has to stay a notch. A
+touchpad's small movements add up to one.
+
 At rest it costs what any virtual deck does: the helper blocks in `poll()` (two
 decks shown for ten minutes under a headless KWin: no CPU time at all, and KWin's
 own no higher than without them).
@@ -728,6 +776,10 @@ is here so the test is not "fixed" instead.
 | `src/deck-place.ts`, `src/deck-frame.ts`, `panel/wayland.c`'s placed surface | **the size in the config is the page's area, and lengths become pixels by one rounding in both languages** (`pixels()`), so the deck's edge is at the same pixel for both; **the surface is always a whole number of pixels** (`whole_pixels`), or KWin stretches it and every key blurs; the shadow is only outside the outline, and cut at the screen's edge. Held by `smoke-placed` |
 | `src/drivers/virtual.ts`'s `drawPlaced` / `sendPlaced`, `DeckSession.renderPage()`'s `pageDrawn` | **a placed deck's page is sent whole**: nothing until its background and every key are drawn, then all of it between "hold" and "let go"; the canvas frame clears nothing. A page, a resize, a wake or a sleep that comes meanwhile starts it again, and the older one is dropped. Held by `smoke-placed`, frame by frame with the real helper |
 | `panel/panel.c`'s `update_clickable`, `dim_drawn`, `panel/wayland.c`'s pointer | **a placed deck takes clicks only where something is drawn inside its outline**, so a background at 0% lets them through and one at 1% does not; **it dims its own pixels and never its alpha**; **the pointer leaving is a lift**, as no button-up comes after a lock; only the left button is a touch, and a move is told only for a contact the daemon follows. Held by `smoke-placed` |
+| `src/drivers/placing.ts`, `PanelDevice`'s `sink` | **while a deck is placed its helper has no surface and is sent nothing**: its picture goes to the overlays, whole. Every end — Done, Esc, a lock, the one who asked gone, the screens changed, the deck out of the config — gives it its surface back or closes it, and quits every overlay; **the overlays go only once its own surface has its page**. The daemon never writes the place. Held by `smoke-placing` |
+| `src/placing.ts` | **a deck is kept in its screen's room**, so never over a taskbar or past an edge; **a resized grid's area is one its key gives exactly**, and `remakeGrid()` gives that key back, so resizing up and down again changes nothing. Its gaps come from the rule, never from measuring the last grid. Held by `smoke-placing-rules` |
+| `DeckSession.onWheel()`, `panel/wayland.c`'s `wheel_frame` | **the step is the wheel's alone**; never past the range, nothing while a finger has the control, nor locked or asleep; one reported movement is one step at most. Held by `smoke-placed` |
+| `editor/src/renderer/App.tsx`'s empty layouts | **a connected deck with no keys in the profile is given a blank page, but not a virtual deck the config no longer has**: the daemon lists one for a moment after it is removed, and the editor wrote it back. Held by `check:placing` |
 | `src/geometry.ts`'s `KEY_CORNER` / `gridKey` | **every virtual deck's grid keys have rounded corners, in geometry, never in the config**; a custom page (`preset: "free"`), and a control with a shape or radius of its own, are left alone. Held by `smoke-virtual` and the editor's `virtual-panel.test.ts` |
 | `src/drivers/panel-frames.ts`'s `imageFrameParts`, the virtual driver's `draw()` | a key's pixels go to the helper **without a copy**, its header and the cached render in two writes — the copies were ~8.5 MB of garbage on each output return; so a render handed to `draw()` must never be changed afterwards. Held by `smoke-virtual` and `smoke-panel` (the real helper, a frame in two writes) |
 | `src/actions/system.ts`'s `launch()`, or anything that starts a program from a deck | **nothing launched from a deck may be the daemon's child.** It goes through `launch()` (`systemd-run --user --scope`); a plain or detached spawn stays in `deckhand.service`'s cgroup, and every stop of the service — each update, a crash restart, logging out — kills it. Not `KillMode=process`: that leaves the helper, `pactl subscribe` and `udevadm monitor` behind |
