@@ -383,7 +383,6 @@ export class Placing {
     const { create } = this.options;
     if (create && !(started[0] instanceof Overlay)) {
       // The screen chosen is not there to draw on: turned off in the desktop's settings, a closed laptop's.
-      await Promise.all(this.overlays.map((o) => o.quit()));
       throw new PlacingError('action_failed', `nothing can be shown on ${screens[0].name}`);
     }
     if (this.overlays.length > 0 && !(started[0] instanceof Overlay)) {

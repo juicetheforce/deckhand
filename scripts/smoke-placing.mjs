@@ -728,8 +728,10 @@ let after = (await frames()).slice(at);
 check('its picture stays, alone, until its deck is there', !after.some((f) => f.type === 'Q') && after.filter((f) => f.type === 'D').every((f) => f.alpha === 0) && same(after.filter((f) => f.type === 'A' && f.of === 'Virtual-1').at(-1).entries.map((e) => e.id), [own(0).deck]), after.map((f) => f.type).join(' '));
 at = (await frames()).length;
 void become({ [KEY]: {}, under: {}, made: { output: run.over.ok.output, place: newPlace } });
-await until(() => sessions.has('made'));
+await until(async () => { const since = (await frames()).slice(at); const by = since.find((f) => f.type === 'start' && f.place)?.pid; return by !== undefined && since.some((f) => f.type === 'H' && f.on === false && f.by === by); });
+const shownAt = Date.now();
 await overlaysGone(run.from);
+check('its deck there, they go at once, not when they would have anyway', Date.now() - shownAt < 600, Date.now() - shownAt);
 after = (await frames()).slice(at);
 const madeBy = after.find((f) => f.type === 'start' && f.place)?.pid;
 check('…and only then do the overlays go', after.findIndex((f) => f.type === 'H' && f.on === false && f.by === madeBy) >= 0 && after.findIndex((f) => f.type === 'H' && f.on === false) < after.findIndex((f) => f.type === 'Q') && madeBy !== undefined && shownOn('made') === 'Virtual-1', after.map((f) => f.type).join(' '));
@@ -742,7 +744,7 @@ check('one never saved: the overlays go all the same', run.over.ok !== undefined
 await sleep(300);
 run = await beginNew({ output: 'Virtual-0', grid: { columns: 24, rows: 12, key: 160 } });
 seen = deckOn(await last(run.from, 'Virtual-0'), 1.25);
-check('larger than its screen: the largest keys that fit, all of it on the screen', seen && seen.x >= 0 && seen.y >= 0 && seen.x + seen.w <= 1536 && seen.y + seen.h <= 820 && seen.w > 1300, seen);
+check('larger than its screen: the largest keys that fit, still in its corner', seen && seen.x >= 0 && seen.y >= 0 && seen.x + seen.w === 1536 - 24 && seen.y + seen.h === 820 - 24 && seen.w > 1300, seen);
 {
   const p = await buttonOn(run.from, 'Virtual-0', 'Place');
   await down('Virtual-0', p.x - 190, p.y);
