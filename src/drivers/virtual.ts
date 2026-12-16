@@ -59,8 +59,8 @@ export const PANEL_BIN = process.env.DECKHAND_PANEL_BIN ?? path.resolve(HERE, '.
 const READY_MS = 5000;
 /** How long a placed deck may take to show its first page before the next on its screen is opened regardless. */
 const SHOWN_MS = 1000;
-/** How long a deck just placed stays there without the config saying so: the editor saves it within a second. */
-const OVERRIDE_MS = 10_000;
+/** How long a deck just placed stays there without the config saying so: the editor saves it within a second (DECKHAND_PLACED_HOLD_MS for tests). */
+const OVERRIDE_MS = Number(process.env.DECKHAND_PLACED_HOLD_MS) || 10_000;
 /** How long a helper may take to quit before it is stopped. */
 const QUIT_MS = 2000;
 /** After a helper failed, its deck is not listed again for this long, so a broken helper cannot respawn in a loop. */

@@ -43,7 +43,8 @@ import path from 'node:path';
 
 const log = process.env.FAKE_PANEL_LOG;
 const record = (entry) => {
-  if (log) fs.appendFileSync(log, JSON.stringify(entry) + '\n');
+  // An overlay's frames say which screen's: several helpers share one log.
+  if (log) fs.appendFileSync(log, JSON.stringify(process.argv.includes('--overlay') ? { ...entry, of: output } : entry) + '\n');
 };
 let output = process.argv[process.argv.indexOf('--output') + 1];
 const [width, height] = (process.env.FAKE_PANEL_SIZE ?? '1920x720').split('x').map(Number);

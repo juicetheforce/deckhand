@@ -7,7 +7,7 @@
  *
  *   const pointer = await fakePointer(path.join(XDG_RUNTIME_DIR, socket));
  *   await pointer.move(x, y); await pointer.down(); await pointer.up();
- *   await pointer.click(x, y); await pointer.tap(x, y);
+ *   await pointer.click(x, y); await pointer.tap(x, y); await pointer.wheel(15);
  *   pointer.close();
  */
 import net from 'node:net';
@@ -82,6 +82,8 @@ export async function fakePointer(socketPath) {
       await pointer.up(button);
       await pause(60);
     },
+    /** The wheel, as a touchpad's distance: 15 is a notch, down above 0. */
+    wheel: (distance) => go(3, u32(0), fixed(distance)),
     async tap(x, y) {
       await go(4, u32(1), fixed(x), fixed(y));
       await go(8);
