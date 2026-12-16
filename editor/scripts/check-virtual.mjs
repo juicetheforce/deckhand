@@ -267,7 +267,7 @@ r.offShown = await until(async () => (await powerButton())?.text === 'Turn on');
 r.offDetail = await rowDetail();
 r.offButton = await powerButton();
 await inPage(editor, 'settings', clickIn(`[data-vd-deck="${KEY}"] [data-vd=power]`));
-r.onAgain = await until(async () => (await rowDetail()) === 'Touchscreen · not connected');
+r.onAgain = await until(async () => (await rowDetail()) === 'not connected');
 r.onStatus = (await socketClient.request('status')).result.decks.find((d) => d.serial === KEY)?.off ?? 'not off';
 socketClient.close();
 
@@ -367,7 +367,7 @@ check('a profile made after the deck: one blank page at the deck\'s default grid
 check('Settings lists no sizes or layouts: every page has its own, changed on the page', () => assert.equal(r.sizeRows, 0));
 check('the list shows it, with one row: no size rows', () => {
   assert.match(r.row.text, /GRA-6e4e|HD Display/);
-  assert.match(r.row.detail, /^Touchscreen · not connected$/);
+  assert.match(r.row.detail, /^not connected$/);
   assert.equal(r.row.rows, 1);
 });
 check('Turn off and on: disabled with the screen not connected; turned off elsewhere, the row offers Turn on, which turns it on', () => {
