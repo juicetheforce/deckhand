@@ -155,10 +155,10 @@ await check("a page's background image is relocated and rewritten like an icon",
 
 await check('added textures are relocated and rewritten in the list and on the pages alike; a built-in one is not missing', async () => {
   const pages = { main: { name: 'Main', buttons: {}, background: { texture: `${oldHome}/mic.png`, opacity: 50 } }, two: { name: 'Two', buttons: {}, background: { texture: 'builtin:brushed-dark' } } };
-  const withTextures = { textures: [`${oldHome}/mic.png`, '~/Pictures/dove.png'], profiles: { ffxiv: { name: 'FFXIV', layouts: { SERIAL: { startPage: 'main', pages } } } } };
+  const withTextures = { textures: [`${oldHome}/mic.png`, '~/Pictures/dove.png', `/nowhere${oldHome}/gone.png`], profiles: { ffxiv: { name: 'FFXIV', layouts: { SERIAL: { startPage: 'main', pages } } } } };
   const plan = await planImport(readImport(await exportFromOldHome(withTextures)));
-  assert.deepEqual(plan.icons.map((i: { from: string; to: string }) => [i.from, i.to]), [[`${oldHome}/mic.png`, '~/mic.png'], ['~/Pictures/dove.png', '~/Pictures/dove.png']]);
-  assert.deepEqual(plan.config.textures, ['~/mic.png', '~/Pictures/dove.png']);
+  assert.deepEqual(plan.icons.map((i: { from: string; to: string }) => [i.from, i.to]), [[`${oldHome}/mic.png`, '~/mic.png'], ['~/Pictures/dove.png', '~/Pictures/dove.png'], [`/nowhere${oldHome}/gone.png`, `/nowhere${oldHome}/gone.png`]]);
+  assert.deepEqual(plan.config.textures, ['~/mic.png', '~/Pictures/dove.png', `/nowhere${oldHome}/gone.png`]);
   assert.deepEqual(plan.config.profiles.ffxiv.layouts.SERIAL.pages.main.background, { texture: '~/mic.png', opacity: 50 });
   assert.deepEqual(plan.builtinsMissing, []);
   assert.deepEqual(plan.oldHomeElsewhere, [], 'a texture is not a string left naming the old home');

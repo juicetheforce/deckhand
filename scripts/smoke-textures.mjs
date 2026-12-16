@@ -101,6 +101,10 @@ console.log("the person's own, and an image as Tile");
     const { picture } = await renderGround({ image: grey, fit }, 4, 2);
     check(`a greyscale one, ${fit}: four channels, whatever the file has`, picture.rgba.length === 4 * 2 * 4 && new Set(at(picture, 0, 1).slice(0, 3)).size === 1 && at(picture, 0, 1)[0] < 30 && at(picture, 0, 1)[3] === 255, [picture.rgba.length, at(picture, 0, 1)]);
   }
+  const deep = path.join(TMP, 'deep.png');
+  await sharp(new Uint16Array([0x2020, 0xc0c0]), { raw: { width: 2, height: 1, channels: 1 } }).toColourspace('grey16').png().toFile(deep);
+  const sixteen = (await renderGround({ texture: deep }, 4, 2)).picture;
+  check('…and 16 bits a channel: eight', (await sharp(deep).metadata()).depth === 'ushort' && sixteen.rgba.length === 4 * 2 * 4 && at(sixteen, 0, 0).join() === '32,32,32,255' && at(sixteen, 3, 1).join() === '192,192,192,255', [(await sharp(deep).metadata()).depth, sixteen.rgba.length, at(sixteen, 0, 0), at(sixteen, 3, 1)]);
   const svg = path.join(TMP, 'dots.svg');
   await fs.writeFile(svg, '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="5" height="10" fill="#ff0000"/><rect x="5" width="5" height="10" fill="#0000ff"/></svg>');
   const { picture } = await renderGround({ texture: svg }, 25, 12);

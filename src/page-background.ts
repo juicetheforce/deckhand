@@ -103,7 +103,6 @@ export async function renderGround(bg: PageBackgroundDef | undefined, width: num
     const drawn = await (chosen.tiled ? image : image.resize(width, height, { fit: b.fit === 'fit' ? 'contain' : 'cover', position: 'centre', background }))
       // Where the image itself is transparent, the colour shows.
       .flatten({ background })
-      .toColourspace('srgb')
       .ensureAlpha()
       .raw()
       .toBuffer({ resolveWithObject: true });
