@@ -332,7 +332,8 @@ another screen.
   is shown. The one timer, and one-shot.
 - **A resize keeps what the page is.** A fixed grid keeps its rows, columns and
   square keys, so its handle changes the key's size; every grid page of the deck is
-  made again for the new size, and custom pages are left as they are and scaled to
+  made again for the new size, as large as fits and from the size alone — by its own
+  last measurements, which were rounded, a page shrank at every resize — and custom pages are left as they are and scaled to
   fit, as on a screen of another size.
 - **Anything that makes the picture wrong ends it, the deck back where it was**:
   Esc (an overlay has the keyboard, the one time anything of Deckhand's does), a
@@ -780,7 +781,7 @@ is here so the test is not "fixed" instead.
 | `src/drivers/virtual.ts`'s `drawPlaced` / `sendPlaced`, `DeckSession.renderPage()`'s `pageDrawn` | **a placed deck's page is sent whole**: nothing until its background and every key are drawn, then all of it between "hold" and "let go"; the canvas frame clears nothing. A page, a resize, a wake or a sleep that comes meanwhile starts it again, and the older one is dropped. Held by `smoke-placed`, frame by frame with the real helper |
 | `panel/panel.c`'s `update_clickable`, `dim_drawn`, `panel/wayland.c`'s pointer | **a placed deck takes clicks only where something is drawn inside its outline**, so a background at 0% lets them through and one at 1% does not; **it dims its own pixels and never its alpha**; **the pointer leaving is a lift**, as no button-up comes after a lock; only the left button is a touch, and a move is told only for a contact the daemon follows. Held by `smoke-placed` |
 | `src/drivers/placing.ts`, `PanelDevice`'s `sink` | **while a deck is placed its helper has no surface and is sent nothing**: its picture goes to the overlays, whole. Every end — Done, Esc, a lock, the one who asked gone, the screens changed, the deck out of the config — gives it its surface back or closes it, and quits every overlay; **the overlays go only once its own surface has its page**. The daemon never writes the place. Held by `smoke-placing` |
-| `src/placing.ts` | **a deck is kept in its screen's room**, so never over a taskbar or past an edge; **a resized grid's area is one its key gives exactly**, and `remakeGrid()` gives that key back, so resizing up and down again changes nothing. Its gaps come from the rule, never from measuring the last grid. Held by `smoke-placing-rules` |
+| `src/placing.ts` | **a deck is kept in its screen's room**, so never over a taskbar or past an edge; **a resized grid's area is one its key gives exactly**, and `remakeGrid()` gives that key back, so resizing up and down again changes nothing. It comes of the deck's size alone, never of measuring the last grid. Held by `smoke-placing-rules` |
 | `DeckSession.onWheel()`, `panel/wayland.c`'s `wheel_frame` | **the step is the wheel's alone**; never past the range, nothing while a finger has the control, nor locked or asleep; one reported movement is one step at most. Held by `smoke-placed` |
 | `editor/src/renderer/App.tsx`'s empty layouts | **a connected deck with no keys in the profile is given a blank page, but not a virtual deck the config no longer has**: the daemon lists one for a moment after it is removed, and the editor wrote it back. Held by `check:placing` |
 | `src/geometry.ts`'s `KEY_CORNER` / `gridKey` | **every virtual deck's grid keys have rounded corners, in geometry, never in the config**; a custom page (`preset: "free"`), and a control with a shape or radius of its own, are left alone. Held by `smoke-virtual` and the editor's `virtual-panel.test.ts` |
