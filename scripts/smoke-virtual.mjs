@@ -61,7 +61,11 @@ const settle = async (name, fn) => {
     check(`${name} (threw)`, false, err.stack ?? String(err));
   }
 };
-const frames = async () => (await fs.readFile(LOG, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+/** The log's whole lines: the last may still be being written. */
+const frames = async () => {
+  const text = await fs.readFile(LOG, 'utf8').catch(() => '');
+  return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+};
 async function until(fn, ms = 3000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {

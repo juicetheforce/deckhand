@@ -100,7 +100,11 @@ const settle = async (name, fn) => {
     check(`${name} (threw)`, false, err.stack ?? String(err));
   }
 };
-const frames = async () => (await fs.readFile(LOG, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+/** The log's whole lines: the last may still be being written. */
+const frames = async () => {
+  const text = await fs.readFile(LOG, 'utf8').catch(() => '');
+  return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+};
 
 console.log('screen keys');
 const panel = parseEdid(edid({ maker: 'GRA', product: '6e4e', numeric: 0x00000001, name: 'HD Display', widthMm: 243, heightMm: 91 }));

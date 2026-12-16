@@ -364,7 +364,11 @@ const notified = [];
 let session;
 let device;
 const stopAudio = audio.subscribe(() => session?.invalidateByType(['audio.volume']));
-const frames = async () => (await fs.readFile(LOG, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+/** The log's whole lines: the last may still be being written. */
+const frames = async () => {
+  const text = await fs.readFile(LOG, 'utf8').catch(() => '');
+  return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+};
 const pactlCalls = async () => (await fs.readFile(PACTL_LOG, 'utf8').catch(() => '')).split('\n').filter(Boolean);
 const sets = async (verb = 'set-sink-volume') => (await pactlCalls()).filter((l) => l.startsWith(verb));
 async function helperSays(...events) {
