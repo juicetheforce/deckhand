@@ -181,6 +181,7 @@ console.log('a grid in a deck\'s own area');
         if (Math.min(left + right, top + bottom) > slack || Math.abs(left - right) > 1 || Math.abs(top - bottom) > 1 || [left, top, right, bottom].some((v) => v < 0) || panel.controls.length !== g.rows * g.columns || panel.controls.some((c) => c.w !== c.h || c.w !== g.keyPx)) wrong.push([w, h, mm, size, edges(panel), g]);
         if (!same(remakeGrid(remakeGrid(panel, { width: w * 2, height: h * 2 }), panel.size).controls, panel.controls)) wrong.push(['resized and back', w, h, mm, size]);
       }
+  check('as many columns as fit: 482 × 154 at 30 mm is 6 × 2', same([gridFor(area(482, 154, 0.27), 'medium').columns, gridFor(area(482, 154, 0.27), 'medium').rows], [6, 2]), gridFor(area(482, 154, 0.27), 'medium'));
   check('every size, in areas of every shape: edge to edge the tighter way, square keys, and a resize and back changes nothing', wrong.length === 0, wrong.slice(0, 3));
   check('a screen a deck fills is laid out as it always was, with its margin', same(makePanel({ width: 1920, height: 720, widthMm: 243, heightMm: 91 }, 'medium').controls[0], { id: 'k1', x: 15, y: 15, w: 211, h: 211 }), makePanel({ width: 1920, height: 720, widthMm: 243, heightMm: 91 }, 'medium').controls[0]);
 }

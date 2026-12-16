@@ -743,7 +743,13 @@ await sleep(300);
 run = await beginNew({ output: 'Virtual-0', grid: { columns: 24, rows: 12, key: 160 } });
 seen = deckOn(await last(run.from, 'Virtual-0'), 1.25);
 check('larger than its screen: the largest keys that fit, all of it on the screen', seen && seen.x >= 0 && seen.y >= 0 && seen.x + seen.w <= 1536 && seen.y + seen.h <= 820 && seen.w > 1300, seen);
-check('…its bar over it, where a press is the bar\'s', (await (async () => { const p = await buttonOn(run.from, 'Virtual-0', 'Place'); return p.y > 0 && p.y < 820; })()));
+{
+  const p = await buttonOn(run.from, 'Virtual-0', 'Place');
+  await down('Virtual-0', p.x - 190, p.y);
+  await move('Virtual-0', p.x - 260, p.y + 20);
+  await up('Virtual-0');
+  check('…its bar over it, where a press is the bar\'s, and moves nothing', p.y > seen.y && p.y < seen.y + seen.h && same(deckOn(await last(run.from, 'Virtual-0'), 1.25), seen), [p, seen, deckOn(await last(run.from, 'Virtual-0'), 1.25)]);
+}
 await pressNew(run, 'Cancel', 'Virtual-0');
 check('…Cancel', run.over.code === 'cancelled', run.over);
 

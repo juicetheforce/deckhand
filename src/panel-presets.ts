@@ -182,7 +182,6 @@ export function makePanel(screen: ScreenSize, size: PanelSize, custom?: { rows: 
   const portrait = screen.height > screen.width;
   const across = portrait ? grid.rows : grid.columns;
   const down = portrait ? grid.columns : grid.rows;
-  if (screen.tight) return gridIn(across, down, screen, size);
   const left = (screen.width - across * grid.pitch) / 2;
   const top = (screen.height - down * grid.pitch) / 2;
   const inset = (grid.pitch - grid.keyPx) / 2;
