@@ -404,6 +404,31 @@ check('its screen at 125%: every face drawn at 90 pixels', all.filter((f) => f.t
   check('its labels and outlines are drawn in proportion at 200%', one.tall >= 8 && Math.abs(two.tall - 2 * one.tall) <= 2 && one.edge === 1 && two.edge === 2, { one, two });
 }
 await fs.writeFile(SCALE_FILE, '');
+{
+  // The screen's scaling changes while a slow face is still being drawn for the old one — a preview of a large image,
+  // taken back at once: that face is of no use, and handed on at the wrong size it would stop every face after it.
+  const sharp = (await import('sharp')).default;
+  const large = path.join(TMP, 'large.jpg');
+  await sharp({ create: { width: 4000, height: 4000, channels: 3, background: '#808080', noise: { type: 'gaussian', mean: 128, sigma: 40 } } }).jpeg({ quality: 50 }).toFile(large);
+  check('(a large image, within the limits)', (await fs.stat(large)).size < 10_000_000, (await fs.stat(large)).size);
+  const helper = (await frames()).filter((f) => f.type === 'start').at(-1).pid;
+  logged.length = 0;
+  const slow = session.setPreview('k9', { icon: large }).catch(() => undefined);
+  await sleep(5);
+  void session.clearPreview('k9');
+  await fs.writeFile(SCALE_FILE, '1.25');
+  process.kill(helper, 'SIGUSR1');
+  await slow;
+  await sleep(300);
+  const n = (await frames()).length;
+  await session.goToPage('two');
+  await whole(n);
+  const after = (await frames()).slice(n).filter((f) => f.type === 'I');
+  check('its scaling changed while a slow face was being drawn: that face is dropped, and it still draws', after.length === 3 && !logged.some((l) => /bytes|failed/.test(l)), [after.length, logged.filter((l) => /bytes|failed/.test(l)).slice(0, 2)]);
+  await session.goToPage('one');
+  await sleep(200);
+}
+await fs.writeFile(SCALE_FILE, '');
 
 console.log('its screen');
 {

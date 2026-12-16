@@ -717,6 +717,8 @@ class PanelDevice implements DeckDevice {
   async draw(control: string, rgba: Buffer): Promise<void> {
     const rect = this.rects.get(control);
     if (!rect) throw new Error(`no key "${control}" on this panel`);
+    // Refused here, where it is one key's failure: found when it is sent, it would stop every face after it.
+    if (rgba.length !== rect.w * rect.h * 4) throw new Error(`key "${control}" is ${rect.w}×${rect.h}, which is not the size of the image drawn for it`);
     this.faces.set(control, rgba);
     this.pending.add(control);
     this.sendNext();
