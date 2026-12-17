@@ -163,11 +163,12 @@ const drawn = (editor, key) =>
       border: border ? [border.style.borderWidth, border.style.borderColor] : null,
       radius: parseFloat(deck.style.borderRadius),
       shadow: deck.style.boxShadow !== '',
-      name: name ? { text: name.textContent, at: box(name), align: name.dataset.placedName, tone: name.dataset.nameTone, logo: name.querySelector('svg') !== null } : null,
+      name: name ? { text: name.textContent, at: box(name), align: name.dataset.placedName, tone: name.dataset.nameTone, colour: getComputedStyle(name.querySelector('span')).color, logo: name.querySelector('svg') !== null } : null,
       dashed: [...deck.querySelectorAll('.key-empty .key-outline path')].map((p) => getComputedStyle(p).strokeDasharray !== 'none'),
       card: Math.round(c.width / zoom),
       off: Math.round((((o.left + o.right) / 2 - (c.left + c.right) / 2) / zoom) * 10) / 10,
       spills: head.scrollWidth > head.clientWidth,
+      cut: (() => { const n = card.querySelector('.deck-panel-name'); return n.scrollWidth > n.clientWidth; })(),
       compact: card.classList.contains('deck-panel-compact'),
       size_text: (() => { const s = card.querySelector('.deck-panel-size'); return s && seen(s) ? s.textContent : null; })(),
       words: [...card.querySelectorAll('.deck-panel-header .deck-panel-wide')].filter(seen).map((e) => e.textContent),
@@ -258,7 +259,7 @@ await toggle('logo');
 await choose('align', 'center');
 r.centred = [await saved(BAR, { name: { logo: true, align: 'center' } }), await settled(BAR, (d) => d.name?.align === 'center' && d.name.logo)];
 await page(`window.deckhand.apply({ kind: 'setPageBackground', profile: 'default', serial: '${BAR}', page: 'one', background: { texture: 'builtin:brushed-aluminium' } }).then(() => true)`);
-r.dark = (await settled(BAR, (d) => d.name?.tone === 'dark')).ok;
+r.dark = (await settled(BAR, (d) => d.name?.tone === 'dark' && d.name.colour === 'rgb(27, 29, 38)')).ok;
 r.saysDark = daemon.sessions.get(BAR).nameLook();
 await page(`window.deckhand.apply({ kind: 'setPageBackground', profile: 'default', serial: '${BAR}', page: 'one', background: null }).then(() => true)`);
 r.light = (await settled(BAR, (d) => d.name?.tone === 'light')).ok;
@@ -270,7 +271,7 @@ await page("(() => { document.querySelector('[data-frame-name]').dispatchEvent(n
 r.renamed = await until(async () => (await onDisk()).decks[BAR].name === 'Studio');
 await typeName('  ');
 await page("(() => { document.querySelector('[data-frame-name]').dispatchEvent(new FocusEvent('focusout', { bubbles: true })); return true; })()");
-await sleep(300);
+await sleep(1200);
 r.blank = (await onDisk()).decks[BAR].name;
 // Not shown, and shown again: as it was.
 await toggle('showName');
@@ -358,7 +359,7 @@ check('its panel: every setting in the board\'s order, no more, and all of it in
 check('Show name: a strip over the keys, which keep their size; Logo and Align come with it', () => {
   const [onDiskToo, d] = r.named;
   assert.equal(onDiskToo, true);
-  assert.deepEqual([d.size, d.key1, d.name], [[588, 214], [12, 48, 72, 72], { text: 'MEDIA BAR', at: [16, 12, 556, 26], align: 'left', tone: 'light', logo: false }]);
+  assert.deepEqual([d.size, d.key1, d.name], [[588, 214], [12, 48, 72, 72], { text: 'MEDIA BAR', at: [16, 12, 556, 26], align: 'left', tone: 'light', colour: 'rgb(233, 235, 247)', logo: false }]);
   assert.deepEqual(r.rowsNamed.slice(2, 5), ['Show name', 'Logo', 'Align']);
   assert.deepEqual([r.centred[0], r.centred[1].ok], [true, true]);
 });
@@ -392,7 +393,7 @@ check('the compact one on a 3 × 1: no size, icons for words, nothing lost or sp
   assert.equal(r.small.compact, true);
   assert.deepEqual([r.small.size_text, r.small.words], [null, []]);
   assert.deepEqual(r.small.icons.filter((l) => /Background|Frame|layout|Page/.test(l)).length >= 3, true, String(r.small.icons));
-  assert.equal(r.small.spills, false);
+  assert.deepEqual([r.small.spills, r.small.cut, r.bar.cut], [false, false, false]);
   assert.equal(r.small.off, 0);
   assert.ok(r.small.size[0] === 260 && r.small.card >= 260 + 28 && r.small.card < 400, JSON.stringify([r.small.size, r.small.card]));
 });

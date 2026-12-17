@@ -509,8 +509,33 @@ const reframe = async (frame, { deck = 'Media bar', font, buttons } = {}) => {
   await session.goToPage('faint');
   await sleep(200);
   check('on a page that shows what is behind: an edge round them', session.nameLook()?.edge === true, session.nameLook());
+  // The look is the background's, drawn after the page change was told: told again once it is known.
   await session.goToPage('one');
   await sleep(200);
+  process.env.DECKHAND_TEST_GROUND_DELAY = '564x272:250';
+  const going = session.goToPage('clear');
+  await sleep(150);
+  const before = states;
+  const was = session.nameLook()?.edge;
+  await going;
+  await sleep(400);
+  delete process.env.DECKHAND_TEST_GROUND_DELAY;
+  check('told again when it changes', was === false && session.nameLook()?.edge === true && states > before, [was, session.nameLook(), states - before]);
+  await session.goToPage('one');
+  await sleep(200);
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(200);
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(200);
+  await session.goToPage('clear');
+  await sleep(200);
+  await session.goToPage('one');
+  await sleep(200);
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(200);
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(200);
+  check('known still after a sleep, whose picture is not drawn again', session.nameLook()?.tone === 'light', session.nameLook());
   at = await reframe({});
   await groundAfter(at);
   check('not shown: as it was, and nothing said of it', session.nameLook() === undefined);
@@ -548,6 +573,18 @@ console.log('empty keys hidden');
   await sleep(100);
   check('one given something is drawn, as a preview is', clear((await frames()).slice(at)).join() === 'false');
   await session.clearPreview('k4').catch(() => {});
+  {
+    // Resized again and again, what is kept to leave a key out is for the size it has now.
+    const { place } = config.decks[KEY].virtual;
+    for (let i = 1; i <= 6; i++) {
+      config.decks[KEY].virtual.place = { ...place, size: { width: 482 + 12 * i, height: 154 + 4 * i } };
+      const n = (await frames()).length;
+      await driver.list();
+      await whole(n);
+    }
+    check('its picture of nothing is not kept for sizes it no longer has', device.blanks.size === 1, device.blanks.size);
+    config.decks[KEY].virtual.place = place;
+  }
   at = await reframe({});
   await whole(at);
   await sleep(150);
@@ -589,6 +626,33 @@ console.log('a right-click');
   check('at the deck\'s corner, it is whole on the deck', off.x + off.w === 29 + 506 && off.y + off.h === 17 + 178, [off.x, off.y]);
   at = (await frames()).length;
   check('it goes by itself', await until(async () => (await images(at)).some((f) => f.w === 86), 2000));
+  // One moved by a second right-click while the helper is busy with another picture: its first place is drawn without it all the same.
+  await session.goToPage('one');
+  await sleep(200);
+  {
+    const slow = await frames();
+    const pid = slow.filter((f) => f.type === 'start' && f.place).at(-1).pid;
+    process.kill(pid, 'SIGSTOP');
+    const at = slow.length;
+    void session.setPreview('k9', { background: '#00c000' });
+    await sleep(60);
+    await device.offerOff(middle.x, middle.y);
+    await device.offerOff(middle.x + 200, middle.y + 60);
+    await sleep(60);
+    process.kill(pid, 'SIGCONT');
+    await sleep(250);
+    const here = (await images(at)).filter((f) => f.w === 86).map((f) => [f.x, f.y]);
+    check('moved while another picture was on its way: gone from its first place', here.some(([x, y]) => x === middle.x + 2 && y === middle.y + 2) && here.some(([x, y]) => x === middle.x + 202 && y === middle.y + 62), here);
+    await click(point(0, 0));
+    await session.clearPreview('k9').catch(() => {});
+  }
+  await menu(middle);
+  await sleep(80);
+  await session.goToPage('label');
+  await sleep(200);
+  check('a page alike but for its keys puts it away too', device.offer === null && (await images(0)).filter((f) => f.w === 86).slice(-1).every((f) => pixel(f, 12, 18).join() !== '22,25,44,255'), [device.offer === null, (await images(0)).slice(-16).map((f) => f.w)]);
+  await session.goToPage('one');
+  await sleep(200);
   await menu(middle);
   await sleep(80);
   await session.goToPage('two');

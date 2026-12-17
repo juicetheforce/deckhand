@@ -120,8 +120,7 @@ interface Placed {
 function placedOf(virtual: VirtualDeckDef, title: Title): Placed | null {
   if (!virtual.place) return null;
   const frame = frameOf(virtual.frame);
-  // Its name is part of how it looks only while it is shown.
-  return { place: virtual.place, frame, title, box: deckBox(virtual.place, frame), text: placeText(virtual.place, frame), key: JSON.stringify([virtual.place, frame, frame.name ? title : null]) };
+  return { place: virtual.place, frame, title, box: deckBox(virtual.place, frame), text: placeText(virtual.place, frame), key: JSON.stringify([virtual.place, frame, title]) };
 }
 
 /** A helper line, parsed: an object with `ev`, or null. */
@@ -222,8 +221,8 @@ class PanelDevice implements DeckDevice, PreviewDevice {
   private empties = new Set<string>();
   /** Turn off, on the deck since a right-click: where it is, the contact on it and whether that is still over it, and when it goes. */
   private offer: { x: number; y: number; w: number; h: number; rgba: Buffer; contact: number | null; over: boolean; deadline: NodeJS.Timeout } | null = null;
-  /** Where it was, to be drawn without it. */
-  private offered: { x: number; y: number; w: number; h: number } | null = null;
+  /** Where it has been, each to be drawn without it. */
+  private offered: Array<{ x: number; y: number; w: number; h: number }> = [];
   /** Bumped by each right-click, and by whatever makes one still being answered wrong. */
   private offerToken = 0;
   private elsewhereListeners: Array<() => void> = [];
@@ -466,21 +465,23 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     const deadline = setTimeout(() => this.withdrawOffer(), OFFER_MS);
     deadline.unref();
     this.offer = { x: within(x + 2 * scale, deck.x, deck.w, drawn.width), y: within(y + 2 * scale, deck.y, deck.h, drawn.height), w: drawn.width, h: drawn.height, rgba: drawn.rgba, contact: null, over: false, deadline };
-    this.offered = null;
     this.pending.add(OFFER);
     this.sendNext();
   }
 
   /** Turn off goes, and what was under it is drawn again; `redrawn`: all of it is about to be anyway. */
   private withdrawOffer(redrawn = false): void {
-    if (redrawn) this.offerToken++;
+    if (redrawn) {
+      this.offerToken++;
+      this.offered = [];
+      this.pending.delete(OFFER);
+    }
     if (!this.offer) return;
     const { x, y, w, h, deadline } = this.offer;
     clearTimeout(deadline);
     this.offer = null;
-    this.pending.delete(OFFER);
     if (redrawn) return;
-    this.offered = { x, y, w, h };
+    this.offered.push({ x, y, w, h });
     this.pending.add(OFFER);
     this.sendNext();
   }
@@ -523,7 +524,9 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     }
     const control = next.value;
     this.pending.delete(control);
-    const rect = control === OFFER ? (this.offer ?? this.offered) : this.rects.get(control);
+    // Where Turn off was comes before where it is now.
+    const rect = control === OFFER ? (this.offered.shift() ?? this.offer) : this.rects.get(control);
+    if (control === OFFER && (this.offered.length > 0 || (this.offer && rect !== this.offer))) this.pending.add(OFFER);
     if (!rect || (control !== OFFER && !this.faces.has(control))) return this.sendNext();
     this.inFlight = true;
     for (const part of imageFrameParts(rect.x, rect.y, rect.w, rect.h, this.imageAt(rect))) this.write(part);
@@ -670,9 +673,9 @@ class PanelDevice implements DeckDevice, PreviewDevice {
       .sort((a, b) => (a.z ?? a.index) - (b.z ?? b.index))
       .map((k) => ({ id: k.id, x: k.x, y: k.y, w: k.w, h: k.h, shape: k.shape, radius: k.radius }));
     this.valueControls = new Set(geometry.keys.filter((k) => k.kind === 'slider' || k.kind === 'dial').map((k) => k.id));
-    this.withdrawOffer(true);
     this.faces.clear();
     this.empties.clear();
+    this.blanks.clear();
     // A touch that started on the old controls belongs to none of the new
     // ones; the session lets go of what was held on a panel change.
     this.contacts.clear();
@@ -703,6 +706,9 @@ class PanelDevice implements DeckDevice, PreviewDevice {
   setBackground(background: PageBackgroundDef | undefined): void {
     const key = JSON.stringify(isPlainBlack(background) ? null : background);
     if (this.placed) {
+      // Another page, or this one again: what Turn off was asked for over is being drawn anew.
+      this.offerToken++;
+      this.withdrawOffer();
       this.pagesDrawing++;
       if (key === this.backgroundKey && !this.awaitingPage) return;
       this.backgroundKey = key;
@@ -969,9 +975,17 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     if (rgba.length !== rect.w * rect.h * 4) throw new Error(`key "${control}" is ${rect.w}×${rect.h}, which is not the size of the image drawn for it`);
     if (empty) this.empties.add(control);
     else this.empties.delete(control);
-    this.faces.set(control, empty && this.placed?.frame.hideEmpty ? blank(rgba.length) : rgba);
+    this.faces.set(control, empty && this.placed?.frame.hideEmpty ? this.blank(rgba.length) : rgba);
     this.pending.add(control);
     this.sendNext();
+  }
+
+  /** A control not drawn: clear all over, one picture for all its size, kept only while these controls are shown. */
+  private blanks = new Map<number, Buffer>();
+  private blank(length: number): Buffer {
+    const made = this.blanks.get(length) ?? Buffer.alloc(length);
+    this.blanks.set(length, made);
+    return made;
   }
 
   /**
@@ -1066,16 +1080,6 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     await this.gone;
     clearTimeout(deadline);
   }
-}
-
-/** A control not drawn: clear all over, the same buffer for the same size. */
-const blanks = new Map<number, Buffer>();
-function blank(length: number): Buffer {
-  const kept = blanks.get(length);
-  if (kept) return kept;
-  const made = Buffer.alloc(length);
-  blanks.set(length, made);
-  return made;
 }
 
 /**
