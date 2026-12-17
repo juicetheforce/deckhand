@@ -148,6 +148,11 @@ const pages = {
     panel: { size: PLACE.size, preset: 'free', controls: [{ id: 's', x: 0, y: 0, w: 60, h: 154, kind: 'slider' }, { id: 'd', x: 100, y: 0, w: 150, h: 150, kind: 'dial' }, { id: 'b', x: 300, y: 0, w: 60, h: 60 }, { id: 'none', x: 400, y: 0, w: 60, h: 150, kind: 'slider' }] },
     buttons: { s: { action: { type: 'brightness' } }, d: { step: 12, action: { type: 'brightness' } }, b: { action: { type: 'brightness', delta: -10 } } },
   },
+  // Nothing on "over", which lies over a key and half of a slider.
+  under: {
+    panel: { size: PLACE.size, preset: 'free', controls: [{ id: 'key', x: 0, y: 0, w: 72, h: 72 }, { id: 's', x: 100, y: 0, w: 60, h: 154, kind: 'slider' }, { id: 'over', x: 0, y: 0, w: 170, h: 72 }] },
+    buttons: { key: { background: '#c00000', action: { type: 'hotkey', keys: 'a' } }, s: { action: { type: 'brightness' } } },
+  },
   label: { panel: grid(6, 2), buttons: { k1: { label: 'H', background: '#000000' } } },
 };
 const configOf = (virtual = {}, more = {}) => ({
@@ -573,6 +578,17 @@ console.log('empty keys hidden');
   await sleep(100);
   check('one given something is drawn, as a preview is', clear((await frames()).slice(at)).join() === 'false');
   await session.clearPreview('k4').catch(() => {});
+  await session.goToPage('under');
+  await sleep(200);
+  presses = (await typed()).length;
+  await click(point(0, 0));
+  check('one hidden lies over nothing: the key seen through it is pressed', (await typed()).length === presses + 1, (await typed()).slice(presses));
+  await session.setBrightness(50);
+  await says('Virtual-0', { ev: 'wheel', x: 41 + 130, y: 29 + 30, notches: 1 });
+  check('…and the slider turned by the wheel', await until(() => session.currentBrightness() === 55), session.currentBrightness());
+  await session.setBrightness(100);
+  await session.goToPage('one');
+  await sleep(200);
   {
     // Resized again and again, what is kept to leave a key out is for the size it has now.
     const { place } = config.decks[KEY].virtual;

@@ -326,7 +326,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
         break;
       case 'wheel': {
         // Over a slider or dial, and while a click would be taken: not locked.
-        const control = controlAt(this.controls, Number(event.x), Number(event.y));
+        const control = this.controlUnder(event);
         if (control !== null && this.valueControls.has(control) && sessionLock.lockState() === 'open') this.emit({ control, edge: 'wheel', notches: Number(event.notches) });
         break;
       }
@@ -424,7 +424,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
       this.write(followFrame(contact));
       return;
     }
-    const control = controlAt(this.controls, Number(event.x), Number(event.y));
+    const control = this.controlUnder(event);
     this.contacts.set(contact, control);
     if (control === null) {
       // A placed deck has room between its keys: a click there presses nothing, and wakes one asleep.
@@ -443,6 +443,12 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     this.driving.set(control, contact);
     this.write(followFrame(contact));
     this.emit({ control, edge: 'down', at: { x: Number(event.x) - rect.x, y: Number(event.y) - rect.y } });
+  }
+
+  /** The control a point is on: the one seen there, so never an empty one that is hidden. */
+  private controlUnder(event: Record<string, unknown>): string | null {
+    const seen = this.placed?.frame.hideEmpty && this.empties.size > 0 ? this.controls.filter((c) => !this.empties.has(c.id)) : this.controls;
+    return controlAt(seen, Number(event.x), Number(event.y));
   }
 
   private onOffer(event: Record<string, unknown>): boolean {
