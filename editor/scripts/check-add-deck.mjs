@@ -225,10 +225,13 @@ const before = JSON.stringify(await onDisk());
 await toWhat('DP-1');
 r.name = await inSettings("document.querySelector('[data-vd-field=name]').value");
 r.drawFirst = await inSettings("[document.querySelector('[data-vd-how=draw]').getAttribute('aria-checked'), document.querySelector('[data-vd=place]').textContent]");
-r.switches = await inSettings("document.querySelector('dialog').textContent.includes('Show name')");
+r.switches = await inSettings("document.querySelector('#vd-show-name').checked");
 await shotAt('draw');
 await click('[data-vd-how=grid]');
 r.gridSays = await inSettings("[document.querySelector('[data-vd-real-size]').textContent, document.querySelector('[data-vd=place]').textContent, document.querySelectorAll('.vd-preview-deck > span').length]");
+await click('#vd-show-name');
+r.gridNamed = await inSettings("[document.querySelector('[data-vd-real-size]').textContent, document.querySelector('[data-vd-preview-name]').textContent]");
+await click('#vd-show-name');
 for (const [stepper, label] of [['columns', 'Fewer'], ['columns', 'Fewer'], ['columns', 'Fewer'], ['rows', 'More']]) await click(`[data-vd-stepper=${stepper}] [aria-label=${label}]`);
 for (let i = 0; i < 8; i++) {
   await inSettings("(() => { document.querySelector('[aria-label=\"Key size\"][role=slider]').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); return true; })()");
@@ -298,9 +301,10 @@ await quiet('cancelWhileDrawing', async () => {
 await quiet('escPage', async () => { await toWhat('DP-1'); const from0 = await draw('DP-1', 200, 200, 800, 500); await press(from0, 'DP-1', 'Place'); await until(() => exists('[data-vd-step=page]')); await esc(); });
 
 // DRAWN OUT, 600 × 300 with its padding on a screen of 3.6 units to the millimetre: the starting points for it.
-const drawn = async (name, choose) => {
+const drawn = async (name, choose, showName = false) => {
   await toWhat('DP-1');
   await type('[data-vd-field=name]', name);
+  if (showName) await click('#vd-show-name');
   const from0 = await draw('DP-1', 200, 200, 824, 524);
   await press(from0, 'DP-1', 'Place');
   await until(() => exists('[data-vd-step=page]'));
@@ -329,7 +333,7 @@ await click('[data-vd=back]');
 r.backTo = await until(() => exists('[data-vd-step=what]'));
 await esc();
 await closed();
-r.blank = await drawn('Blank one', () => click('[data-vd-size=blank] input'));
+r.blank = await drawn('Blank one', () => click('[data-vd-size=blank] input'), true);
 r.blankShut = await until(async () => !(await stateOf(editor)).settingsOpen);
 r.blankMode = await until(() => inPage(editor, 'editor', `document.querySelector('[data-layout-box="${r.blank.key}"]') !== null && document.querySelectorAll('[data-layout-box] [data-layout-control], [data-layout-box] [data-control]').length === 0`));
 r.blankTitle = await inPage(editor, 'editor', 'document.title');
@@ -412,13 +416,14 @@ check('no touchscreen: Add is there, A touchscreen says None connected and is of
   assert.doesNotMatch(r.group.replace(/Add a virtual deck1 of 2.*/s, ''), /No touchscreen|Look again/);
 });
 check('the screens by name, the connector after two alike, the first chosen', () => assert.deepEqual(r.screens, ['Built-in screen 2560 × 1600 (chosen)', 'Twin · DP-1 1920 × 1080', 'Twin · DP-2 1920 × 1080']));
-check('step 2: a name filled in, Draw on screen first, and no switch for what is not there yet', () => {
+check('step 2: a name filled in, not shown on the deck, and Draw on screen first', () => {
   assert.equal(r.name, 'Deck 2');
   assert.deepEqual(r.drawFirst, ['true', 'Draw']);
   assert.equal(r.switches, false);
 });
 check('Grid: 6 × 2 at 72 px is 506 × 178, as drawn, and the size follows the numbers', () => {
   assert.deepEqual(r.gridSays, ['506 × 178 px', 'Place', 12]);
+  assert.deepEqual(r.gridNamed, ['506 × 214 px', 'DECK 2'], 'with its name shown');
   assert.equal(r.keySize, '80');
   assert.equal(r.numbers, `${w} × ${h} px`);
 });
@@ -488,6 +493,11 @@ check('Blank: a Medium grid on disk, Settings closed, and Edit layout open on it
   const { deck, page } = r.blank;
   assert.deepEqual([page.panel, page.buttons, deck.virtual.panel.preset], [deck.virtual.panel, {}, 'medium']);
   assert.deepEqual([r.blankShut, r.blankMode, r.blankTitle], [true, true, 'Edit layout — Blank one']);
+});
+check('Show name: the strip is in what was drawn, so its page has the rest; the others have no frame of their own', () => {
+  const { frame, place } = r.blank.deck.virtual;
+  assert.deepEqual([frame, place.size], [{ name: {} }, { width: 600, height: 264 }]);
+  assert.deepEqual([r.preset.deck.virtual.frame, gridDeck.virtual.frame], [undefined, undefined]);
 });
 check('a touchscreen that is a deck: in use for any screen while it is on, offered while it is off; never set up twice', () => {
   assert.deepEqual(r.touchCards, ['A touchscreen: Fills the screen', 'Any screen: A panel you place (chosen)']);

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { backgroundOf, pictureOf, type ShownBackground } from '../../../src/background-def.js';
 import { BUILTIN_TEXTURES, builtinTexture, textureRef } from '../../../src/textures.js';
@@ -8,6 +8,7 @@ import { iconUrl } from '../shared/icons.js';
 import { EMPTY_PLACE, FolderBar, useFolderBrowser, type PickerPlace } from './FolderBrowser.js';
 import { checkImage, useImageCheck } from './image-check.js';
 import { Slider } from './settings-ui.js';
+import { usePanelPlace } from './usePanelPlace.js';
 
 /** Board 27a's colours, black first: the background starts black (Ryan, 2026-11-17). */
 export const BACKGROUND_SWATCHES = ['#000000', '#1d2a4a', '#131628', '#2b2350', '#3b1f3a', '#4a1f2b', '#4a2f17', '#3d3a16', '#17382c', '#103840', '#0b0c12', '#2a2d3e'];
@@ -64,7 +65,6 @@ function stored(b: ShownBackground): PageBackgroundDef | null {
  */
 export function BackgroundPanel({ anchor, pageName, background, textures, pagesWithIt, iconStamps, fullscreenWindow, disabled, onPreview, onChange, onAddTexture, onRemoveTexture, onClose }: Props) {
   const b = backgroundOf(background);
-  const panel = useRef<HTMLDivElement>(null);
   /** The image chooser, open over the panel: for this page's image, or for a texture to add. */
   const [choosing, setChoosing] = useState<'image' | 'texture' | null>(null);
   /** Remove… was clicked on a texture other pages have too: this one, waiting for a yes. */
@@ -75,44 +75,8 @@ export function BackgroundPanel({ anchor, pageName, background, textures, pagesW
   const verdict = useImageCheck(picture, picture ? iconStamps[picture] : undefined);
   useEffect(() => setHex(b.color), [b.color]);
 
-  // Esc or a click outside closes it — not while the image chooser is open over it.
-  useEffect(() => {
-    if (choosing) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      onClose();
-    };
-    const down = (e: PointerEvent) => {
-      const target = e.target as Element | null;
-      if (target && (panel.current?.contains(target) || target.closest('[data-background-icon]'))) return;
-      onClose();
-    };
-    window.addEventListener('keydown', key, true);
-    window.addEventListener('pointerdown', down, true);
-    return () => {
-      window.removeEventListener('keydown', key, true);
-      window.removeEventListener('pointerdown', down, true);
-    };
-  }, [choosing, onClose]);
-
-  // Under the icon, right edges together; kept inside the window.
-  const [place, setPlace] = useState<{ left: number; top: number }>({ left: anchor.right, top: anchor.bottom + 6 });
-  useLayoutEffect(() => {
-    const el = panel.current;
-    if (!el) return;
-    const width = el.offsetWidth;
-    const height = el.offsetHeight;
-    const left = Math.max(8, Math.min(window.innerWidth - width - 8, anchor.right - width));
-    const below = anchor.bottom + 6;
-    const top = below + height > window.innerHeight - 8 ? Math.max(8, anchor.top - height - 6) : below;
-    setPlace({ left, top });
-  }, [anchor.left, anchor.top, anchor.right, anchor.bottom]);
-  // Taller since — the colours opened, a texture added: moved up only as far as it takes to stay in the window.
-  useLayoutEffect(() => {
-    const el = panel.current;
-    if (el) setPlace((p) => (p.top + el.offsetHeight > window.innerHeight - 8 ? { ...p, top: Math.max(8, window.innerHeight - 8 - el.offsetHeight) } : p));
-  });
+  // Not closed by Esc or a click outside while the image chooser is open over it.
+  const { panel, place } = usePanelPlace(anchor, '[data-background-icon]', choosing !== null, onClose);
 
   const save = (patch: Partial<typeof b>) => onChange(stored({ ...b, ...patch }));
   const ofTexture = (texture: string | null) => ({ ...b, texture, image: null, fit: 'fill' as const });

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import readline from 'node:readline';
-import { deckBox, frameOf, pixels, type Frame } from '../deck-place.js';
+import { around, deckBox, frameOf, pixels, type Frame } from '../deck-place.js';
 import { largestKey, mmPerUnit } from '../panel-presets.js';
 import { against, boxOf, deskAt, drawnOut, fingerReach, HANDLE_REACH, HANDLES, inRoomOf, keepsOf, kept, moved, onDesktop, overlap, pick, placeFrom, relisted, resized, roomStart, shrunk, type Box, type Desk, type Handle, type Keeps } from '../placing.js';
 import { bar, dashes, drawHint, EDGE, ghost, guide, handle, HANDLE_SIZE, NAME, nameText, newBar, sizeTag, tag, TINT, type Bar, type Button, type Drawn, type NewBar, type Panel } from '../placing-art.js';
@@ -160,7 +160,7 @@ class Item {
 
   /** On its screen, at the size it had, or the largest its page's rule gives that fits. */
   fit(): void {
-    const { w, h } = shrunk(this.size, this.keeps(), this.frame.padding, this.desk.room);
+    const { w, h } = shrunk(this.size, this.keeps(), this.frame, this.desk.room);
     this.box = kept({ ...this.box, w, h }, this.desk.room);
   }
 
@@ -439,8 +439,8 @@ export class Placing {
     const frame = frameOf(virtual.frame);
     const place = virtual.place!;
     const { width, height } = deckBox(place, frame);
-    const { w, h } = shrunk({ w: width, h: height }, virtual.panel ? keepsOf(virtual.panel) : null, frame.padding, desk.room);
-    const item = new Item(id, { ...virtual, place: { ...place, size: { width: w - 2 * frame.padding, height: h - 2 * frame.padding } } }, 0, desk, false);
+    const { w, h } = shrunk({ w: width, h: height }, virtual.panel ? keepsOf(virtual.panel) : null, frame, desk.room);
+    const item = new Item(id, { ...virtual, place: { ...place, size: { width: w - around(frame).width, height: h - around(frame).height } } }, 0, desk, false);
     item.touched = true;
     return item;
   }
@@ -595,14 +595,14 @@ export class Placing {
         this.items = [does.item];
         void this.bring(does.item);
       }
-      does.item.box = drawnOut(contact.from, at, does.item.frame.padding, overlay.room);
+      does.item.box = drawnOut(contact.from, at, does.item.frame, overlay.room);
       does.item.size = { w: does.item.box.w, h: does.item.box.h };
       return this.show();
     }
     const { item } = does;
     item.touched = true;
     if (does.kind === 'resize') {
-      item.box = resized(does.from, does.handle, { x: at.x + does.off.x, y: at.y + does.off.y }, does.keeps, item.frame.padding, item.desk.room);
+      item.box = resized(does.from, does.handle, { x: at.x + does.off.x, y: at.y + does.off.y }, does.keeps, item.frame, item.desk.room);
       item.size = { w: item.box.w, h: item.box.h };
       return this.show();
     }
@@ -666,7 +666,7 @@ export class Placing {
     const size = `${box.w} × ${box.h}`;
     if (!this.options.create) return size;
     if (!keeps) return this.hint ? `${size} px` : size;
-    const key = largestKey(keeps, { width: box.w - 2 * frame.padding, height: box.h - 2 * frame.padding });
+    const key = largestKey(keeps, { width: box.w - around(frame).width, height: box.h - around(frame).height });
     return `${keeps.columns} × ${keeps.rows} · ${key} px keys · ${size}`;
   }
 
@@ -703,7 +703,7 @@ export class Placing {
     if (!item.picture) return [];
     const { box, frame, desk } = item;
     desk.now(item.id('deck'), item.picture.drawn);
-    const { room } = deckBox({ ...item.place, size: { width: box.w - 2 * frame.padding, height: box.h - 2 * frame.padding } }, frame);
+    const { room } = deckBox({ ...item.place, size: { width: box.w - around(frame).width, height: box.h - around(frame).height } }, frame);
     const s = desk.scale;
     return [{ id: item.id('deck'), x: Math.round(box.x * s) - pixels(room.left, s), y: Math.round(box.y * s) - pixels(room.top, s), w: pixels(room.left + box.w + room.right, s), h: pixels(room.top + box.h + room.bottom, s) }];
   }

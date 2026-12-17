@@ -67,14 +67,14 @@ export function LayoutCanvas({
   onSelect,
   onChange,
   background,
-  screenPixels = 1,
+  framed = false,
 }: {
   config: Config;
   serial: string;
   /** The page's background, kept visible behind the controls in the mode (21c, 24b), over the whole screen. */
   background?: PageBackgroundDef;
   /** As DeckGrid's. */
-  screenPixels?: number;
+  framed?: boolean;
   /** The layout as the mode holds it: empty while a Blank page has no control yet. */
   panel: PanelDef;
   page: PageDef;
@@ -117,7 +117,7 @@ export function LayoutCanvas({
   // On another screen size: the screen fitted to the room, then the layout at the one scale the deck uses.
   const screenScale = other ? Math.min(box.width / other.width, box.height / other.height) : 0;
   const scale = layoutScale(size, box, screen);
-  const pixel = (other ? screenScale : scale) / screenPixels;
+  const pixel = other ? screenScale : scale;
   const style: CSSProperties = { width: Math.floor(size.width * scale), height: Math.floor(size.height * scale) };
   const geometry = geometryOfPanel(shown, '');
   const names = controlNames(shown);
@@ -256,7 +256,7 @@ export function LayoutCanvas({
       }}
     >
       {/* The page's background behind everything: on the screen around a layout made for another size, else here. */}
-      {!other && <PageGround background={background} stamp={iconStampOf(iconStamps, background)} pixel={pixel} />}
+      {!other && !framed && <PageGround background={background} stamp={iconStampOf(iconStamps, background)} pixel={pixel} />}
       {/* The grid's lines, drawn only in the editor (22g): behind the controls. */}
       {guides.grid && (
         <div
@@ -337,7 +337,7 @@ export function LayoutCanvas({
   if (!other) return canvas;
   return (
     <div className="layout-screen" style={{ width: Math.floor(other.width * screenScale), height: Math.floor(other.height * screenScale) }} data-layout-screen={`${other.width}x${other.height}`}>
-      <PageGround background={background} stamp={iconStampOf(iconStamps, background)} pixel={pixel} />
+      {!framed && <PageGround background={background} stamp={iconStampOf(iconStamps, background)} pixel={pixel} />}
       {canvas}
     </div>
   );

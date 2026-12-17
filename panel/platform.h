@@ -76,6 +76,9 @@ void platform_on_overlay(void (*entered)(int dimmed, double x, double y), void (
 /* A placed deck's wheel: whole notches, up above 0, with the pointer at x, y in buffer pixels. */
 void platform_on_wheel(void (*fn)(double x, double y, int notches));
 
+/* A placed deck: the right button pressed on it, at x, y in buffer pixels. */
+void platform_on_menu(void (*fn)(double x, double y));
+
 /* Take the surface down (NULL), or put it on an output by name, above what is there: *resized as when an output
  * comes back, once it is shown. */
 void platform_show(const char *output);

@@ -14,11 +14,12 @@ import { findTouch, listInputNodes, pairedElsewhere, readable, touchIdentity, ty
 import type { PairReply } from '../control/protocol.js';
 import { defaultPanelOf, gridArea, gridIn, makePanel, pagePanelOf, showable } from '../panel-presets.js';
 import type { Config, LayoutDef, PageBackgroundDef, PanelDef, PlaceDef, TouchDeviceDef, VirtualDeckDef } from '../types.js';
-import { renderAsleep, renderFramed } from '../deck-frame.js';
+import { renderAsleep, renderFramed, type Title } from '../deck-frame.js';
 import { deckBox, frameOf, pixels, placedGeometry, placeText, type DeckBox, type Frame } from '../deck-place.js';
 import { backgroundOf, colorGround, isPlainBlack, pictureOf, renderGround, type Ground } from '../page-background.js';
 import { ownName, screenName } from '../screen-name.js';
-import type { Drawn } from '../placing-art.js';
+import type { NameLook } from '../name-strip.js';
+import { offButton, type Drawn } from '../placing-art.js';
 import { remakeGrid } from '../placing.js';
 import { NewDeck } from './new-deck.js';
 import { MOST_DECKS, NEW_DECK_OFFSET, Placing, PlacingError, type PlacedOn, type PlacingScreen, type PreviewDevice } from './placing.js';
@@ -51,6 +52,12 @@ import { brightnessFrame, canvasFrame, clearFrame, followFrame, groundFrame, ima
  * the screen takes it whole: while one is on, the placed decks there are not
  * shown (inUse), and nothing can be placed on it.
  *
+ * **A right-click on a placed deck shows Turn off on it**, for a few seconds: the
+ * way out of one that covers its whole screen. A deck above fullscreen apps is
+ * above a taskbar's menus too, and above an auto-hidden taskbar itself, so
+ * nothing else on that screen can be counted on to be reached; what covers the
+ * rest can always be clicked.
+ *
  * **No touch runs an action unless the session is unlocked and active**
  * (services/session-lock.ts, failing closed); when that stops being so,
  * every touch in progress is let go, and the session lets go of every key.
@@ -66,6 +73,10 @@ const READY_MS = 5000;
 const SHOWN_MS = 1000;
 /** How long a deck just placed stays there without the config saying so: the editor saves it within a second (DECKHAND_PLACED_HOLD_MS for tests). */
 const OVERRIDE_MS = Number(process.env.DECKHAND_PLACED_HOLD_MS) || 10_000;
+/** How long Turn off stays on a deck after a right-click (DECKHAND_OFFER_MS for tests). */
+const OFFER_MS = Number(process.env.DECKHAND_OFFER_MS) || 6000;
+/** It, among the images waiting to be sent; no control's id. */
+const OFFER = '\0turn-off';
 /** How long a helper may take to quit before it is stopped. */
 const QUIT_MS = 2000;
 /** After a helper failed, its deck is not listed again for this long, so a broken helper cannot respawn in a loop. */
@@ -95,20 +106,22 @@ interface Ready {
   surface: string;
 }
 
-/** A placed deck: where it is and its frame, and the same as the helper takes it. */
+/** A placed deck: where it is and its frame, with its name, and the same as the helper takes it. */
 interface Placed {
   place: NonNullable<VirtualDeckDef['place']>;
   frame: Frame;
+  title: Title;
   box: DeckBox;
   text: string;
   /** All of it, to tell a change by. */
   key: string;
 }
 
-function placedOf(virtual: VirtualDeckDef): Placed | null {
+function placedOf(virtual: VirtualDeckDef, title: Title): Placed | null {
   if (!virtual.place) return null;
   const frame = frameOf(virtual.frame);
-  return { place: virtual.place, frame, box: deckBox(virtual.place, frame), text: placeText(virtual.place, frame), key: JSON.stringify([virtual.place, frame]) };
+  // Its name is part of how it looks only while it is shown.
+  return { place: virtual.place, frame, title, box: deckBox(virtual.place, frame), text: placeText(virtual.place, frame), key: JSON.stringify([virtual.place, frame, frame.name ? title : null]) };
 }
 
 /** A helper line, parsed: an object with `ev`, or null. */
@@ -198,7 +211,21 @@ class PanelDevice implements DeckDevice, PreviewDevice {
   /** The helper was told to show nothing new until every key has followed the background. */
   private holding = false;
   /** A placed deck's last framed background, and what it was drawn from: waking, and a page with the same one, draw nothing. */
-  private framed: { key: string; frame: Buffer } | null = null;
+  private framed: { key: string; frame: Buffer; look?: NameLook } | null = null;
+  /** How its name is drawn on that background; undefined while it is not shown. */
+  private look: NameLook | undefined;
+  /** Asleep, and to be drawn so once the page's keys are known: which of them are empty is. */
+  private asleepWaiting = false;
+  /** The empty keys its dark shape was drawn without. */
+  private asleepWithout = '';
+  /** The controls with nothing on them, as of their last draw. */
+  private empties = new Set<string>();
+  /** Turn off, on the deck since a right-click: where it is, the contact on it and whether that is still over it, and when it goes. */
+  private offer: { x: number; y: number; w: number; h: number; rgba: Buffer; contact: number | null; over: boolean; deadline: NodeJS.Timeout } | null = null;
+  /** Where it was, to be drawn without it. */
+  private offered: { x: number; y: number; w: number; h: number } | null = null;
+  /** Bumped by each right-click, and by whatever makes one still being answered wrong. */
+  private offerToken = 0;
   private elsewhereListeners: Array<() => void> = [];
   private hasShown: () => void = () => undefined;
   /** A placed deck's first page has been sent to its helper. */
@@ -228,6 +255,8 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     private readonly screenMm: { widthMm: number; heightMm: number },
     private readonly onExit: (expected: boolean, code: number | null) => void,
     private placed: Placed | null = null,
+    /** What it is called, for its strip: the driver's to change, before it moves the deck. */
+    public title: Title = { text: productName },
   ) {
     // Nothing to open: the desktop gives it the mouse.
     if (placed) this.touch = 'ready';
@@ -302,6 +331,9 @@ class PanelDevice implements DeckDevice, PreviewDevice {
         if (control !== null && this.valueControls.has(control) && sessionLock.lockState() === 'open') this.emit({ control, edge: 'wheel', notches: Number(event.notches) });
         break;
       }
+      case 'menu':
+        void this.offerOff(Number(event.x), Number(event.y));
+        break;
       case 'touch-open':
         if (event.device === this.touchscreen) {
           this.setTouch('ready');
@@ -341,6 +373,10 @@ class PanelDevice implements DeckDevice, PreviewDevice {
   /** A contact down or up: hit-tested on its way down, and belonging to that control until it lifts. */
   private onTouch(event: Record<string, unknown>): void {
     const contact = Number(event.contact);
+    if (event.edge === 'move' && this.offer?.contact === contact) {
+      this.offer.over = this.onOffer(event);
+      return;
+    }
     if (event.edge === 'move') {
       // Only a contact this driver followed, still on its control, and the one driving it.
       const control = this.contacts.get(contact);
@@ -354,6 +390,12 @@ class PanelDevice implements DeckDevice, PreviewDevice {
       if (!this.contacts.has(contact)) return; // never seen down, or let go already
       const control = this.contacts.get(contact) ?? null;
       this.contacts.delete(contact);
+      if (this.offer?.contact === contact) {
+        const { over } = this.offer;
+        this.withdrawOffer();
+        if (over) this.turnOff();
+        return;
+      }
       if (control === null) return;
       if (this.driving.get(control) === contact) this.driving.delete(control);
       const count = (this.pressedBy.get(control) ?? 1) - 1;
@@ -371,6 +413,16 @@ class PanelDevice implements DeckDevice, PreviewDevice {
       // Dropped, not queued. Said once per lock, not once per touch.
       if (!this.refusedLogged) console.log(`[virtual] ${this.id}: a ${this.placed ? 'click' : 'touch'} while the session is ${state}: ignored`);
       this.refusedLogged = true;
+      return;
+    }
+    if (this.offer) {
+      // As a menu is: pressed, or put away by a click anywhere else, which does nothing more.
+      this.contacts.set(contact, null);
+      if (!this.onOffer(event)) return this.withdrawOffer();
+      if (this.offer.contact !== null) return;
+      this.offer.contact = contact;
+      this.offer.over = true;
+      this.write(followFrame(contact));
       return;
     }
     const control = controlAt(this.controls, Number(event.x), Number(event.y));
@@ -394,6 +446,54 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     this.emit({ control, edge: 'down', at: { x: Number(event.x) - rect.x, y: Number(event.y) - rect.y } });
   }
 
+  private onOffer(event: Record<string, unknown>): boolean {
+    const { x, y, w, h } = this.offer!;
+    return Number(event.x) >= x && Number(event.x) < x + w && Number(event.y) >= y && Number(event.y) < y + h;
+  }
+
+  /** A right-click: Turn off, beside it and whole on the deck. Wakes a deck asleep, as any click does, and presses nothing. */
+  private async offerOff(x: number, y: number): Promise<void> {
+    if (!this.placed || this.sink || sessionLock.lockState() !== 'open') return;
+    const token = ++this.offerToken;
+    for (const listener of this.elsewhereListeners) listener();
+    const { scale } = this.ready;
+    const { box } = this.placed;
+    const deck = { x: pixels(box.room.left, scale), y: pixels(box.room.top, scale), w: pixels(box.width, scale), h: pixels(box.height, scale) };
+    const drawn = await offButton(scale, box);
+    if (token !== this.offerToken || this.exited || this.sink) return;
+    this.withdrawOffer();
+    const within = (at: number, from: number, full: number, size: number) => Math.max(from, Math.min(Math.round(at), from + full - size));
+    const deadline = setTimeout(() => this.withdrawOffer(), OFFER_MS);
+    deadline.unref();
+    this.offer = { x: within(x + 2 * scale, deck.x, deck.w, drawn.width), y: within(y + 2 * scale, deck.y, deck.h, drawn.height), w: drawn.width, h: drawn.height, rgba: drawn.rgba, contact: null, over: false, deadline };
+    this.offered = null;
+    this.pending.add(OFFER);
+    this.sendNext();
+  }
+
+  /** Turn off goes, and what was under it is drawn again; `redrawn`: all of it is about to be anyway. */
+  private withdrawOffer(redrawn = false): void {
+    if (redrawn) this.offerToken++;
+    if (!this.offer) return;
+    const { x, y, w, h, deadline } = this.offer;
+    clearTimeout(deadline);
+    this.offer = null;
+    this.pending.delete(OFFER);
+    if (redrawn) return;
+    this.offered = { x, y, w, h };
+    this.pending.add(OFFER);
+    this.sendNext();
+  }
+
+  private turnOff(): void {
+    console.log(`[virtual] ${this.id}: turned off by its own button`);
+    try {
+      power.setPower(this.id, false);
+    } catch (err) {
+      console.error(`[virtual] ${this.id}: ${(err as Error).message}`);
+    }
+  }
+
   private emit(event: ControlInput): void {
     for (const listener of this.inputListeners) listener(event);
   }
@@ -403,6 +503,8 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     this.contacts.clear();
     this.pressedBy.clear();
     this.driving.clear();
+    this.offerToken++;
+    this.withdrawOffer();
     for (const listener of this.letGoListeners) listener(reason);
   }
 
@@ -421,11 +523,10 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     }
     const control = next.value;
     this.pending.delete(control);
-    const rect = this.rects.get(control);
-    const face = this.faces.get(control);
-    if (!rect || !face) return this.sendNext();
+    const rect = control === OFFER ? (this.offer ?? this.offered) : this.rects.get(control);
+    if (!rect || (control !== OFFER && !this.faces.has(control))) return this.sendNext();
     this.inFlight = true;
-    for (const part of imageFrameParts(rect.x, rect.y, rect.w, rect.h, this.imageFor(control, rect, face))) this.write(part);
+    for (const part of imageFrameParts(rect.x, rect.y, rect.w, rect.h, this.imageAt(rect))) this.write(part);
   }
 
   /**
@@ -569,7 +670,9 @@ class PanelDevice implements DeckDevice, PreviewDevice {
       .sort((a, b) => (a.z ?? a.index) - (b.z ?? b.index))
       .map((k) => ({ id: k.id, x: k.x, y: k.y, w: k.w, h: k.h, shape: k.shape, radius: k.radius }));
     this.valueControls = new Set(geometry.keys.filter((k) => k.kind === 'slider' || k.kind === 'dial').map((k) => k.id));
+    this.withdrawOffer(true);
     this.faces.clear();
+    this.empties.clear();
     // A touch that started on the old controls belongs to none of the new
     // ones; the session lets go of what was held on a panel change.
     this.contacts.clear();
@@ -622,6 +725,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
 
   /** A placed deck whose controls or screen just changed: what it shows stays as it is until its page is shown again. */
   private awaitPage(): void {
+    this.withdrawOffer(true);
     this.groundToken++;
     this.awaitingPage = true;
     this.groundWaiting = true;
@@ -633,6 +737,8 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     if (!this.placed) return;
     this.pagesDrawing--;
     if (this.pagesDrawing > 0) return;
+    // Asleep, and another page's keys or an edit's: its dark shape is drawn again if other keys are empty now.
+    if (this.asleepWaiting || (this.brightness === 0 && this.placed.frame.hideEmpty && !this.groundWaiting && this.asleepWithout !== [...this.empties].sort().join())) return void this.drawPlaced();
     if (this.groundDrawn) return this.sendPlaced();
     // The same background and controls as the page before: its keys alone, but seen at once all the same.
     if (this.groundWaiting || this.brightness === 0 || this.pending.size === 0) return;
@@ -663,20 +769,42 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     this.groundWaiting = true;
     this.groundDrawn = null;
     const asleep = this.brightness === 0;
+    this.asleepWaiting = asleep && placed.frame.hideEmpty && this.pagesDrawing > 0;
+    if (this.asleepWaiting) return;
     const { width, height, scale } = this.ready;
     const key = JSON.stringify([this.backgroundKey, placed.key, width, height, scale]);
-    let ground = !asleep && this.framed?.key === key ? this.framed.frame : null;
-    if (!ground) {
+    const kept = !asleep && this.framed?.key === key ? this.framed : null;
+    let ground = kept?.frame;
+    if (ground) this.setLook(kept?.look);
+    else if (asleep) {
+      this.asleepWithout = [...this.empties].sort().join();
+      const keys = this.geometry.keys.filter((k) => !(placed.frame.hideEmpty && this.empties.has(k.id)));
+      const drawn = await renderAsleep(placed.place, placed.frame, this.ready, keys);
+      if (token !== this.groundToken || this.exited) return;
+      ground = this.groundFrameOf(drawn);
+    } else {
       await testGroundDelay(this.ready);
-      const drawn = asleep ? await renderAsleep(placed.place, placed.frame, this.ready, this.geometry.keys) : await renderFramed(this.background, placed.place, placed.frame, this.ready);
+      const drawn = await renderFramed(this.background, placed.place, placed.frame, this.ready, placed.title);
       if (token !== this.groundToken || this.exited) return;
       this.sayRefused(drawn);
       ground = this.groundFrameOf(drawn);
       // Not one whose image was refused: the file may be put right.
-      if (!asleep && !drawn.refused) this.framed = { key, frame: ground };
+      if (!drawn.refused) this.framed = { key, frame: ground, ...(drawn.name ? { look: drawn.name } : {}) };
+      this.setLook(drawn.name);
     }
     this.groundDrawn = ground;
     this.sendPlaced();
+  }
+
+  /** How its name is drawn changed: the editor draws it the same. */
+  private setLook(look: NameLook | undefined): void {
+    if (JSON.stringify(look) === JSON.stringify(this.look)) return;
+    this.look = look;
+    this.touchChanged();
+  }
+
+  nameLook(): NameLook | undefined {
+    return this.look;
   }
 
   /**
@@ -707,6 +835,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     this.pending.clear();
     if (asleep) return this.hold(false);
     for (const id of this.faces.keys()) this.pending.add(id);
+    if (this.offer) this.pending.add(OFFER);
     this.sendNext();
   }
 
@@ -726,6 +855,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
 
   /** Taken down to be placed: what is held is let go, and its picture goes to the sink from now on. */
   startPreview(sink: (picture: Drawn, scale: number) => void): void {
+    this.withdrawOffer(true);
     this.sink = sink;
     this.letGoAll('being placed');
     this.write(whereFrame(''));
@@ -734,7 +864,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
   }
 
   previewAt(virtual: VirtualDeckDef, scale: number): void {
-    const next = placedOf(virtual);
+    const next = placedOf(virtual, this.title);
     if (!this.sink || !next) return;
     const { width, height, room } = next.box;
     this.placed = next;
@@ -767,7 +897,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
   /** Shown at a place on a screen: the same one, moved (setPlace), or another, on a surface made there. */
   moveTo(virtual: VirtualDeckDef, connector: string, again = false): void {
     if (connector === this.connector && !again) return this.setPlace(virtual);
-    const next = placedOf(virtual);
+    const next = placedOf(virtual, this.title);
     if (!next) return;
     this.connector = connector;
     this.placed = next;
@@ -786,16 +916,16 @@ class PanelDevice implements DeckDevice, PreviewDevice {
    * have moved inside it, and otherwise only a change of frame draws.
    */
   setPlace(virtual: VirtualDeckDef): void {
-    const next = placedOf(virtual);
+    const next = placedOf(virtual, this.title);
     if (!next || !this.placed || next.key === this.placed.key) return;
     const was = this.placed;
     this.placed = next;
     if (next.text !== was.text) this.write(placeFrame(next.text));
     if (JSON.stringify(next.box) !== JSON.stringify(was.box)) this.awaitPage();
-    else if (JSON.stringify([next.place.size, next.frame.padding]) !== JSON.stringify([was.place.size, was.frame.padding])) {
+    else if (JSON.stringify([next.place.size, next.frame.padding, next.frame.hideEmpty]) !== JSON.stringify([was.place.size, was.frame.padding, was.frame.hideEmpty])) {
       this.awaitPage();
       for (const listener of this.redrawListeners) listener();
-    } else if (!this.awaitingPage && JSON.stringify(next.frame) !== JSON.stringify(was.frame)) void this.drawPlaced();
+    } else if (!this.awaitingPage && JSON.stringify([next.frame, next.frame.name && next.title]) !== JSON.stringify([was.frame, was.frame.name && was.title])) void this.drawPlaced();
   }
 
   private sayRefused(ground: Ground): void {
@@ -832,23 +962,27 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     this.sendNext();
   }
 
-  async draw(control: string, rgba: Buffer): Promise<void> {
+  async draw(control: string, rgba: Buffer, empty = false): Promise<void> {
     const rect = this.rects.get(control);
     if (!rect) throw new Error(`no key "${control}" on this panel`);
     // Refused here, where it is one key's failure: found when it is sent, it would stop every face after it.
     if (rgba.length !== rect.w * rect.h * 4) throw new Error(`key "${control}" is ${rect.w}×${rect.h}, which is not the size of the image drawn for it`);
-    this.faces.set(control, rgba);
+    if (empty) this.empties.add(control);
+    else this.empties.delete(control);
+    this.faces.set(control, empty && this.placed?.frame.hideEmpty ? blank(rgba.length) : rgba);
     this.pending.add(control);
     this.sendNext();
   }
 
   /**
-   * What to send for a control: its own face, or — when another control's
-   * box overlaps its own — every control touching its box, combined in the
+   * What to send for a control's box: its own face, or — when another control's
+   * box overlaps it — every control touching it, combined in the
    * panel's order (panel-compose.ts), since the helper puts the background
    * under the whole rectangle. A control with no overlap costs nothing more.
+   * Turn off, while it is shown, is over them all; where it was, they are drawn
+   * without it.
    */
-  private imageFor(control: string, rect: { x: number; y: number; w: number; h: number }, rgba: Buffer): Buffer {
+  private imageAt(rect: { x: number; y: number; w: number; h: number }): Buffer {
     const target = { x: Math.round(rect.x), y: Math.round(rect.y), w: rect.w, h: rect.h };
     const layers: PlacedFace[] = [];
     for (const c of this.controls) {
@@ -856,9 +990,11 @@ class PanelDevice implements DeckDevice, PreviewDevice {
       const r = this.rects.get(c.id);
       if (!face || !r) continue;
       const box = { x: Math.round(r.x), y: Math.round(r.y), w: r.w, h: r.h };
-      if (c.id === control || boxesOverlap(box, target)) layers.push({ ...box, rgba: face });
+      if (boxesOverlap(box, target)) layers.push({ ...box, rgba: face });
     }
-    return layers.length === 1 ? rgba : composeBox(target, layers);
+    if (this.offer && boxesOverlap(this.offer, target)) layers.push(this.offer);
+    const [only] = layers;
+    return layers.length === 1 && only.x === target.x && only.y === target.y && only.w === target.w && only.h === target.h ? only.rgba : composeBox(target, layers);
   }
 
   async clear(): Promise<void> {
@@ -921,6 +1057,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
 
   async close(): Promise<void> {
     this.closing = true;
+    this.withdrawOffer(true);
     if (this.exited) return;
     this.write(quitFrame());
     this.proc.stdin.end();
@@ -928,6 +1065,16 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     await this.gone;
     clearTimeout(deadline);
   }
+}
+
+/** A control not drawn: clear all over, the same buffer for the same size. */
+const blanks = new Map<number, Buffer>();
+function blank(length: number): Buffer {
+  const kept = blanks.get(length);
+  if (kept) return kept;
+  const made = Buffer.alloc(length);
+  blanks.set(length, made);
+  return made;
 }
 
 /**
@@ -1029,6 +1176,8 @@ export interface NewDeckWanted {
   /** Its keys; absent, it is drawn out instead. */
   grid?: { columns: number; rows: number; key: number };
   background?: PageBackgroundDef;
+  /** With its name on it. */
+  showName?: boolean;
 }
 export interface NewDeckPlaced {
   output: string;
@@ -1117,6 +1266,12 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
     if (held.deadline === null || held.from === config()) return held.virtual;
     forgetPlaced(id);
     return virtual;
+  };
+
+  /** What a deck is called on its strip: its name, or its screen's, as the log and the editor call it. */
+  const titleOf = (id: string, name: string | undefined, screen: Screen | null): Title => {
+    const font = config()?.defaults?.labelFont;
+    return { text: name ?? screen?.edid?.name ?? id, ...(font ? { font } : {}) };
   };
 
   /** Until a deck has been shown, or SHOWN_MS has passed: one that never is holds up no other. */
@@ -1215,7 +1370,9 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
         // Turned off (services/virtual-power.ts): left out, so its session
         // closes and its helper quits, as if its screen were unplugged.
         if (power.isOff(id)) continue;
-        const placed = placedOf(virtual);
+        const screenOf = findScreen(screens, virtual.place?.screen ?? id, virtual.output);
+        const title = titleOf(id, deck.name, screenOf === 'ambiguous' ? null : screenOf);
+        const placed = placedOf(virtual, title);
         if (placed && unplaceable) continue;
         const running = open.get(id);
         // Its surface is down, and it is wherever it is being put.
@@ -1223,7 +1380,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
           found.push({ id, open: async () => null });
           continue;
         }
-        const screen = findScreen(screens, placed?.place.screen ?? id, virtual.output);
+        const screen = screenOf;
         if (screen === 'ambiguous') {
           if (!warnedAmbiguous.has(id)) {
             warnedAmbiguous.add(id);
@@ -1244,6 +1401,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
             void running.gone.then(() => rescan?.(`virtual deck ${id} changed`));
             continue;
           }
+          running.title = title;
           if (placed) running.moveTo(virtual, screen.connector);
           else running.syncTouch(virtual.touch, inputNodes, claimed);
           found.push({ id, open: async () => null });
@@ -1281,7 +1439,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
               // broken helper cannot loop.
               failedAt.set(id, Date.now());
               rescan?.(`virtual deck ${id}'s panel stopped (${code})`);
-            }, placed);
+            }, placed, title);
             device.named = names.get(screen.connector) ?? '';
             open.set(id, device);
             if (!placed) device.syncTouch(touch, inputNodes, claimed);
@@ -1433,11 +1591,11 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
       const panel = grid && gridIn(grid.columns, grid.rows, size);
       const id = 'new';
       const run: Placing = new Placing({
-        decks: [{ id, virtual: { output: chosen.connector, ...(panel ? { panel } : {}), place: { screen: chosen.key, corner: 'bottom-right', offset: NEW_DECK_OFFSET, size } } }],
+        decks: [{ id, virtual: { output: chosen.connector, ...(panel ? { panel } : {}), ...(deck.showName ? { frame: { name: {} } } : {}), place: { screen: chosen.key, corner: 'bottom-right', offset: NEW_DECK_OFFSET, size } } }],
         // Drawn out on the one chosen, which alone dims; a grid can be put on any, the one chosen first.
         screens: grid ? [chosen, ...screens.filter((s) => s !== chosen)] : [chosen],
         bin: PANEL_BIN,
-        bring: async (_id, _at, sink) => new NewDeck({ panel, background: deck.background, defaults: config()?.defaults }, sink),
+        bring: async (_id, _at, sink) => new NewDeck({ panel, background: deck.background, defaults: config()?.defaults, name: deck.name }, sink),
         create: { name: deck.name, drawOut: !grid },
       });
       placing = { run, decks: new Set(), on: new Set(grid ? screens.map((s) => s.connector) : [chosen.connector]), opening: new Map() };

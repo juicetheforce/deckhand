@@ -68,6 +68,37 @@ export function LockIcon({ locked, size = 14 }: { locked: boolean; size?: number
   );
 }
 
+const chrome = (size: number) => ({ width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: false }) as const;
+
+/** Frame, on a placed deck's header (31b): a screen with a deck on it. */
+export function FrameIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg {...chrome(size)}>
+      <rect x="2.5" y="4" width="19" height="16" rx="2.5" />
+      <rect x="11" y="11.5" width="7.5" height="5.5" rx="1.4" fill="currentColor" fillOpacity={0.45} />
+    </svg>
+  );
+}
+
+/** Change layout…, on a placed deck's header: a grid of keys, filled as the app's other icons are. */
+export function ChangeLayoutIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg {...chrome(size)}>
+      {[3.5, 13.5].flatMap((y) => [3.5, 13.5].map((x) => <rect key={`${x},${y}`} x={x} y={y} width="7" height="7" rx="1.8" fill="currentColor" fillOpacity={0.18} />))}
+    </svg>
+  );
+}
+
+/** Edit layout, on a placed deck's header: controls of different sizes on a panel. */
+export function EditLayoutIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg {...chrome(size)}>
+      <rect x="3" y="5" width="18" height="14" rx="2.5" fill="currentColor" fillOpacity={0.18} />
+      <path d="M8 5 V19 M8 12 H21" />
+    </svg>
+  );
+}
+
 /** The page's background, on a virtual deck's header (19b): a picture in a frame. */
 export function BackgroundIcon({ size = 16 }: { size?: number }) {
   return (

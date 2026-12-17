@@ -1,3 +1,4 @@
+import type { NameLook } from '../name-strip.js';
 import type { PlaceDef } from '../types.js';
 import type { DeckGeometry } from '../geometry.js';
 import type { IconState } from '../default-icons.js';
@@ -91,6 +92,8 @@ export interface DeckStatus {
    * the editor needs it to draw one the size it looks on the deck.
    */
   scale?: number;
+  /** A placed deck whose name is shown on it: light letters or dark, as it has chosen from the background of the page it shows. */
+  nameLook?: NameLook;
   /** A virtual deck turned off (the virtual.power action, or `virtual.power`): not connected, on purpose. Absent when on. */
   off?: true;
   /** A placed deck that is not shown because a virtual deck that is on fills its screen: not connected until that one is off. */

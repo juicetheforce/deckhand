@@ -290,6 +290,12 @@ try {
   check('a screen that is not a virtual deck: not found', unknown.ok === false && unknown.error.code === 'not_found', JSON.stringify(unknown));
   const badOn = await client.request('virtual.power', { deck: KEY, on: 'yes' });
   check('"on" that is not true or false: bad request', badOn.ok === false && badOn.error.code === 'bad_request');
+  const allOff = cli('virtual', 'off');
+  check('deckhand virtual off, with no deck named: every one that is on', allOff.status === 0 && /turned off GRA-6e4e/.test(allOff.stdout.toString()) && (await until(async () => (await deckStatus())?.off === true)), allOff.stdout.toString() + allOff.stderr.toString());
+  check('…and said so when none is', /no virtual deck is on/.test(cli('virtual', 'off').stdout.toString()));
+  check('on is never for every deck: one has to be named', cli('virtual', 'on').status === 2 && (await client.request('virtual.power', { on: true })).error?.code === 'bad_request');
+  await client.request('virtual.power', { deck: KEY, on: true });
+  await until(async () => (await deckStatus())?.connected === true);
   const usage = cli('virtual', 'sideways', KEY);
   check('deckhand virtual with anything but on, off or toggle: a usage error', usage.status === 2);
 

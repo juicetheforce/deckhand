@@ -6,7 +6,7 @@
  */
 import type { LayerName } from '../../../src/value-controls.js';
 import type { PlaceReply } from '../../../src/control/protocol.js';
-import type { ActionDef, ButtonDef, PageBackgroundDef, PanelDef, PlaceDef, TouchDeviceDef } from '../../../src/types.js';
+import type { ActionDef, ButtonDef, FrameDef, PageBackgroundDef, PanelDef, PlaceDef, TouchDeviceDef } from '../../../src/types.js';
 import type { ButtonWrite } from './bulk.js';
 import type { PairIconField } from './icons.js';
 
@@ -114,7 +114,9 @@ export type Edit =
    * `page` (a template's layout) is given, the first page's. A later page starts
    * black: `background` is the first one's alone.
    */
-  | { kind: 'addPlacedDeck'; name: string; output: string; place: PlaceDef; panel: PanelDef; page?: PanelDef; background: PageBackgroundDef | null; profile: string; pageName: string }
+  | { kind: 'addPlacedDeck'; name: string; output: string; place: PlaceDef; panel: PanelDef; page?: PanelDef; background: PageBackgroundDef | null; profile: string; pageName: string; showName?: boolean }
+  /** The Frame panel, for a deck placed on a screen: its frame, whole, as the config keeps it (src/deck-place.ts frameDef), and whether it stays above fullscreen apps. */
+  | { kind: 'setFrame'; serial: string; frame: FrameDef | null; aboveFullscreen: boolean }
   /**
    * Remove… on a deck placed on a screen: the deck, and its pages in every
    * profile. Only with a copy of the configuration kept first

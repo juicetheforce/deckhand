@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { NEW_GRID, type PairReply, type PlaceNewReply, type ScreensReply } from '../../../src/control/protocol.js';
-import { FRAME_DEFAULTS } from '../../../src/deck-place.js';
+import { around, frameOf, stripOf, type Frame } from '../../../src/deck-place.js';
+import { nameLetters, STRIP, TONES } from '../../../src/name-strip.js';
 import { KEY_CORNER } from '../../../src/geometry.js';
 import { gridArea, gridIn, makePanel, type ScreenSize } from '../../../src/panel-presets.js';
 import { screenName } from '../../../src/screen-name.js';
@@ -11,7 +12,7 @@ import { iconUrl } from '../shared/icons.js';
 import { pagePanelFromTemplate, templateNamed } from '../shared/templates.js';
 import { GridPicker, gridStateOf, panelOf, type GridState } from './GridPicker.js';
 import { useImageCheck } from './image-check.js';
-import { Banner, Slider } from './settings-ui.js';
+import { Banner, Slider, Switch } from './settings-ui.js';
 
 /**
  * Add a virtual deck… (boards 30a to 30f): where, then what. A touchscreen goes
@@ -21,7 +22,6 @@ import { Banner, Slider } from './settings-ui.js';
  * (src/drivers/placing.ts); one drawn out is given its first page after that.
  *
  * **Nothing is saved until the end**, so Cancel and Esc add nothing, at any step.
- * The deck's name can't be shown on it yet, so it is not asked about.
  */
 
 type Step =
@@ -58,6 +58,7 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
   const [connector, setConnector] = useState<string | null>(null);
   const [name, setName] = useState(() => suggestedName(view.decks.map((d) => d.label)));
   const [suggested] = useState(name);
+  const [showName, setShowName] = useState(false);
   const [drawOut, setDrawOut] = useState(true);
   const [grid, setGrid] = useState({ columns: 6, rows: 2, key: 72 });
   const [texture, setTexture] = useState<string | null>(null);
@@ -133,7 +134,7 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
     if (!chosen) return;
     setError(null);
     setBusy(true);
-    const reply = await window.deckhand.placeNewDeck({ output: chosen.connector, name: name.trim() || suggested, ...(drawOut ? {} : { grid }), ...(texture !== null ? { texture } : {}) });
+    const reply = await window.deckhand.placeNewDeck({ output: chosen.connector, name: name.trim() || suggested, ...(drawOut ? {} : { grid }), ...(texture !== null ? { texture } : {}), ...(showName ? { showName } : {}) });
     if (closed.current) return;
     if (!reply.ok) {
       setBusy(false);
@@ -154,7 +155,7 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
     }
     setBusy(true);
     const result = await window.deckhand.addPlacedDeck(
-      { kind: 'addPlacedDeck', name: name.trim() || suggested, output: placed.output, place: placed.place, panel, ...(page ? { page } : {}), background: texture !== null ? { texture } : null, profile: profile.id, pageName: 'Main' },
+      { kind: 'addPlacedDeck', name: name.trim() || suggested, output: placed.output, place: placed.place, panel, ...(page ? { page } : {}), background: texture !== null ? { texture } : null, profile: profile.id, pageName: 'Main', ...(showName ? { showName } : {}) },
       blank,
     );
     setBusy(false);
@@ -244,6 +245,10 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
           <Field label="Name">
             <input className="sp-input" aria-label="Name" value={name} maxLength={200} disabled={busy} onChange={(e) => setName(e.target.value)} data-vd-field="name" />
           </Field>
+          <div className="vd-switch">
+            <label htmlFor="vd-show-name">Show name</label>
+            <Switch id="vd-show-name" checked={showName} disabled={busy} onChange={setShowName} />
+          </div>
           <Field label="Size">
             <div className="vd-either" role="radiogroup" aria-label="Size">
               <button role="radio" aria-checked={drawOut} disabled={busy} onClick={() => setDrawOut(true)} data-vd-how="draw">Draw on screen</button>
@@ -276,7 +281,7 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
               ))}
             </div>
           </Field>
-          {!drawOut && <GridPreview columns={grid.columns} rows={grid.rows} side={grid.key} texture={texture} />}
+          {!drawOut && <GridPreview columns={grid.columns} rows={grid.rows} side={grid.key} texture={texture} name={showName ? name.trim() || suggested : null} />}
         </>
       )}
       {step.at === 'tap' && (
@@ -428,18 +433,22 @@ function Background({ texture, label, chosen, disabled, onChoose }: { texture: s
 const PREVIEW = { width: 440, height: 84 };
 
 /** The deck the numbers make, on the background chosen, as large as there is room for; its real size under it. */
-function GridPreview({ columns, rows, side, texture }: { columns: number; rows: number; side: number; texture: string | null }) {
-  const { padding, radius, border } = FRAME_DEFAULTS;
+function GridPreview({ columns, rows, side, texture, name }: { columns: number; rows: number; side: number; texture: string | null; name: string | null }) {
+  const frame: Frame = frameOf(name === null ? undefined : { name: {} });
+  const { padding, radius, border } = frame;
   const area = gridArea(columns, rows, side);
-  const [width, height] = [area.width + 2 * padding, area.height + 2 * padding];
+  const [width, height] = [area.width + around(frame).width, area.height + around(frame).height];
   const scale = Math.min(1, PREVIEW.width / width, PREVIEW.height / height);
   const look = useTexture(texture, scale);
   return (
     <>
       <div className="vd-preview">
         <div className="vd-preview-deck" style={{ ...look, width: width * scale, height: height * scale, borderRadius: radius * scale, boxShadow: border ? `inset 0 0 0 1px ${border.color}` : undefined }} data-vd-preview={`${columns}x${rows}`}>
+          {name !== null && (
+            <em data-vd-preview-name="" style={{ left: (padding + STRIP.side) * scale, right: (padding + STRIP.side) * scale, top: padding * scale, height: STRIP.height * scale, fontSize: STRIP.text * scale, color: TONES[texture === textureRef('brushed-aluminium') ? 'dark' : 'light'] }}>{nameLetters(name)}</em>
+          )}
           {gridIn(columns, rows, area).controls.map((c) => (
-            <span key={c.id} style={{ left: (padding + c.x) * scale, top: (padding + c.y) * scale, width: c.w * scale, height: c.h * scale, borderRadius: c.w * scale * KEY_CORNER }} />
+            <span key={c.id} style={{ left: (padding + c.x) * scale, top: (padding + stripOf(frame) + c.y) * scale, width: c.w * scale, height: c.h * scale, borderRadius: c.w * scale * KEY_CORNER }} />
           ))}
         </div>
       </div>

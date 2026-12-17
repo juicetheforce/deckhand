@@ -57,37 +57,46 @@ console.log('resizing a grid');
 const keeps = keepsOf(grid(6, 2));
 check('a grid keeps its rows and its columns', keeps.columns === 6 && keeps.rows === 2 && keeps.key === 72 && same(areaFor(keeps, 72), { width: 482, height: 154 }), keeps);
 const middle = { x: 700, y: 500, w: 506, h: 178 };
-const right = (n) => resized(middle, { x: 1, y: 0 }, { x: middle.x + n, y: 0 }, keeps, 12, laptop.room);
+const right = (n) => resized(middle, { x: 1, y: 0 }, { x: middle.x + n, y: 0 }, keeps, frame, laptop.room);
 check('its right edge dragged out: larger square keys, the left and top where they were', right(800).w > 506 && right(800).x === middle.x && right(800).y === middle.y && right(800).w <= 800, right(800));
 check('…at any point its area is one the key gives exactly', [300, 420, 506, 611, 733, 900].every((n) => { const b = right(n); return Array.from({ length: 129 }, (_, i) => areaFor(keeps, 32 + i)).some((a) => a.width + 24 === b.w && a.height + 24 === b.h); }));
-check('its top left corner dragged: the bottom right stays', (() => { const b = resized(middle, { x: -1, y: -1 }, { x: 500, y: 400 }, keeps, 12, laptop.room); return b.x + b.w === middle.x + middle.w && b.y + b.h === middle.y + middle.h && b.w > middle.w; })());
-check('never smaller than a 32 px key, nor larger than 160', right(1).w === areaFor(keeps, KEY_SIDE.min).width + 24 && resized({ ...middle, x: 0, y: 0 }, { x: 1, y: 1 }, { x: 9999, y: 9999 }, keeps, 12, { w: 9999, h: 9999 }).w === areaFor(keeps, KEY_SIDE.max).width + 24);
-check('never past the room: the key stops at what fits', HANDLES.every((h) => { const b = resized(middle, h, { x: h.x < 0 ? -500 : 5000, y: h.y < 0 ? -500 : 5000 }, keeps, 12, laptop.room); return b.x >= 0 && b.y >= 0 && b.x + b.w <= laptop.room.w && b.y + b.h <= laptop.room.h; }));
+check('its top left corner dragged: the bottom right stays', (() => { const b = resized(middle, { x: -1, y: -1 }, { x: 500, y: 400 }, keeps, frame, laptop.room); return b.x + b.w === middle.x + middle.w && b.y + b.h === middle.y + middle.h && b.w > middle.w; })());
+check('never smaller than a 32 px key, nor larger than 160', right(1).w === areaFor(keeps, KEY_SIDE.min).width + 24 && resized({ ...middle, x: 0, y: 0 }, { x: 1, y: 1 }, { x: 9999, y: 9999 }, keeps, frame, { w: 9999, h: 9999 }).w === areaFor(keeps, KEY_SIDE.max).width + 24);
+check('never past the room: the key stops at what fits', HANDLES.every((h) => { const b = resized(middle, h, { x: h.x < 0 ? -500 : 5000, y: h.y < 0 ? -500 : 5000 }, keeps, frame, laptop.room); return b.x >= 0 && b.y >= 0 && b.x + b.w <= laptop.room.w && b.y + b.h <= laptop.room.h; }));
 
 {
   // A grid whose keys are under 32 already (written by hand, or from a touchscreen deck): 24 × 2 of 20, in a room 884 would not fit.
   const small = { size: { width: 24 * 20 + 23 * 3, height: 43 }, preset: 'custom', controls: Array.from({ length: 48 }, (_, i) => ({ id: `k${i + 1}`, x: (i % 24) * 23, y: Math.floor(i / 24) * 23, w: 20, h: 20 })) };
   const was = { x: 10, y: 10, w: 573, h: 67 };
   const room = { w: 800, h: 600 };
-  const every = [700, 2000, 583, 300].map((x) => resized(was, { x: 1, y: 1 }, { x, y: 77 }, keepsOf(small), 12, room));
+  const every = [700, 2000, 583, 300].map((x) => resized(was, { x: 1, y: 1 }, { x, y: 77 }, keepsOf(small), frame, room));
   check('a grid of smaller keys than that is never made too large for the room by a resize', every.every((b) => b.x + b.w <= room.w && b.y + b.h <= room.h), every);
   check('…is left its size by a handle not moved, grows, and is not made smaller still', every[2].w === 573 && every[1].w > 573 && every[3].w === 573, every);
-  const narrow = resized({ x: 0, y: 0, w: 300, h: 100 }, { x: 1, y: 0 }, { x: 320, y: 0 }, keepsOf(grid(12, 1)), 12, { w: 330, h: 600 });
+  const narrow = resized({ x: 0, y: 0, w: 300, h: 100 }, { x: 1, y: 0 }, { x: 320, y: 0 }, keepsOf(grid(12, 1)), frame, { w: 330, h: 600 });
   check('a screen too narrow for keys of 32: the largest that fit', narrow.w <= 330 && narrow.w > 290, narrow);
 }
 
 console.log('resizing a custom page');
-const free = resized(middle, { x: 1, y: 1 }, { x: 1300.4, y: 900 }, null, 12, laptop.room);
+const free = resized(middle, { x: 1, y: 1 }, { x: 1300.4, y: 900 }, null, frame, laptop.room);
 check('it goes where the handle goes, freely', same(free, { x: 700, y: 500, w: 600, h: 400 }), free);
-check('…its edge to the room\'s when near', resized(middle, { x: 0, y: 1 }, { x: 0, y: 1236 - 9 }, null, 12, laptop.room).h === 736);
-check('…never under one very small key', same(resized(middle, { x: 1, y: 1 }, { x: 0, y: 0 }, null, 12, laptop.room), { x: 700, y: 500, w: MIN_AREA + 24, h: MIN_AREA + 24 }));
+check('…its edge to the room\'s when near', resized(middle, { x: 0, y: 1 }, { x: 0, y: 1236 - 9 }, null, frame, laptop.room).h === 736);
+{
+  // Its name shown: a strip of the deck's own height, never of its page's.
+  const named = frameOf({ name: {} });
+  const tall = { ...middle, h: middle.h + 36 };
+  const grown = resized(tall, { x: 1, y: 1 }, { x: tall.x + 900, y: 0 }, keeps, named, laptop.room);
+  const plain = resized(middle, { x: 1, y: 1 }, { x: middle.x + 900, y: 0 }, keeps, frame, laptop.room);
+  check('with its name shown, a resize gives the same keys and the strip over them', grown.w === plain.w && grown.h === plain.h + 36, [grown, plain]);
+  check('…its place keeps the page\'s area, and gives the deck back', same(placeFrom(tall, named, laptop.room).size, placeFrom(middle, frame, laptop.room).size) && same(boxOf({ ...place, ...placeFrom(tall, named, laptop.room) }, named, laptop.room), tall));
+}
+check('…never under one very small key', same(resized(middle, { x: 1, y: 1 }, { x: 0, y: 0 }, null, frame, laptop.room), { x: 700, y: 500, w: MIN_AREA + 24, h: MIN_AREA + 24 }));
 
 console.log('a screen too small for it');
 const tiny = { w: 400, h: 300 };
-const less = shrunk({ w: 506, h: 178 }, keeps, 12, tiny);
+const less = shrunk({ w: 506, h: 178 }, keeps, frame, tiny);
 check('a grid is made to fit by its key, the largest that does', less.w <= 400 && [58, 57, 56, 55, 54].some((k) => same(areaFor(keeps, k), { width: less.w - 24, height: less.h - 24 }) && areaFor(keeps, k + 1).width + 24 > 400), less);
-check('a custom page by its proportions', (() => { const s = shrunk({ w: 824, h: 224 }, null, 12, tiny); return s.w <= 400 && s.h <= 300 && Math.abs((s.w - 24) / (s.h - 24) - 4) < 0.1; })());
-check('one that fits is left alone', same(shrunk({ w: 300, h: 178 }, keeps, 12, tiny), { w: 300, h: 178 }));
+check('a custom page by its proportions', (() => { const s = shrunk({ w: 824, h: 224 }, null, frame, tiny); return s.w <= 400 && s.h <= 300 && Math.abs((s.w - 24) / (s.h - 24) - 4) < 0.1; })());
+check('one that fits is left alone', same(shrunk({ w: 300, h: 178 }, keeps, frame, tiny), { w: 300, h: 178 }));
 
 console.log('a grid made again');
 for (const key of [32, 57, 89, 100, 133, 160]) {
@@ -156,7 +165,7 @@ console.log('the order they are listed in');
 console.log('drawn out');
 {
   const room = { w: 1920, h: 1050 };
-  const drawn = (x0, y0, x1, y1) => drawnOut({ x: x0, y: y0 }, { x: x1, y: y1 }, 12, room);
+  const drawn = (x0, y0, x1, y1) => drawnOut({ x: x0, y: y0 }, { x: x1, y: y1 }, frame, room);
   const box = (x, y, w, h) => ({ x, y, w, h });
   check('the rectangle between two points, whichever way it is drawn', [[200, 300, 700, 600], [700, 600, 200, 300], [700, 300, 200, 600]].every((p) => same(drawn(...p), box(200, 300, 500, 300))));
   check('near an edge, or past it, it ends there', same(drawn(10, 400, 1911, 900), box(0, 400, 1920, 500)) && same(drawn(500, 500, 4000, -300), box(500, 0, 1420, 500)) && same(drawn(13, 13, 500, 500), box(13, 13, 487, 487)));

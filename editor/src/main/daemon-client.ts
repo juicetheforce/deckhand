@@ -523,11 +523,17 @@ export interface NewDeckAsk {
   name: string;
   grid?: { columns: number; rows: number; key: number };
   texture?: string;
+  showName?: boolean;
 }
 
 /** Add a virtual deck… (`virtual.placeNew`): resolves with where the new deck was put, once Place is clicked on a screen. */
 export function placeNewDeck(socketPath: string, ask: NewDeckAsk, signal: AbortSignal): Promise<PlaceNewReply> {
   return byHand<PlaceNewReply>(socketPath, 'virtual.placeNew', { ...ask }, signal, 'Placing');
+}
+
+/** Every virtual deck that is on turned off (`virtual.power`), for the tray: on a connection of its own, as the editor may have no window and hold none. */
+export function turnOffVirtualDecks(socketPath: string): Promise<{ decks: string[] }> {
+  return byHand(socketPath, 'virtual.power', { on: false }, AbortSignal.timeout(5000), 'Turning off the virtual decks');
 }
 
 /**

@@ -21,12 +21,12 @@ import { IMPORT_LIMITS, MAX_KEPT_CONFIGS, type ExportResult, type ImportChoice, 
 import { deleteProfileKeepingACopy, removeDeckKeepingACopy, type DeleteDeps } from './profile-delete.js';
 import { deleteKeptConfig, keepConfigCopy, keptConfigPath, listKeptConfigs } from './kept-configs.js';
 import type { AppearancePatch, ApplyResult, ButtonLocation, Edit, IconChoice, SleepSettingsPatch } from '../shared/edits.js';
-import { systemFonts } from './fonts.js';
+import { deckSans, systemFonts } from './fonts.js';
 import { BUILTIN_FOLDER, BUILTIN_PREFIX, iconUrl, isPairIconField, type PairIconField } from '../shared/icons.js';
 import { LAYERS, type LayerName } from '../../../src/value-controls.js';
 import { cleanSettingsPatch, deckOptions, DEFAULT_SETTINGS, readSettings, type AppSettings, type DeckOption } from '../shared/settings.js';
 import { ConfigStore } from './config-store.js';
-import { DaemonClient, DaemonError, pairScreen, placeDecks, placeNewDeck, type NewDeckAsk } from './daemon-client.js';
+import { DaemonClient, DaemonError, pairScreen, placeDecks, placeNewDeck, turnOffVirtualDecks, type NewDeckAsk } from './daemon-client.js';
 import type { ScreenSize } from '../../../src/panel-presets.js';
 import type { Config, DeckDef, LayoutDef } from '../../../src/types.js';
 import { deckBox, frameOf } from '../../../src/deck-place.js';
@@ -1516,6 +1516,9 @@ async function finishCheck(rendererReport: unknown): Promise<void> {
   app.quit(); // goes through before-quit, so unsaved edits are flushed
 }
 
+/** What the page's `sans-serif` is: the deck's (fonts.ts); unset, the browser's own. */
+let sansSerif: string | null = null;
+
 function createWindow(): void {
   // Each time the editor opens: one look at GitHub's latest release, if allowed (updates.ts).
   void updates.check();
@@ -1543,6 +1546,7 @@ function createWindow(): void {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      ...(sansSerif ? { defaultFontFamily: { sansSerif } } : {}),
       // capturePage() fails here with "UnknownVizError", shown or offscreen;
       // offscreen rendering hands over frames through the
       // 'paint' event instead, which the screenshot check keeps.
@@ -1642,12 +1646,18 @@ app.whenReady().then(async () => {
     tray = createTray({
       iconPath: path.join(import.meta.dirname, '../icons/tray.png'),
       open: () => void launcher.open(),
+      // With the daemon not there, no deck is shown either: nothing to say but in the log.
+      decksOff: () => {
+        const path = socketPath();
+        if (path !== null) turnOffVirtualDecks(path).catch((err: Error) => console.error(`[tray] the virtual decks could not be turned off: ${err.message}`));
+      },
       quit: () => launcher.quit(),
     });
   }
   // The tray check counts the editors that start, to see a restart happen:
   // a relaunched editor is a new process the check did not spawn.
   if (CHECK === 'tray' && process.env.DECKHAND_CHECK_PID_FILE) appendFileSync(process.env.DECKHAND_CHECK_PID_FILE, `${process.pid}\n`);
+  sansSerif = await deckSans();
   await launcher.open();
   if (CHECK === 'tray') startTrayCheck();
 });

@@ -30,6 +30,7 @@
     "check:repair": "npm run build && node scripts/check-repair.mjs",
     "check:placing": "npm run build && node scripts/check-placing.mjs",
     "check:add-deck": "npm run build && node scripts/check-add-deck.mjs",
+    "check:frame": "npm run build && node scripts/check-frame.mjs",
     "check:layout": "npm run build && node scripts/check-layout.mjs",
     "check:background": "npm run build && node scripts/check-background.mjs",
     "check:values": "npm run build && node scripts/check-values.mjs",
