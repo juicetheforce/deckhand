@@ -1016,6 +1016,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     if (percent === this.brightness) return;
     const was = this.brightness;
     this.brightness = percent;
+    if (percent === 0) this.withdrawOffer(true);
     // A placed deck falling asleep or waking is drawn again: at 0 it keeps its shape, very dark, rather than going black.
     if (this.placed && (percent === 0 || was === 0)) {
       if (!this.awaitingPage) void this.drawPlaced();
@@ -1268,10 +1269,11 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
     return virtual;
   };
 
-  /** What a deck is called on its strip: its name, or its screen's, as the log and the editor call it. */
+  /** What a deck is called, in the log, the editor and on its strip: its name, else its screen's. */
+  const nameOf = (id: string, name: string | undefined, screen: Screen | null) => name ?? screen?.edid?.name ?? (screen ? `Virtual deck on ${screen.connector}` : id);
   const titleOf = (id: string, name: string | undefined, screen: Screen | null): Title => {
     const font = config()?.defaults?.labelFont;
-    return { text: name ?? screen?.edid?.name ?? id, ...(font ? { font } : {}) };
+    return { text: nameOf(id, name, screen), ...(font ? { font } : {}) };
   };
 
   /** Until a deck has been shown, or SHOWN_MS has passed: one that never is holds up no other. */
@@ -1425,7 +1427,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
               return null;
             }
             failedAt.delete(id);
-            const name = deck.name ?? screen.edid?.name ?? `Virtual deck on ${screen.connector}`;
+            const name = nameOf(id, deck.name, screen);
             const screenMm = { widthMm: screen.edid?.widthMm ?? 0, heightMm: screen.edid?.heightMm ?? 0 };
             const device = new PanelDevice(id, screen.connector, started.proc, name, started.ready, () => defaultPanelOf(config(), id), screenMm, (expected, code) => {
               if (open.get(id) === device) open.delete(id);

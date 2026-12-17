@@ -609,6 +609,14 @@ console.log('a right-click');
   at = (await frames()).length;
   await menu(middle);
   check('asleep: it wakes, with it shown', await until(async () => !decksAsleep.allActive() && (await images(at)).some((f) => f.w === 86)));
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(150);
+  await click(middle);
+  check('put to sleep with it shown: the next click wakes, as any does', decksAsleep.allActive() === false);
+  await sleep(200);
+  at = (await frames()).length;
+  await menu(middle);
+  await shownAt(at);
   // Pressed, and let go off it: a button is let go of that way.
   off = (await images(at)).find((f) => f.w === 86);
   const on = { x: off.x + 20, y: off.y + 18 };
