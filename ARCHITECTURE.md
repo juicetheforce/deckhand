@@ -262,8 +262,8 @@ driver, session, pages and hit test; what differs is below them.
   saying so, and the daemon does not try again: an ordinary Wayland window cannot
   be placed, and takes the keyboard.
 - **The stored size is the page's area.** The frame's padding, the border inside
-  it and the shadow around it are added, so changing the frame never touches a
-  page.
+  it, the strip with the deck's name and the shadow around it are added, so changing
+  the frame never touches a page.
 - **Everything is drawn by the daemon at the screen's real pixels.** The helper
   says how many pixels the deck's picture is at the screen's scaling
   (`wp_fractional_scale`); controls, labels, outlines and the frame are drawn at
@@ -272,7 +272,7 @@ driver, session, pages and hit test; what differs is below them.
   would not be: KWin rounds a surface to the screen's pixels, and one of 802.5
   given 803 was resampled, every key in it blurred.
 - **The frame and the page's background are one picture** (`src/deck-frame.ts`)
-  under the controls: shadow, the background inside the rounded outline, border.
+  under the controls: shadow, the background inside the rounded outline, border, name.
   The shadow is only outside the outline, so a see-through page shows the desktop
   and not a shadow.
 - **A page is shown whole, or not yet.** The page before stays until the next
@@ -362,6 +362,24 @@ another screen.
   own screen's when that comes back. KDE says which screen is
   its main one, over a protocol whose own text says no ordinary program may use
   it, so Deckhand does not.
+
+**A deck's name on it picks its own colour** (`src/name-strip.ts`), from the pixels of
+the background under its letters: light or dark, whichever stands out more, and a soft edge
+in the other where some of them are on the wrong side, or the page shows what is
+behind, which nobody can know. There is no colour to choose. The deck says which
+it took, in its status, so the editor draws the same without reading the
+picture again; until it has, the editor goes by the page's colour.
+
+**The way out of a placed deck is on the deck.** One may cover the whole of a
+computer's only screen, and nothing else there can be counted on then (checked
+with a real KDE Plasma panel and tray in a headless KWin): a deck above fullscreen
+apps is above the taskbar's menus, so a tray's opens under it; an auto-hidden
+taskbar comes up under it whatever its layer; there may be no taskbar; and the tray icon
+is the editor's, which may not be running. What covers the rest can always be
+clicked. So a right-click, which is never a key's, puts Turn off on it, drawn
+and answered by the daemon alone. It goes on a click elsewhere, which does nothing
+more, or after a few seconds: one-shot. The tray's menu turns off every virtual
+deck too, for when it can be reached.
 
 **A new deck is placed before it exists.** Add a virtual deck… runs the same overlays
 (`virtual.placeNew`, `src/drivers/new-deck.ts`), and what comes back is a place; the
@@ -840,6 +858,10 @@ is here so the test is not "fixed" instead.
 | `src/deck-place.ts`, `src/deck-frame.ts`, `panel/wayland.c`'s placed surface | **the size in the config is the page's area, and lengths become pixels by one rounding in both languages** (`pixels()`), so the deck's edge is at the same pixel for both; **the surface is always a whole number of pixels** (`whole_pixels`), or KWin stretches it and every key blurs; the shadow is only outside the outline, and cut at the screen's edge. Held by `smoke-placed` |
 | `src/drivers/virtual.ts`'s `drawPlaced` / `sendPlaced`, `DeckSession.renderPage()`'s `pageDrawn` | **a placed deck's page is sent whole**: nothing until its background and every key are drawn, then all of it between "hold" and "let go"; the canvas frame clears nothing. A page, a resize, a wake or a sleep that comes meanwhile starts it again, and the older one is dropped. Held by `smoke-placed`, frame by frame with the real helper |
 | `panel/panel.c`'s `update_clickable`, `dim_drawn`, `panel/wayland.c`'s pointer | **a placed deck takes clicks only where something is drawn inside its outline**, so a background at 0% lets them through and one at 1% does not; **it dims its own pixels and never its alpha**; **the pointer leaving is a lift**, as no button-up comes after a lock; only the left button is a touch, and a move is told only for a contact the daemon follows. Held by `smoke-placed` |
+| `src/deck-place.ts`'s `around()`, `src/name-strip.ts` | **what a frame adds to a page is worked out in one place**, the strip's height with it: the daemon, placing's rules, the editor's picture, the dialog's and Settings' sizes all ask it. A deck's height is never its page's and twice the padding. **The editor and the deck draw the strip from the same numbers**, and the letters' tone is the deck's to say. Held by `smoke-placed`, `smoke-placing-rules` and `check:frame` |
+| `editor/src/renderer/PlacedDeck.tsx`, `DeckGrid`'s `framed` | **a placed deck in the editor is the deck's own picture, at its own size**: compared pixel by pixel with what the helper is sent, for six frames. The background is drawn by the frame, under its padding too, never by the grid as well. **The Frame panel shows what is saved, never what is previewed**, as the background's does. A deck narrower than its whole header gets the compact one, decided from what the whole one would need, which is why what it leaves out is hidden and still measured; the Editing marker is not counted, or a click would change the header. Held by `check:frame` |
+| `PanelDevice`'s `offer`, `panel/wayland.c`'s right button | **Turn off is over every key, in every picture sent while it is shown**: a key redrawn meanwhile is combined with it. It is refused while the session is locked, as any touch is; a page change, a resize, being placed and closing put it away. It must never need the editor, a panel or a tray. Held by `smoke-placed`, with the real helper too |
+| `PanelDevice.draw()`'s `empty` | **an empty key that is hidden is sent clear, not left out**, so whatever was there is gone and clicks pass through it where the background is at 0%. Asleep, its shape is left out too, which is known only once the page's keys are drawn. Held by `smoke-placed` |
 | `src/drivers/placing.ts`, `PanelDevice`'s `sink` | **while decks are placed their helpers have no surface and are sent nothing**: their pictures go to the overlays, whole. Every end — Done, Esc, a lock, the one who asked gone, the screens changed, a deck out of the config — gives each its surface back or closes it, and quits every overlay; **the overlays go only once every deck's own surface has its page**. **The answer names only decks dragged or resized**: naming one whose screen is missing would take it from that screen. The daemon never writes a place. Held by `smoke-placing` and `check:placing` |
 | `src/drivers/placing.ts`'s `create`, `src/drivers/new-deck.ts`, `VirtualDriver.placeNew` | **a new deck is placed without touching one that is there, and nothing is made until Place**: every other end — Esc, Cancel, a lock, the one who asked gone, the screens changed — leaves nothing on any screen and answers `cancelled`. **The overlays of a grid that was placed go only once its deck's page is shown**, or after two seconds. Held by `smoke-placing` |
 | `editor/src/renderer/AddVirtualDeck.tsx`, the `addPlacedDeck` edit | **the dialog saves once, at its end, in one edit**, listed last so it is on top; closed while something is on its way, what comes back is dropped and the screens are given up. A layout with no controls is never saved, so Blank is a Medium grid on disk until its first control, as a new page's is. Held by `check:add-deck` |

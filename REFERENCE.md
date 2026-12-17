@@ -197,7 +197,7 @@ all**) and **Reset** (100%). A zoom you set stays as the window changes size,
 until Fit; at Fit, the view fits the window again as it changes. Leaving Edit
 layout goes back to the zoom from before it. Zoomed in, the canvas scrolls to
 every part of a deck. Closing the editor's window leaves it in the tray (a setting, on by
-default); quit it from the tray menu. Closing it changes nothing on the
+default); quit it from the tray menu, which can also turn off every virtual deck. Closing it changes nothing on the
 decks.
 
 **Several decks.** With two or more decks plugged in, the editor still opens
@@ -267,6 +267,31 @@ can draw, move, resize, Place and Cancel there; taking a grid to another screen 
 the mouse. Decks you already have are left alone meanwhile. The deck goes into the
 profile in use, on top of any it overlaps, and the editor shows it. Where the desktop
 can't place one (GNOME), Any screen says "Not on this desktop".
+
+**Its frame.** A deck placed on a screen is drawn in the editor as it is there, at its
+own size, with the space round its keys. **Frame**, the second icon in its top bar, opens
+what that looks like, for the deck, so the same on every page:
+
+- **Name**, and **Show name**: the name in capitals in a strip above the keys, in the
+  label font, with the Deckhand **Logo** beside it if you like, at the left or the
+  centre. The strip makes the deck taller; the keys keep their size. Its letters are light on a
+  dark background and dark on a light one, chosen for you, with a soft edge where the
+  background is both. Add a virtual deck… has Show name too.
+- **Border**: none, or a line, with its colour and thickness; **Corners**;
+  **Padding**, the space round the keys; and **Shadow**.
+- **Hide empty keys**: a key with nothing on it isn't drawn on the deck. The editor
+  still shows its place, dashed.
+- **Above fullscreen apps**: on unless you turn it off.
+
+What fills the frame is the page's background, as on any virtual deck. A deck narrower than
+its top bar has a shorter one: no size, and icons in place of words.
+
+**Turning one off from the deck itself.** Right-click anywhere on a deck placed on a
+screen: **Turn off** appears on it for a few seconds. It is there for a deck that covers the
+whole of your only screen. Such a deck is above your other windows, and, with
+Above fullscreen apps on, above the taskbar's menus and a taskbar that hides itself. The
+tray icon's menu has **Turn off virtual decks**, for all of them at once, for when you can
+reach it. Turn on, in Settings › Decks, brings each back.
 
 **Remove…** on a touchscreen deck takes the pairing only: its pages are kept for the
 same screen set up again. On a deck placed on a screen it takes the deck **and its
@@ -541,6 +566,7 @@ deckhand decks                      # connected decks: serial, model, keys
 deckhand profile Gaming             # switch every deck to a profile, by ID or name
 deckhand repaint                    # repaint all decks (or: deckhand repaint <serial>)
 deckhand virtual off <screen key>   # turn a virtual deck off, giving its screen and touchscreen to the desktop (on, toggle)
+deckhand virtual off                # turn every virtual deck off
 deckhand run --deck <serial> '{"type":"hotkey","keys":"ctrl+1"}'   # run an action without saving it
 deckhand sinks                      # audio outputs you can pick (* = current default)
 deckhand sources                    # audio inputs you can pick
@@ -757,14 +783,16 @@ never a screen's, so a screen can hold several, and it has no touchscreen:
       "screenName": "HP E243",                 // optional: to name it by while it is not connected
       "corner": "bottom-right",                // top-left, top-right, bottom-left or bottom-right
       "offset": { "x": 24, "y": 24 },          // in from that corner's two edges; a taskbar moves them in
-      "size": { "width": 482, "height": 154 }, // the page's area: the frame's padding is added to it
+      "size": { "width": 482, "height": 154 }, // the page's area: the frame's padding, and its name's strip, are added to it
       "aboveFullscreen": true                  // on unless false; best effort
     },
     "frame": {                                 // each optional; these are what you get without it
       "border": { "width": 1, "color": "#3a4066" }, // 1 to 8, inside the padding; null for none
       "radius": 16,                            // 0 to 48
       "padding": 12,                           // 0 to 48
-      "shadow": true
+      "shadow": true,
+      "hideEmpty": false,                      // true: a key with nothing on it is not drawn
+      "name": { "logo": true, "align": "left" } // the deck's name above its page; "left" or "center". Left out: not shown
     },
     "panel": { /* the deck's default panel, its size the place's */ }
   }
@@ -774,8 +802,8 @@ never a screen's, so a screen can hold several, and it has no touchscreen:
 Everything is in the screen's own units, whatever its scaling, and is drawn at
 the screen's real pixels, so it is as sharp at 125% as at 100%. A page whose
 `panel` has another size is scaled to fit the deck's area, centred. A left click
-is a touch, and so is each finger; the right and middle buttons do nothing, and a click never takes the
-keyboard from the window you are in. A click between the keys does nothing and
+is a touch, and so is each finger; a right click shows **Turn off** on the deck for a few
+seconds, and does nothing else; a click never takes the keyboard from the window you are in. A click between the keys does nothing and
 goes no further, **except where the page's background is at `"opacity": 0`**:
 there, and on the clear corners and the shadow, it reaches what is behind.
 Brightness dims the deck and nothing around it. Asleep, it stays as a dark
@@ -1381,14 +1409,14 @@ answered with the code `busy`.
 
 | cmd | args | does |
 | --- | --- | --- |
-| `status` | | active profile, every deck, the config's last reload, backups; a virtual deck's `touch`: `ready`, or why not (`not-paired`, `missing`, `opening`, `failed`, `locked`, `inactive`, `unknown`), and the connector it is shown on (`output`); `off: true` on a virtual deck turned off, `inUse: true` on a placed one whose screen another virtual deck fills; `previewingSound`, the clip `sound.preview` is playing |
+| `status` | | active profile, every deck, the config's last reload, backups; a virtual deck's `touch`: `ready`, or why not (`not-paired`, `missing`, `opening`, `failed`, `locked`, `inactive`, `unknown`), and the connector it is shown on (`output`); `off: true` on a virtual deck turned off, `inUse: true` on a placed one whose screen another virtual deck fills; `nameLook` on a placed one whose name is shown, light or dark letters (`tone`) and whether they have an edge; `previewingSound`, the clip `sound.preview` is playing |
 | `decks` | | connected decks: serial, model, geometry (each key's ID, place and size: grid cells on a Stream Deck, pixels of the canvas on a virtual deck), unsupported controls |
 | `screens` | | connected screens, each with its key, EDID details, native resolution, whether it is built in (`eDP`, `LVDS`, `DSI`) and the virtual deck on it if any; the touchscreens; and `canPlace`, whether this desktop can place a deck on a screen (null when it could not be asked) |
 | `virtual.place` | | Reposition…: lets the person put the placed decks that are on somewhere, on the screens themselves. Replies when Done is clicked, with `decks`: for each one moved or resized, in the order they were put down, its key (`deck`), its `output` and `place` as the config keeps them, and `onTop: true` when it now lies over a deck listed after it. The caller saves them, and the decks stay there for 10 seconds without. One left alone is not named. `cancelled` on Esc, a lock or a change of screens, and, with no reply to give, when the connection closes: they all go back. `not_found` when none is on, `busy` while they are being placed or a screen is paired, `unplaceable` where the desktop cannot |
-| `virtual.placeNew` | `output` (a connector), `name`, optional `grid` (`columns` 1–24, `rows` 1–12, `key` 32–160), optional `texture` (as a page's background has it) | Add a virtual deck…: lets the person put a deck that does not exist yet on that screen, drawn out, or as a grid, to be put on any. Replies when Place is clicked with its `output` and `place`, as the config is to have them, and its page's area in millimetres (`widthMm`, `heightMm`). Makes nothing: the caller does; a grid's picture stays up to 2 seconds for it. `cancelled` on Esc, Cancel, a lock, a change of screens or when the connection closes; `not_found` for a screen not there or in use; `busy` and `unplaceable` as `virtual.place` |
+| `virtual.placeNew` | `output` (a connector), `name`, optional `grid` (`columns` 1–24, `rows` 1–12, `key` 32–160), optional `texture` (as a page's background has it), optional `showName` (true: with its name on it) | Add a virtual deck…: lets the person put a deck that does not exist yet on that screen, drawn out, or as a grid, to be put on any. Replies when Place is clicked with its `output` and `place`, as the config is to have them, and its page's area in millimetres (`widthMm`, `heightMm`). Makes nothing: the caller does; a grid's picture stays up to 2 seconds for it. `cancelled` on Esc, Cancel, a lock, a change of screens or when the connection closes; `not_found` for a screen not there or in use; `busy` and `unplaceable` as `virtual.place` |
 | `virtual.pair` | `output` (a connector) | shows "Tap this screen" on that screen and waits up to 30 s for a tap — the touchscreens must already be readable, which the editor arranges; replies with the screen's key, the touchscreen tapped and the screen's size. Writes nothing. Cancelled if this connection closes |
 | `sound.preview` | `file`, optional `node`, `label`, `volume`; or `stop: true` | plays a clip once, as a Play sound key with those settings would — the editor's ▶ — replacing any clip it was playing; replies when it has started. `status` and the `state` event carry `previewingSound` while it plays |
-| `virtual.power` | `deck` (a screen key), optional `on` (true or false; absent: the other way) | turns a virtual deck on or off, as its key does; replies `{ deck, on }`. `not_found` for a screen that is not a virtual deck |
+| `virtual.power` | `deck` (its key under `decks`), optional `on` (true or false; absent: the other way) | turns a virtual deck on or off, as its key does; replies `{ deck, on }`. `not_found` for one that is not a virtual deck. With `on: false` and no `deck`, every one that is on; replies `{ decks }`, those it turned off |
 | `repaint` | `serial` (optional) | redraws one deck, or all |
 | `profile.switch` | `to` | switches every deck to a profile, by ID or name |
 | `action.run` | `serial`, `action`, optional `onRelease` and `holdMs` | runs an action as if pressed on that deck, without saving it |
@@ -1482,7 +1510,7 @@ cannot be placed, and the log has `this desktop cannot place a deck on a
 screen`.
 
 **A virtual deck shows nothing.** `deckhand status` says `turned off` if a
-Virtual deck on/off key (or Settings, or `deckhand virtual off`) turned it
+Virtual deck on/off key (or Settings, the tray, a right-click on the deck, or `deckhand virtual off`) turned it
 off — which lasts across restarts: turn it on again. `deckhand decks` lists it only while its
 screen is connected. The journal says whether its display helper started;
 virtual decks need a Wayland session.
@@ -1491,6 +1519,9 @@ virtual decks need a Wayland session.
 or on a deck placed there. They belong to the desktop then, which sends them
 where its own setting says: on KDE Plasma, **System Settings › Touchscreen ›
 Target display**. Unset, they may land on another screen.
+
+**A deck covers the whole screen, and everything else with it.** Right-click it, then
+**Turn off**. From a terminal, `deckhand virtual off`.
 
 **A Play sound key is silent.** The journal says why the press failed: the
 file not there, an output not present (compare `deckhand sinks`), or what
@@ -1604,7 +1635,7 @@ The checks:
 - `editor/`: `npm test`, and `npm run check:shared`, `check:bridge`,
   `check:live`, `check:hotkey`, `check:icons`, `check:panes`,
   `check:structure`, `check:navigate`, `check:bulk`, `check:forms`,
-  `check:tray`, `check:settings`, `check:virtual`, `check:repair`, `check:placing`, `check:add-deck`, `check:layout`, `check:background`, `check:appearance`, `check:values`, `check:value-art`, `check:titlebar`, `check:failures`,
+  `check:tray`, `check:settings`, `check:virtual`, `check:repair`, `check:placing`, `check:add-deck`, `check:frame`, `check:layout`, `check:background`, `check:appearance`, `check:values`, `check:value-art`, `check:titlebar`, `check:failures`,
   `check:backup`, `check:empty`, `check:one-deck`, `check:multi-deck`,
   `check:obs`, `check:vts`, `check:twitch`, `check:discord` — real
   Electron against a test harness for the control socket.

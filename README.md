@@ -112,7 +112,9 @@ With one deck, the editor is just that deck:
 **On any screen**, a virtual deck is a panel you put where you like and press with the
 mouse: **Settings › Decks › Add a virtual deck…**, then draw it on the screen or set its
 rows, columns and key size. It floats over your windows without taking the keyboard from
-them. Add as many as you want, and move them with **Reposition…**. It needs a desktop that
+them. Add as many as you want, and move them with **Reposition…**. Each can have its own
+**frame**: a border, rounded corners, a shadow, its name along the top. One in the way goes
+with a right-click on it, **Turn off**. It needs a desktop that
 can place one: KDE Plasma and most others on Wayland, not GNOME yet.
 
 **A touchscreen can be a deck too**: a small touch monitor beside your keyboard,
