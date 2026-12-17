@@ -33,7 +33,7 @@
     }
   },
   "allowScripts": {
-    "@julusian/jpeg-turbo@3.0.1": true,
+    "@julusian/jpeg-turbo@3.1.0": true,
     "node-hid@3.4.0": true,
     "usocket": false
   }
