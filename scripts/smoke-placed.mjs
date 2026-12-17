@@ -626,7 +626,7 @@ console.log('a right-click');
   check('at the deck\'s corner, it is whole on the deck', off.x + off.w === 29 + 506 && off.y + off.h === 17 + 178, [off.x, off.y]);
   at = (await frames()).length;
   check('it goes by itself', await until(async () => (await images(at)).some((f) => f.w === 86), 2000));
-  // One moved by a second right-click while the helper is busy with another picture: its first place is drawn without it all the same.
+  // Moved by two more right-clicks while the helper is busy with another picture: the places it was are drawn without it all the same.
   await session.goToPage('one');
   await sleep(200);
   {
@@ -637,12 +637,13 @@ console.log('a right-click');
     void session.setPreview('k9', { background: '#00c000' });
     await sleep(60);
     await device.offerOff(middle.x, middle.y);
+    await device.offerOff(middle.x + 100, middle.y + 30);
     await device.offerOff(middle.x + 200, middle.y + 60);
     await sleep(60);
     process.kill(pid, 'SIGCONT');
     await sleep(250);
     const here = (await images(at)).filter((f) => f.w === 86).map((f) => [f.x, f.y]);
-    check('moved while another picture was on its way: gone from its first place', here.some(([x, y]) => x === middle.x + 2 && y === middle.y + 2) && here.some(([x, y]) => x === middle.x + 202 && y === middle.y + 62), here);
+    check('moved while another picture was on its way: gone from everywhere it was', [0, 1, 2].every((i) => here.some(([x, y]) => x === middle.x + 2 + 100 * i && y === middle.y + 2 + 30 * i)), here);
     await click(point(0, 0));
     await session.clearPreview('k9').catch(() => {});
   }
