@@ -175,6 +175,8 @@ void platform_on_overlay(void (*entered)(int dimmed, double x, double y), void (
 }
 static void (*wheel_fn)(double x, double y, int notches);
 void platform_on_wheel(void (*fn)(double x, double y, int notches)) { wheel_fn = fn; }
+static void (*menu_fn)(double x, double y);
+void platform_on_menu(void (*fn)(double x, double y)) { menu_fn = fn; }
 
 static struct panel_place place;
 /* The room other panels leave on the output, in its own units (measure()); 0 until measured. */
@@ -261,9 +263,12 @@ static void pointer_motion(void *data, struct wl_pointer *p, uint32_t time, wl_f
   pointer_y = wl_fixed_to_double(y);
   pointer_moved = pointer_down;
 }
-#define LEFT_BUTTON 0x110 /* BTN_LEFT */
+#define LEFT_BUTTON 0x110  /* BTN_LEFT */
+#define RIGHT_BUTTON 0x111 /* BTN_RIGHT */
 static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state) {
   (void)data; (void)p; (void)serial; (void)time;
+  if (button == RIGHT_BUTTON && state && menu_fn && place.on && !place.overlay && pointer_here && logical_w > 0 && logical_h > 0)
+    menu_fn(pointer_x * canvas_w / logical_w, pointer_y * canvas_h / logical_h);
   if (button != LEFT_BUTTON) return;
   if (!state) { lift_pointer(); return; }
   if (pointer_down || !pointer_here) return;

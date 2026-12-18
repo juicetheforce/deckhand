@@ -193,6 +193,14 @@ export interface FrameDef {
   /** Between its edge and the page. */
   padding?: number;
   shadow?: boolean;
+  /** Leave a key with nothing on it undrawn. Off unless set. */
+  hideEmpty?: boolean;
+  /**
+   * Its name (DeckDef.name) in a strip above the page, which adds to its
+   * height: the Deckhand logo beside it when `logo`, at the left unless
+   * `align` says "center". Absent: not shown.
+   */
+  name?: { logo?: boolean; align?: 'left' | 'center' };
 }
 
 /** A touchscreen, as a pairing remembers it (src/touchscreens.ts): its serial when it has one, else its IDs and the port it hangs from. */

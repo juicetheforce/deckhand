@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import { fontFamily } from './config-common.js';
+import { STRIP } from './name-strip.js';
 
 export { fontFamily };
 
@@ -37,6 +38,14 @@ export function labelStyle(fontSize: number, color: string, font?: string): stri
     }`;
 }
 
+/** The style of a deck's name on its strip (name-strip.ts): bold, its letters a little apart, no outline. */
+export function nameStyle(fontSize: number, color: string, font?: string): string {
+  return `.lbl { font-family: ${fontFamily(font)}; font-size: ${fontSize}px; font-weight: ${STRIP.weight}; letter-spacing: ${fontSize * STRIP.spacing}px; fill: ${color}; }`;
+}
+
+/** What a text is drawn in: a key's label, or a deck's name. */
+export type TextStyle = typeof labelStyle;
+
 export function escapeXml(s: string): string {
   return s
     .replace(/&/g, '&amp;')
@@ -56,9 +65,9 @@ const MAX_WIDTHS = 1024;
 let measureCount = 0;
 
 /** The drawn width of one line, in pixels, including its outline. 0 for a line with no ink. */
-export async function measureLine(text: string, fontSize: number, font?: string): Promise<number> {
+export async function measureLine(text: string, fontSize: number, font?: string, style: TextStyle = labelStyle): Promise<number> {
   // Keyed by font too: a font change measures again rather than reusing another face's widths.
-  const key = `${font ?? ''}|${fontSize}|${text}`;
+  const key = `${style === labelStyle ? '' : 'name|'}${font ?? ''}|${fontSize}|${text}`;
   const hit = widths.get(key);
   if (hit !== undefined) return hit;
 
@@ -66,9 +75,9 @@ export async function measureLine(text: string, fontSize: number, font?: string)
   // Wide enough for any glyph at this size, so nothing is clipped before the trim.
   const pad = fontSize;
   const width = Math.ceil(Array.from(text).length * fontSize * 1.5) + pad * 2;
-  const height = fontSize * 2;
+  const height = Math.ceil(fontSize * 2);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
-  <style>${labelStyle(fontSize, '#fff', font)}</style>
+  <style>${style(fontSize, '#fff', font)}</style>
   <text x="${pad}" y="${Math.round(fontSize * 1.4)}" class="lbl">${escapeXml(text)}</text>
 </svg>`;
 
@@ -113,19 +122,19 @@ function cut(chars: string[], n: number): string {
  * character at a time. About two measurements on a real title, against five
  * or six for a binary search.
  */
-export async function fitLine(text: string, fontSize: number, keySize: number, font?: string): Promise<string> {
+export async function fitLine(text: string, fontSize: number, keySize: number, font?: string, style: TextStyle = labelStyle): Promise<string> {
   const room = keySize - SIDE_MARGIN * 2;
-  const full = await measureLine(text, fontSize, font);
+  const full = await measureLine(text, fontSize, font, style);
   if (full <= room) return text;
 
   // Code points, so a cut never splits a surrogate pair. No check holds this:
   // a split pair draws as U+FFFD, wider than the room it would have to fit, so
   // measuring rejects it anyway (tried at every key width from 30 to 200 px).
   const chars = Array.from(text);
-  const fits = async (n: number) => (await measureLine(cut(chars, n), fontSize, font)) <= room;
+  const fits = async (n: number) => (await measureLine(cut(chars, n), fontSize, font, style)) <= room;
 
   // The ellipsis's own width is measured once per font for the life of the process.
-  const ellipsis = await measureLine(ELLIPSIS, fontSize, font);
+  const ellipsis = await measureLine(ELLIPSIS, fontSize, font, style);
   const estimate = Math.floor((chars.length * (room - ellipsis)) / full);
   let n = Math.min(chars.length - 1, Math.max(1, estimate));
   if (await fits(n)) {

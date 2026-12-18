@@ -31,6 +31,14 @@ export function familiesFrom(fcList: string): string[] {
   return [...names.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
 }
 
+/**
+ * The font the deck draws `sans-serif` in, so the editor's grid can too: its
+ * browser has a default of its own for that name. Asked once, as the editor starts.
+ */
+export async function deckSans(): Promise<string | null> {
+  return (await run('fc-match', ['sans-serif', '--format=%{family[0]}']))?.trim() || null;
+}
+
 export async function systemFonts(): Promise<SystemFonts> {
   const [list, match] = await Promise.all([run('fc-list', [':', 'family']), run('fc-match', ['sans-serif', '--format=%{family[0]}'])]);
   return {

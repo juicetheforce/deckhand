@@ -117,6 +117,7 @@
  *   {"ev":"touch","contact":…,"edge":"move","x":…,"y":…}  a followed contact
  *        moved, in canvas units: at most once per frame of the touchscreen
  *   {"ev":"touch","contact":…,"edge":"up"}
+ *   {"ev":"menu","x":…,"y":…}  a placed deck: the right button pressed on it
  *   {"ev":"wheel","x":…,"y":…,"notches":…}  a placed deck: the wheel turned over
  *        it, up above 0, in canvas units
  *   --overlay: "ready" also has "screen":[x,y,w,h], the screen on the desktop,
@@ -664,6 +665,11 @@ static void say_wheel(double px, double py, int notches) {
   snprintf(line, sizeof line, "{\"ev\":\"wheel\",\"x\":%.1f,\"y\":%.1f,\"notches\":%d}", (px - origin_x) / scale, (py - origin_y) / scale, notches);
   emit(line);
 }
+static void say_menu(double px, double py) {
+  char line[100];
+  snprintf(line, sizeof line, "{\"ev\":\"menu\",\"x\":%.1f,\"y\":%.1f}", (px - origin_x) / scale, (py - origin_y) / scale);
+  emit(line);
+}
 static void say_entered(int dimmed, double x, double y) {
   char line[120];
   snprintf(line, sizeof line, "{\"ev\":\"enter\",\"dimmed\":%s,\"x\":%.2f,\"y\":%.2f}", dimmed ? "true" : "false", x, y);
@@ -1037,6 +1043,7 @@ int main(int argc, char **argv) {
   if (place.on && place.overlay) { fprintf(stderr, "--place and --overlay are two things\n"); return 2; }
   platform_on_contact(say_contact);
   platform_on_wheel(say_wheel);
+  platform_on_menu(say_menu);
   platform_on_overlay(say_entered, say_esc);
   int code = platform_open(output, &place, &out, err, sizeof err);
   if (code == 6) emit("{\"ev\":\"unplaceable\"}");

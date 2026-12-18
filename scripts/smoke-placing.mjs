@@ -755,6 +755,21 @@ check('larger than its screen: the largest keys that fit, still in its corner', 
 await pressNew(run, 'Cancel', 'Virtual-0');
 check('…Cancel', run.over.code === 'cancelled', run.over);
 
+console.log('…with its name shown');
+run = await beginNew({ output: 'Virtual-0', grid: GRID, showName: true });
+seen = deckOn(await last(run.from, 'Virtual-0'), 1.25);
+check('a grid: its keys as large, the deck a strip taller, and up from its corner', same(seen, { ...HOME, y: HOME.y - 36, h: HOME.h + 36 }), seen);
+await pressNew(run, 'Place', 'Virtual-0');
+check('…its page is its keys alone', same(run.over.ok?.place.size, { width: 482, height: 154 }), run.over);
+await sleep(300);
+await overlaysGone(run.from);
+run = await beginNew({ showName: true });
+await down('Virtual-1', 400, 150);
+await move('Virtual-1', 1000, 450);
+await up('Virtual-1');
+await pressNew(run, 'Place');
+check('drawn out: the strip is part of what was drawn', same(run.over.ok?.place.size, { width: 576, height: 300 - 24 - 36 }), run.over);
+
 console.log('…given up');
 for (const [name, how, then] of [
   ['Esc', () => tell('Virtual-1', { ev: 'esc' })],

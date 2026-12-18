@@ -33,6 +33,7 @@ await fs.mkdir(configDir);
 process.env.DECKHAND_CONFIG_DIR = configDir;
 process.env.DECKHAND_INPUT_BIN = path.join(repoRoot, 'scripts/test/fake-input-helper.mjs');
 const { FakeDeck, startDaemon, reloadLikeTheDaemon, sleep } = await import(pathToFileURL(path.join(repoRoot, 'scripts/test/control-harness.mjs')).href);
+const virtualPower = await import(pathToFileURL(path.join(repoRoot, 'dist/services/virtual-power.js')).href);
 const electronPath = (await import('electron')).default;
 
 let failures = 0;
@@ -158,6 +159,17 @@ results.menuOpenReopens = await until(async () => {
   return s.windowOpen && s.storeOpen;
 });
 
+// Turn off virtual decks, with no window open and nothing held: every one that is on is off at the daemon.
+editor.send('close');
+await until(async () => !(await stateOf(editor)).holding);
+const asked = [];
+virtualPower.setKnownDecks(() => new Set(['deck-a', 'deck-b']));
+virtualPower.subscribe((deck) => asked.push(deck));
+editor.send('menu Turn off virtual decks');
+results.decksOff = await until(() => asked.length === 2);
+results.decksOffWindow = (await stateOf(editor)).windowOpen;
+results.decksOffLeft = await until(() => connections() === 0);
+
 // The menu's Quit ends it.
 editor.send('menu Quit Deckhand');
 results.quitExited = await until(() => editor.exited !== null);
@@ -247,7 +259,7 @@ await until(() => connections() === 0);
 check('the editor starts with a tray icon, a window, config.json open and the daemon connected', () => {
   assert.ok(results.ready, `no ready report\nstderr:\n${editor.stderr}`);
   assert.equal(results.ready.trayAlive, true);
-  assert.deepEqual(results.ready.menu, ['Open Deckhand', 'Quit Deckhand']);
+  assert.deepEqual(results.ready.menu, ['Open Deckhand', 'Turn off virtual decks', 'Quit Deckhand']);
   assert.equal(results.ready.windowOpen, true);
   assert.equal(results.ready.storeOpen, true);
   assert.equal(results.connectedAtStart, true, 'the harness daemon never saw the editor connect');
@@ -279,6 +291,7 @@ check('after closing, a tray click reopens the editor and reconnects', () => {
   assert.equal(results.clickReconnects, true);
 });
 check("after closing, the menu's Open reopens the editor", () => assert.equal(results.menuOpenReopens, true));
+check('Turn off virtual decks: every one that is on, with no window opened and no connection left', () => assert.deepEqual([results.decksOff, results.decksOffWindow, results.decksOffLeft], [true, false, true]));
 check("the menu's Quit exits cleanly and closes the socket", () => {
   assert.equal(results.quitExited, true);
   assert.equal(results.quitExitCode, 0);

@@ -127,6 +127,19 @@ export async function drawHint(scale: number): Promise<Panel> {
   return { picture: await panel(width, 31, scale, inside), width, height: 31, room: PANEL.room };
 }
 
+/** Turn off, shown on a deck by a right-click (src/drivers/virtual.ts): smaller than it is on a deck too small for it. */
+export function offButton(scale: number, most: { width: number; height: number }): Promise<Drawn> {
+  const [width, height] = [86, 36];
+  const s = scale * Math.min(1, most.width / width, most.height / height);
+  return drawn(
+    width,
+    height,
+    s,
+    `<rect x="0.75" y="0.75" width="${width - 1.5}" height="${height - 1.5}" rx="10" fill="#16192c" stroke="#8f9cf0" stroke-width="1.5"/>` +
+      `<text x="${width / 2}" y="22.5" text-anchor="middle" font-family="sans-serif" font-weight="600" font-size="13" fill="#eef0fa">Turn off</text>`,
+  );
+}
+
 /** A new deck's own bar, beside it: what it is, Cancel and Place. */
 export interface NewBar extends Panel {
   cancel: Button;

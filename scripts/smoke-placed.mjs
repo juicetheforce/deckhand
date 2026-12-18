@@ -15,6 +15,12 @@
  * - the wheel over a slider or dial: its own step a notch, 5 unless set, held to
  *   the range; not on a key, nor while it is dragged, locked or asleep; and a
  *   drag never goes by the step;
+ * - its name in a strip over the page, its letters light or dark by what is under
+ *   them, said in its state and drawn again when the name, the font or the
+ *   background changes; a key with nothing on it left undrawn when asked, asleep too;
+ * - a right-click shows Turn off on it, over its keys, whole on the deck: pressed,
+ *   the deck is off; a click anywhere else, a few seconds, a page change or a lock
+ *   puts it away, and what was under it is as it was; locked, it is not shown;
  * - moved and resized in the config while shown, by the same helper; a move to
  *   another screen; its screen gone and back; a desktop that cannot place one
  *   is said once and not asked again.
@@ -23,7 +29,7 @@
  * without kwin_wayland or the helper's build), pressed with KWin's own fake
  * mouse and finger (scripts/test/fake-pointer.mjs):
  * - it is drawn at 1.25 pixels a unit; a click and a tap reach the key under
- *   them, the right and middle buttons nothing; a click outside the rounded
+ *   them, the right and middle buttons nothing but Turn off, which a click turns the deck off by; a click outside the rounded
  *   outline, on the shadow, or on a background at 0% never reaches the deck; one
  *   on a background at 5% does, and on nothing but the deck;
  * - fingers, by the desktop's own touch: a hold, two at once, one on a slider; one
@@ -90,6 +96,7 @@ Object.assign(process.env, {
   DECKHAND_UDEV_DATA_DIR: sysfs.udev,
   DECKHAND_DEV_INPUT_DIR: sysfs.dev,
   DECKHAND_STATE_DIR: path.join(TMP, 'state'),
+  DECKHAND_OFFER_MS: '700',
   DECKHAND_CONFIG_DIR: path.join(TMP, 'config'),
   DECKHAND_INPUT_BIN: path.join(REPO, 'scripts/test/fake-input-helper.mjs'),
   FAKE_INPUT_LOG: INPUT_LOG,
@@ -108,7 +115,7 @@ const logind = await startFakeLogind(process.env.DBUS_SYSTEM_BUS_ADDRESS);
 
 const load = (file) => import(path.join(REPO, 'dist', file));
 const { validateConfig } = await load('config.js');
-const { deckBox, frameOf, pixels, placedGeometry, placeText } = await load('deck-place.js');
+const { deckBox, frameDef, frameOf, pixels, placedGeometry, placeText } = await load('deck-place.js');
 const { geometryOfPanel } = await load('geometry.js');
 const { remakeGrid } = await load('placing.js');
 const { createVirtualDriver } = await load('drivers/virtual.js');
@@ -141,6 +148,11 @@ const pages = {
     panel: { size: PLACE.size, preset: 'free', controls: [{ id: 's', x: 0, y: 0, w: 60, h: 154, kind: 'slider' }, { id: 'd', x: 100, y: 0, w: 150, h: 150, kind: 'dial' }, { id: 'b', x: 300, y: 0, w: 60, h: 60 }, { id: 'none', x: 400, y: 0, w: 60, h: 150, kind: 'slider' }] },
     buttons: { s: { action: { type: 'brightness' } }, d: { step: 12, action: { type: 'brightness' } }, b: { action: { type: 'brightness', delta: -10 } } },
   },
+  // Nothing on "over", which lies over a key and half of a slider.
+  under: {
+    panel: { size: PLACE.size, preset: 'free', controls: [{ id: 'key', x: 0, y: 0, w: 72, h: 72 }, { id: 's', x: 100, y: 0, w: 60, h: 154, kind: 'slider' }, { id: 'over', x: 0, y: 0, w: 170, h: 72 }] },
+    buttons: { key: { background: '#c00000', action: { type: 'hotkey', keys: 'a' } }, s: { action: { type: 'brightness' } } },
+  },
   label: { panel: grid(6, 2), buttons: { k1: { label: 'H', background: '#000000' } } },
 };
 const configOf = (virtual = {}, more = {}) => ({
@@ -172,6 +184,9 @@ for (const [what, virtual, says] of [
   ['a border 9 wide', { frame: { border: { width: 9, color: '#2b3050' } } }, /frame\.border/],
   ['corners of 49', { frame: { radius: 49 } }, /frame\.radius/],
   ['padding of 49', { frame: { padding: 49 } }, /frame\.padding/],
+  ['a name at the right', { frame: { name: { align: 'right' } } }, /frame\.name/],
+  ['a name that is a word', { frame: { name: 'Bar' } }, /frame\.name/],
+  ['half hidden keys', { frame: { hideEmpty: 'some' } }, /frame\.hideEmpty/],
 ]) {
   const said = refused(configOf(virtual));
   check(`refused: ${what}`, said !== null && says.test(said), said);
@@ -194,6 +209,11 @@ check('a 6 × 2 grid of 72 px keys is 506 × 178 outside, as the boards have it'
 check('the frame never touches the page: a wider one leaves its area alone', deckBox(PLACE, frameOf({ padding: 16 })).width === 514);
 check('the place as the helper takes it', placeText(PLACE, frame) === 'bottom-right,24,24,506,178,29,17,29,41,16,1', placeText(PLACE, frame));
 check('…not above fullscreen apps, no shadow', placeText({ ...PLACE, aboveFullscreen: false }, frameOf({ shadow: false })).endsWith('0,0,0,0,16,0'));
+{
+  const every = { border: { width: 5, color: '#2b3050' }, radius: 26, padding: 16, shadow: false, hideEmpty: true, name: { logo: true, align: 'center' } };
+  check('its name adds 36 above the page, and nothing to its width', JSON.stringify([deckBox(PLACE, frameOf({ name: {} })).width, deckBox(PLACE, frameOf({ name: {} })).height]) === '[506,214]');
+  check('a frame is kept as what is not a deck\'s anyway, and read back the same', frameDef(frame) === undefined && JSON.stringify(frameDef(frameOf(every))) === JSON.stringify(every) && JSON.stringify([frameDef(frameOf({ name: {} })), frameDef(frameOf({ border: null }))]) === '[{"name":{}},{"border":null}]' && refused(configOf({ frame: every })) === null);
+}
 check('lengths are rounded as the helper rounds them, halves up', pixels(29, 1.5) === 44 && pixels(12, 145 / 120) === 15 && pixels(506, 1.25) === 633);
 {
   const at = (panel, scale) => placedGeometry(geometryOfPanel(panel, 'D'), PLACE, frame, { width: pixels(564, scale), height: pixels(236, scale), scale });
@@ -417,7 +437,6 @@ console.log('the wheel');
   await sleep(200);
 }
 
-console.log('moved, resized, its frame changed, while shown');
 const edit = async (virtual) => {
   config = validateConfig(configOf(virtual));
   await session.reconfigure(config.decks[KEY], config.profiles.p.layouts[KEY], {}, true);
@@ -427,6 +446,279 @@ const edit = async (virtual) => {
   return { at, listed };
 };
 const starts = async () => (await frames()).filter((f) => f.type === 'start').length;
+
+console.log('its name');
+const { nameLook, nameLookOf, STRIP, TONES } = await load('name-strip.js');
+const { LOGO_SMALL } = await load('logo.js');
+check('the logo is the app\'s own small one', (await fs.readFile(path.join(REPO, 'assets/logo/deckhand-small.svg'), 'utf8')).includes(LOGO_SMALL));
+check('light letters on black and on a dark photo, dark ones on white and on aluminium\'s grey', ['#000000', '#1d2a4a', '#4a4a4a'].every((c) => nameLookOf(c, 100).tone === 'light') && ['#ffffff', '#a8aab0', '#ffd60a'].every((c) => nameLookOf(c, 100).tone === 'dark'));
+check('…an edge only where it is mixed, or shows what is behind', !nameLookOf('#000000', 100).edge && nameLookOf('#000000', 40).edge && nameLookOf('#000000', 0).tone === 'light' && nameLook(Buffer.concat([Buffer.alloc(400, 255), Buffer.from(Array(40).fill([0, 0, 0, 255]).flat())])).edge);
+/** The letters' colours found in a deck's picture, in its strip: how many pixels of each, and where they begin and end. */
+const letters = (g, tone, scale = 1) => {
+  const n = parseInt(TONES[tone].slice(1), 16);
+  const want = [n >> 16, (n >> 8) & 255, n & 255];
+  const px = Buffer.from(g.rgba, 'base64');
+  let count = 0;
+  let [from, to] = [Infinity, -1];
+  for (let y = Math.round((17 + 12) * scale); y < Math.round((17 + 12 + STRIP.height) * scale); y++)
+    for (let x = Math.round(29 * scale); x < g.w - Math.round(29 * scale); x++) {
+      const o = (y * g.w + x) * 4;
+      if (want.some((v, i) => Math.abs(px[o + i] - v) > 6)) continue;
+      count++;
+      from = Math.min(from, x);
+      to = Math.max(to, x);
+    }
+  return { count, from, to };
+};
+const groundAfter = async (at) => {
+  await whole(at);
+  await sleep(120);
+  return (await frames()).slice(at).filter((f) => f.type === 'G').at(-1);
+};
+let name = '';
+/** The deck's frame, its name and the label font changed in the config, as a reload brings them. */
+const reframe = async (frame, { deck = 'Media bar', font, buttons } = {}) => {
+  name = deck;
+  config = validateConfig(configOf({ frame }, font ? { defaults: { labelFont: font } } : {}));
+  config.decks[KEY].name = deck;
+  if (buttons) config.profiles.p.layouts[KEY].pages.one.buttons = buttons;
+  await session.reconfigure(config.decks[KEY], config.profiles.p.layouts[KEY], {}, true);
+  await sleep(150);
+  const at = (await frames()).length;
+  await driver.list();
+  return at;
+};
+{
+  const said = states;
+  let at = await reframe({ name: {} });
+  let g = await groundAfter(at);
+  const first = (await frames()).slice(at).find((f) => f.type === 'I');
+  check('shown: the deck 36 taller, its keys the same size, 36 lower', g.h === 236 + 36 && g.w === 564 && first.w === 72 && first.y === 17 + 12 + 36, [g.w, g.h, first.y]);
+  let seen = letters(g, 'light');
+  check('…its letters light, at the left', seen.count > 100 && seen.from >= 29 + 16 && seen.from < 29 + 20 && seen.to < 29 + 140, seen);
+  check('…which its state says, and tells', JSON.stringify(session.nameLook()) === '{"tone":"light","edge":false}' && states > said, [session.nameLook(), states - said]);
+  const media = seen;
+  at = await reframe({ name: { align: 'center' } });
+  seen = letters(await groundAfter(at), 'light');
+  check('…in the middle', Math.abs((seen.from + seen.to) / 2 - 282) <= 2, seen);
+  at = await reframe({ name: { logo: true } });
+  g = await groundAfter(at);
+  seen = letters(g, 'light');
+  check('…and after the logo', seen.from >= media.from + 30 && seen.from <= media.from + 32 && pixelOf(g, 29 + 12 + 4 + 12, 17 + 12 + 2).join() === '26,30,56,255', [seen, pixelOf(g, 57, 31)]);
+  at = await reframe({ name: {} }, { deck: 'A name that is far too long for a deck of this size, and then some more of it' });
+  seen = letters(await groundAfter(at), 'light');
+  check('a name too long for it is cut, inside the deck', seen.to <= 29 + 506 - 16 && seen.to > 29 + 400, seen);
+  at = await reframe({ name: {} }, { deck: 'Media bar', font: 'monospace' });
+  seen = letters(await groundAfter(at), 'light');
+  check('in the label font', seen.count > 0 && seen.count !== media.count, [seen, media]);
+  await session.goToPage('faint');
+  await sleep(200);
+  check('on a page that shows what is behind: an edge round them', session.nameLook()?.edge === true, session.nameLook());
+  // The look is the background's, drawn after the page change was told: told again once it is known.
+  await session.goToPage('one');
+  await sleep(200);
+  process.env.DECKHAND_TEST_GROUND_DELAY = '564x272:250';
+  const going = session.goToPage('clear');
+  await sleep(150);
+  const before = states;
+  const was = session.nameLook()?.edge;
+  await going;
+  await sleep(400);
+  delete process.env.DECKHAND_TEST_GROUND_DELAY;
+  check('told again when it changes', was === false && session.nameLook()?.edge === true && states > before, [was, session.nameLook(), states - before]);
+  await session.goToPage('one');
+  await sleep(200);
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(200);
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(200);
+  await session.goToPage('clear');
+  await sleep(200);
+  await session.goToPage('one');
+  await sleep(200);
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(200);
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(200);
+  check('known still after a sleep, whose picture is not drawn again', session.nameLook()?.tone === 'light', session.nameLook());
+  at = await reframe({});
+  await groundAfter(at);
+  check('not shown: as it was, and nothing said of it', session.nameLook() === undefined);
+  at = await reframe({}, { deck: 'Other' });
+  await sleep(200);
+  check('a name nobody sees changed: nothing drawn for it', !(await frames()).slice(at).some((f) => f.type === 'G'), shape((await frames()).slice(at)));
+}
+
+console.log('empty keys hidden');
+{
+  const clear = (list) => list.filter((f) => f.type === 'I').map((f) => Buffer.from(f.rgba, 'base64').every((v) => v === 0));
+  let at = await reframe({ hideEmpty: true });
+  await whole(at);
+  await sleep(150);
+  let keys = clear((await frames()).slice(at));
+  check('the two with something on them are drawn, the ten others clear', keys.length === 12 && keys.slice(0, 2).every((c) => !c) && keys.slice(2).every(Boolean), keys);
+  at = (await frames()).length;
+  decksAsleep.toggleAll({ mode: 'off' });
+  let g = await groundAfter(at);
+  const keyAt = (column, row) => pixelOf(g, point(column, row).x, point(column, row).y).join();
+  check('asleep too: only those two in the dark shape', keyAt(0, 0) === '10,11,17,255' && keyAt(1, 0) === '10,11,17,255' && keyAt(2, 0) === '5,6,9,255' && keyAt(5, 1) === '5,6,9,255', [keyAt(0, 0), keyAt(2, 0)]);
+  // A page shown while it is asleep: which of its keys are empty is known only once they are drawn.
+  at = (await frames()).length;
+  await session.goToPage('label');
+  g = await groundAfter(at);
+  check('…and on a page it is shown while asleep', keyAt(0, 0) === '10,11,17,255' && keyAt(1, 0) === '5,6,9,255', [keyAt(0, 0), keyAt(1, 0)]);
+  await session.goToPage('one');
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(250);
+  at = (await frames()).length;
+  await click(point(3, 0));
+  check('touched, it is still not there', clear((await frames()).slice(at)).every(Boolean), clear((await frames()).slice(at)));
+  at = (await frames()).length;
+  await session.setPreview('k4', { background: '#00c000' });
+  await sleep(100);
+  check('one given something is drawn, as a preview is', clear((await frames()).slice(at)).join() === 'false');
+  await session.clearPreview('k4').catch(() => {});
+  await session.goToPage('under');
+  await sleep(200);
+  presses = (await typed()).length;
+  await click(point(0, 0));
+  check('one hidden lies over nothing: the key seen through it is pressed', (await typed()).length === presses + 1, (await typed()).slice(presses));
+  await session.setBrightness(50);
+  await says('Virtual-0', { ev: 'wheel', x: 41 + 130, y: 29 + 30, notches: 1 });
+  check('…and the slider turned by the wheel', await until(() => session.currentBrightness() === 55), session.currentBrightness());
+  await session.setBrightness(100);
+  await session.goToPage('one');
+  await sleep(200);
+  {
+    // Resized again and again, what is kept to leave a key out is for the size it has now.
+    const { place } = config.decks[KEY].virtual;
+    for (let i = 1; i <= 6; i++) {
+      config.decks[KEY].virtual.place = { ...place, size: { width: 482 + 12 * i, height: 154 + 4 * i } };
+      const n = (await frames()).length;
+      await driver.list();
+      await whole(n);
+    }
+    check('its picture of nothing is not kept for sizes it no longer has', device.blanks.size === 1, device.blanks.size);
+    config.decks[KEY].virtual.place = place;
+  }
+  at = await reframe({});
+  await whole(at);
+  await sleep(150);
+  keys = clear((await frames()).slice(at));
+  check('not hidden any more: all twelve', keys.length === 12 && keys.every((c) => !c), keys);
+}
+
+console.log('a right-click');
+{
+  const power = await load('services/virtual-power.js');
+  power.setKnownDecks(() => new Set([KEY]));
+  const menu = (at) => says('Virtual-0', { ev: 'menu', ...at });
+  const images = async (from) => (await frames()).slice(from).filter((f) => f.type === 'I');
+  const shownAt = async (from) => (await until(async () => (await images(from)).length > 0)) && (await images(from)).at(-1);
+  await fs.writeFile(INPUT_LOG, '');
+  const middle = { x: 29 + 12 + 77, y: point(0, 0).y };
+  let at = (await frames()).length;
+  await menu(middle);
+  let off = await shownAt(at);
+  check('Turn off is shown beside it, presses nothing', off?.w === 86 && off.h === 36 && off.x === middle.x + 2 && off.y === middle.y + 2 && (await typed()).length === 0, off && [off.x, off.y, off.w, off.h]);
+  const pixel = (f, x, y) => [...Buffer.from(f.rgba, 'base64').subarray((y * f.w + x) * 4, (y * f.w + x) * 4 + 4)];
+  check('…over the key that is under it', pixel(off, 12, 18).join() === '22,25,44,255', pixel(off, 12, 18));
+  // The key under it, drawn again meanwhile, is drawn with it.
+  at = (await frames()).length;
+  await session.setPreview('k2', { background: '#00c000' });
+  await sleep(100);
+  const under = (await images(at)).at(-1);
+  check('a key drawn again meanwhile does not cover it', pixel(under, off.x - under.x + 12, off.y - under.y + 18).join() === '22,25,44,255' && pixel(under, 6, 20).join() === '0,192,0,255', [pixel(under, 6, 20)]);
+  at = (await frames()).length;
+  await click(point(0, 0));
+  const back = (await images(at)).at(-1);
+  check('a click anywhere else puts it away, and presses nothing', back.w === 86 && back.x === off.x && pixel(back, 2, 18)[3] === 0 && pixel(back, 12, 18).join() === '0,192,0,255' && (await typed()).length === 0, [back.w, pixel(back, 2, 18), pixel(back, 12, 18), await typed()]);
+  await session.clearPreview('k2').catch(() => {});
+  await click(point(0, 0));
+  check('…and the next one is a press again', (await typed()).length === 1);
+  at = (await frames()).length;
+  await menu({ x: 29 + 505, y: 17 + 177 });
+  off = await shownAt(at);
+  check('at the deck\'s corner, it is whole on the deck', off.x + off.w === 29 + 506 && off.y + off.h === 17 + 178, [off.x, off.y]);
+  at = (await frames()).length;
+  check('it goes by itself', await until(async () => (await images(at)).some((f) => f.w === 86), 2000));
+  // Moved by two more right-clicks while the helper is busy with another picture: the places it was are drawn without it all the same.
+  await session.goToPage('one');
+  await sleep(200);
+  {
+    const slow = await frames();
+    const pid = slow.filter((f) => f.type === 'start' && f.place).at(-1).pid;
+    process.kill(pid, 'SIGSTOP');
+    const at = slow.length;
+    void session.setPreview('k9', { background: '#00c000' });
+    await sleep(60);
+    await device.offerOff(middle.x, middle.y);
+    await device.offerOff(middle.x + 100, middle.y + 30);
+    await device.offerOff(middle.x + 200, middle.y + 60);
+    await sleep(60);
+    process.kill(pid, 'SIGCONT');
+    await sleep(250);
+    const here = (await images(at)).filter((f) => f.w === 86).map((f) => [f.x, f.y]);
+    check('moved while another picture was on its way: gone from everywhere it was', [0, 1, 2].every((i) => here.some(([x, y]) => x === middle.x + 2 + 100 * i && y === middle.y + 2 + 30 * i)), here);
+    await click(point(0, 0));
+    await session.clearPreview('k9').catch(() => {});
+  }
+  await menu(middle);
+  await sleep(80);
+  await session.goToPage('label');
+  await sleep(200);
+  check('a page alike but for its keys puts it away too', device.offer === null && (await images(0)).filter((f) => f.w === 86).slice(-1).every((f) => pixel(f, 12, 18).join() !== '22,25,44,255'), [device.offer === null, (await images(0)).slice(-16).map((f) => f.w)]);
+  await session.goToPage('one');
+  await sleep(200);
+  await menu(middle);
+  await sleep(80);
+  await session.goToPage('two');
+  await sleep(200);
+  check('a page change puts it away', (await images((await frames()).findLastIndex((f) => f.type === 'G'))).every((f) => f.w !== 86));
+  await session.goToPage('one');
+  await sleep(200);
+  logind.lock(true);
+  await until(() => device.touchState() === 'locked');
+  at = (await frames()).length;
+  await menu(middle);
+  await sleep(120);
+  check('locked: not shown', (await images(at)).length === 0);
+  logind.lock(false);
+  await until(() => device.touchState() === 'ready');
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(200);
+  at = (await frames()).length;
+  await menu(middle);
+  check('asleep: it wakes, with it shown', await until(async () => !decksAsleep.allActive() && (await images(at)).some((f) => f.w === 86)));
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(150);
+  await click(middle);
+  check('put to sleep with it shown: the next click wakes, as any does', decksAsleep.allActive() === false);
+  await sleep(200);
+  at = (await frames()).length;
+  await menu(middle);
+  await shownAt(at);
+  // Pressed, and let go off it: a button is let go of that way.
+  off = (await images(at)).find((f) => f.w === 86);
+  const on = { x: off.x + 20, y: off.y + 18 };
+  await says('Virtual-0', { ev: 'touch', contact: 9000, edge: 'down', ...on }, { ev: 'touch', contact: 9000, edge: 'move', x: on.x - 90, y: on.y }, { ev: 'touch', contact: 9000, edge: 'up' });
+  check('pressed and let go beside it: nothing', !power.isOff(KEY));
+  at = (await frames()).length;
+  await menu(middle);
+  await shownAt(at);
+  logged.length = 0;
+  await click({ x: middle.x + 20, y: middle.y + 20 });
+  check('pressed: the deck is off, and left out of the next scan', power.isOff(KEY) && (await driver.list()).length === 0 && logged.some((l) => /turned off by its own button/.test(l)), logged);
+  check('every one that is on turned off at once: none is', power.allOff().length === 0);
+  power.setPower(KEY, true);
+  check('…and one, once it is back on', power.allOff().join() === KEY);
+  power.setPower(KEY, true);
+  await session.close();
+  await attach();
+  await sleep(300);
+}
+
+console.log('moved, resized, its frame changed, while shown');
 let before = await starts();
 let { at } = await edit({ place: { ...PLACE, corner: 'top-left', offset: { x: 100, y: 0 } } });
 await sleep(300);
@@ -658,7 +950,10 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
       await pointer.click(key.x, key.y, 0x111);
       await pointer.click(key.x, key.y, 0x112);
     });
-    check('the right and middle buttons do nothing', got.length === 0, got);
+    check('the right and middle buttons are no press', got.length === 0, got);
+    const menus = (await said()).filter((e) => e.ev === 'menu');
+    check('…the right one told by itself, at its pixel', menus.length === 1 && Math.abs(menus[0].x - (29 + 48) * 1.25) <= 1.5 && Math.abs(menus[0].y - (17 + 48) * 1.25) <= 1.5, menus);
+    await sleep(800);
     got = await during(async () => {
       await pointer.click(left + 1.5, top + 1.5);
       await pointer.click(left - 10, top + 90);
@@ -779,6 +1074,19 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
       await pointer.move(left + 12 + 77, top + 100);
       check('…off it, nothing', (await turned(-15)) === 55);
       await session.setBrightness(100);
+    }
+
+    {
+      const power = await load('services/virtual-power.js');
+      await session.goToPage('clear');
+      await sleep(300);
+      const gap = { x: left + 12 + 77, y: key.y };
+      await pointer.click(key.x, key.y, 0x111);
+      await sleep(250);
+      // Where nothing was drawn, on a background at 0%, it is now: the click is the deck's.
+      got = await during(() => pointer.click(gap.x, key.y + 20));
+      check('Turn off takes the click over a clear background too, and the deck is off', got.length >= 2 && power.isOff(KEY), [got, power.isOff(KEY)]);
+      power.setPower(KEY, true);
     }
 
     // A page change, frame by frame: the samples of the log are the surface's, 16 across and 6 down.

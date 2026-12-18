@@ -200,9 +200,9 @@ await until(() => exists(`[data-vd-deck="${KEY}"]`));
 
 // A TEXTURE on a deck whose screen is at 125%: its tile at the screen's pixels, so drawn smaller than the deck's units.
 r.texture = await until(async () => {
-  const drawn = await inPage(editor, 'editor', `(() => { const g = document.querySelector('.grid[data-deck="${KEY}"]'); const l = g?.querySelector('.page-ground-layer'); return l && getComputedStyle(l).backgroundRepeat === 'repeat' ? { tile: parseFloat(getComputedStyle(l).backgroundSize), deck: g.offsetWidth } : null; })()`);
+  const drawn = await inPage(editor, 'editor', `(() => { const g = document.querySelector('[data-deck-panel="${KEY}"] [data-placed-deck]'); const l = g?.querySelector('.page-ground-layer'); return l && getComputedStyle(l).backgroundRepeat === 'repeat' ? { tile: parseFloat(getComputedStyle(l).backgroundSize), deck: g.offsetWidth } : null; })()`);
   r.textureDrawn = drawn;
-  return drawn !== null && Math.abs(drawn.tile - (96 / 1.25) * (drawn.deck / BAR.size.width)) < 0.3;
+  return drawn !== null && Math.abs(drawn.tile - (96 / 1.25) * (drawn.deck / (BAR.size.width + 24))) < 0.3;
 });
 
 // THE ROWS, and the buttons over them.

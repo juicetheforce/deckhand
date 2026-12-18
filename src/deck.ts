@@ -1,5 +1,6 @@
 import { sleep } from './sleep.js';
 import { DEFAULTS, resolvePage, startPageOf } from './config.js';
+import type { NameLook } from './name-strip.js';
 import type { ResolvedDefaults } from './config-common.js';
 import { activeOf, attempt, attemptValue, defaultIconFileOf, describeAction, hasRelease, iconStateOf, isDynamic, runActionOrThrow, runRelease, valueOf, type ActionFailure } from './actions/index.js';
 import { anglesOf, angleAround, levelOf, alongAxis, stepOf, wheeled, clamp01, fractionOf, takesValue, travelLength, turnBetween, valueAtPoint, valueOfFraction } from './value-controls.js';
@@ -765,7 +766,7 @@ export class DeckSession implements DeckHandle {
     if (!force && this.lastSent.get(index) === buffer) return;
     if (force && this.lastSent.get(index) === buffer && this.drags.has(index)) return;
     try {
-      await this.device.draw(index, buffer);
+      await this.device.draw(index, buffer, emptyKey(button));
       this.lastSent.set(index, buffer);
     } catch (err) {
       console.error(`[${this.label()}] write to ${this.keyName(index)} failed: ${(err as Error).message}`);
@@ -822,6 +823,11 @@ export class DeckSession implements DeckHandle {
   /** A placed deck's screen pixels to a unit (DeckDevice.pixelScale); undefined for any other. */
   pixelScale(): number | undefined {
     return this.device.pixelScale?.();
+  }
+
+  /** How a placed deck's name is drawn on it (DeckDevice.nameLook); undefined while it is not shown, and for any other deck. */
+  nameLook(): NameLook | undefined {
+    return this.device.nameLook?.();
   }
 
   /** Whether a virtual deck's touches work now (DeckDevice.touchState); undefined for a Stream Deck. */
@@ -1038,7 +1044,7 @@ export class DeckSession implements DeckHandle {
     if (!force && this.lastSent.get(index) === buffer) return;
 
     try {
-      await this.device.draw(index, buffer);
+      await this.device.draw(index, buffer, emptyKey(button));
       this.lastSent.set(index, buffer);
     } catch (err) {
       console.error(`[${this.label()}] write to ${this.keyName(index)} failed: ${(err as Error).message}`);
@@ -1398,6 +1404,9 @@ export class DeckSession implements DeckHandle {
 function scaledLabel(display: Display, scale: number | undefined): Display {
   return scale ? { ...display, labelSize: display.labelSize * scale } : display;
 }
+
+/** Nothing on it at all, as the editor says it of a key (model.ts keyKind). */
+const emptyKey = (button: ButtonDef | undefined): boolean => !button || Object.keys(button).length === 0;
 
 /**
  * A placed deck's key outline: one of its page's units, in whole pixels — on its

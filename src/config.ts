@@ -206,7 +206,7 @@ function validatePlace(virtual: Record<string, unknown>, where: string): void {
   }
   if (frame === undefined) return;
   if (!isObject(frame)) throw new Error(`${where}: "frame" must be an object`);
-  const { border, radius, padding, shadow } = frame;
+  const { border, radius, padding, shadow, hideEmpty, name } = frame;
   const within = (name: 'radius' | 'padding', v: unknown) => {
     const { min, max } = FRAME_LIMITS[name];
     if (v !== undefined && !whole(v, min, max)) throw new Error(`${where}: "frame.${name}" must be a whole number from ${min} to ${max}`);
@@ -220,6 +220,14 @@ function validatePlace(virtual: Record<string, unknown>, where: string): void {
   within('radius', radius);
   within('padding', padding);
   if (shadow !== undefined && typeof shadow !== 'boolean') throw new Error(`${where}: "frame.shadow" must be true or false`);
+  if (hideEmpty !== undefined && typeof hideEmpty !== 'boolean') throw new Error(`${where}: "frame.hideEmpty" must be true or false`);
+  if (name !== undefined) {
+    const logo = isObject(name) ? name.logo : null;
+    const align = isObject(name) ? name.align : null;
+    if ((logo !== undefined && typeof logo !== 'boolean') || (align !== undefined && align !== 'left' && align !== 'center')) {
+      throw new Error(`${where}: "frame.name" must be { "logo", "align" }: true or false, and "left" or "center"`);
+    }
+  }
 }
 
 function validateLayout(layout: unknown, where: string): void {

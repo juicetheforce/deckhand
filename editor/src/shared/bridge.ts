@@ -394,7 +394,7 @@ export interface DeckhandBridge {
    * themselves. Answers with where, once Place is clicked; nothing is saved. Code `cancelled` on Esc, Cancel and
    * cancelPlacing.
    */
-  placeNewDeck(ask: { output: string; name: string; grid?: { columns: number; rows: number; key: number }; texture?: string }): Promise<{ ok: true; result: PlaceNewReply } | { ok: false; code: string; error: string }>;
+  placeNewDeck(ask: { output: string; name: string; grid?: { columns: number; rows: number; key: number }; texture?: string; showName?: boolean }): Promise<{ ok: true; result: PlaceNewReply } | { ok: false; code: string; error: string }>;
   cancelPlacing(): Promise<void>;
   /** Make the deck placed, and show it in the editor: in Edit layout, empty, with `blank`, and Settings closes. */
   addPlacedDeck(edit: Extract<Edit, { kind: 'addPlacedDeck' }>, blank: boolean): Promise<{ ok: true } | { ok: false; error: string }>;

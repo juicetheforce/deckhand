@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { DEFAULTS, startPageOf } from '../../../src/config-common.js';
 import type { ButtonDef, Config, PageBackgroundDef, PageDef, PanelDef } from '../../../src/types.js';
@@ -17,9 +17,14 @@ import { MadeForChip, SaveAsTemplate } from './Templates.js';
 import { madeForAnother, templateNamed } from '../shared/templates.js';
 import { planProfileDeletion, type ProfileDeletion } from '../shared/profile-deletion.js';
 import type { DaemonResult, DaemonView, NewDeckAt, StoreState } from '../shared/bridge.js';
-import { DeckGrid } from './DeckGrid.js';
+import { DeckGrid, iconStampOf } from './DeckGrid.js';
 import { DeckCanvas, type CanvasDeck } from './DeckCanvas.js';
 import { DeckPanel } from './DeckPanel.js';
+import { FramePanel } from './FramePanel.js';
+import { PlacedDeck } from './PlacedDeck.js';
+import { deckBox, frameDef, frameOf, type Frame } from '../../../src/deck-place.js';
+import { backgroundOf } from '../../../src/background-def.js';
+import { nameLookOf } from '../../../src/name-strip.js';
 import { roundPosition } from './canvas.js';
 import { keyKind } from './model.js';
 import { withPosition, type DeckPositions } from '../shared/deck-positions.js';
@@ -301,8 +306,19 @@ function Editor({
   // ---- Edit layout (round 2a) ----
   const modePage = mode ? layoutFor(config, mode.profile, mode.serial)?.pages[mode.page] : undefined;
   /** A virtual deck's screen, as the editor knows it: its default panel's canvas (main.ts virtualScreenSize). */
-  const screenOf = (serial: string) => defaultPanelOf(config, serial)?.size;
-  const screenPixels = (serial: string) => daemon.status?.decks.find((d) => d.serial === serial)?.scale;
+  const screenOf = (serial: string) => config.decks?.[serial]?.virtual?.place?.size ?? defaultPanelOf(config, serial)?.size;
+  /** The Frame panel (32a): which placed deck's, and where its icon was. */
+  const [frameOpen, setFrameOpen] = useState<{ serial: string; anchor: DOMRect } | null>(null);
+  /** A frame being changed in its panel and not saved yet: drawn on that deck only. */
+  const [framePreview, setFramePreview] = useState<{ serial: string; frame: Frame; name?: string } | null>(null);
+  useEffect(() => setFramePreview(null), [config]);
+  /** A placed deck as it is drawn here: its place, and its frame with what is being changed in it. Null for any other. */
+  const placedOf = (serial: string) => {
+    const virtual = config.decks?.[serial]?.virtual;
+    if (!virtual?.place) return null;
+    const preview = framePreview?.serial === serial ? framePreview : null;
+    return { place: virtual.place, frame: preview?.frame ?? frameOf(virtual.frame), name: preview?.name ?? deckLabel(config, daemon, serial) };
+  };
   // Shown empty while blank. A page not custom (yet) is one whose first control's save is still on its way
   // back: until it arrives, whatever was just saved is drawn (optimistic, below), else the empty layout.
   const savedPanel: PanelDef | null =
@@ -493,6 +509,12 @@ function Editor({
    */
   const frameSize = (serial: string, g: { columns: number; rows: number }, pageId: string): DeckSize => {
     if (!config.decks?.[serial]?.virtual) return { columns: g.columns, rows: g.rows };
+    const placed = placedOf(serial);
+    if (placed) {
+      // As large as it is on its screen, a unit to a pixel at 100%; wider only where its header is.
+      const box = deckBox(placed.place, placed.frame);
+      return { columns: (Math.max(box.width, (headerNeeds[serial] ?? 0) - 2 * PAD_X_PX) + GAP_PX) / PITCH_PX, rows: (box.height + GAP_PX) / PITCH_PX };
+    }
     const panel = mode && serial === mode.serial && modePanel ? modePanel : pagePanelIn(config, selection.profile, serial, pageId);
     let size: DeckSize = { columns: g.columns, rows: g.rows };
     if (panel && isCustomLayout(panel)) {
@@ -516,6 +538,12 @@ function Editor({
   });
   /** The header's size: columns × rows, or a virtual deck's screen resolution on a custom page (Ryan, 2026-11-18). */
   const sizeText = (serial: string, pageId: string): string | null => {
+    const placed = placedOf(serial);
+    if (placed) {
+      const box = deckBox(placed.place, placed.frame);
+      const on = daemon.status?.decks.find((d) => d.serial === serial)?.screenName ?? placed.place.screenName;
+      return `${box.width} × ${box.height}${on ? ` · on ${on}` : ''}`;
+    }
     const g = pageGeometry(config, daemon, serial, selection.profile, pageId);
     if (!g) return null;
     const panel = mode && serial === mode.serial && modePanel ? modePanel : pagePanelIn(config, selection.profile, serial, pageId);
@@ -541,8 +569,13 @@ function Editor({
   useEffect(() => setGroundPreview(null), [config]);
   // Edit layout dims the icon (19b), and a deck no longer shown has nothing to open it on.
   useEffect(() => {
-    if (backgroundOpen && (mode !== null || !shownDecks(config, daemon, selection).includes(backgroundOpen.serial))) setBackgroundOpen(null);
-  }, [mode, backgroundOpen, config, daemon, selection]);
+    const gone = (serial: string) => mode !== null || !shownDecks(config, daemon, selection).includes(serial);
+    if (backgroundOpen && gone(backgroundOpen.serial)) setBackgroundOpen(null);
+    if (frameOpen && (gone(frameOpen.serial) || !config.decks?.[frameOpen.serial]?.virtual?.place)) {
+      setFrameOpen(null);
+      setFramePreview(null);
+    }
+  }, [mode, backgroundOpen, frameOpen, config, daemon, selection]);
   /** The key under the pointer while a key is dragged, on whichever deck: drawn by that deck's grid. */
   const [keyDragOver, setKeyDragOver] = useState<(KeyRef & { refused?: string | null }) | null>(null);
 
@@ -806,7 +839,7 @@ function Editor({
         box={room}
         screen={config.decks?.[serial]?.virtual ? screenOf(serial) : null}
         background={groundPreview?.serial === serial && groundPreview.page === pageId ? groundPreview.background : undefined}
-        screenPixels={screenPixels(serial)}
+        framed={placedOf(serial) !== null}
         dropTarget={
           actionDrag.drag?.over?.serial === serial ? actionDrag.drag.over.key : keyDragOver?.serial === serial ? keyDragOver.key : null
         }
@@ -824,6 +857,27 @@ function Editor({
           if (!editingBlocked) setKeyMenu({ x, y });
         }}
       />
+    );
+  };
+
+  /** What a deck shows, in its frame when it is one placed on a screen (PlacedDeck): as it is there. */
+  const framed = (serial: string, pageId: string, background: PageBackgroundDef | undefined, page: ReactNode) => {
+    const placed = placedOf(serial);
+    if (!placed || !page) return page;
+    const status = daemon.status?.decks.find((d) => d.serial === serial);
+    const shownGround = groundPreview?.serial === serial && groundPreview.page === pageId ? groundPreview.background : background;
+    const { color, opacity } = backgroundOf(shownGround);
+    return (
+      <PlacedDeck
+        {...placed}
+        font={config.defaults?.labelFont}
+        look={(status?.page === pageId ? status.nameLook : undefined) ?? nameLookOf(color, opacity)}
+        background={shownGround}
+        stamp={iconStampOf(iconStamps, shownGround)}
+        screenPixels={status?.scale ?? 1}
+      >
+        {page}
+      </PlacedDeck>
     );
   };
 
@@ -969,7 +1023,8 @@ function Editor({
                   const virtual = config.decks?.[serial]?.virtual !== undefined;
                   const panelHere = virtual && pageDef ? pagePanelIn(config, selection.profile, serial, pageHere) : undefined;
                   const editing = mode !== null && mode.serial === serial;
-                  const room = roomOf(canvasDecks.find((d) => d.serial === serial)?.size ?? { columns: 1, rows: 1 });
+                  const placed = placedOf(serial);
+                  const room = placed?.place.size ?? roomOf(canvasDecks.find((d) => d.serial === serial)?.size ?? { columns: 1, rows: 1 });
                   return (
                     <DeckPanel
                       key={serial}
@@ -1002,6 +1057,19 @@ function Editor({
                             }
                           : undefined
                       }
+                      frame={
+                        placed
+                          ? {
+                              open: frameOpen?.serial === serial,
+                              dimmed: mode !== null,
+                              onToggle: (anchor) => {
+                                if (!focused) setSelection((s) => focusDeck(s, serial));
+                                setFrameOpen((open) => (open?.serial === serial ? null : { serial, anchor }));
+                              },
+                            }
+                          : undefined
+                      }
+                      deckWidth={placed ? deckBox(placed.place, placed.frame).width : undefined}
                       pageLocked={mode !== null}
                       onHeaderNeed={virtual ? (px) => noteHeaderNeed(serial, px) : undefined}
                       focused={focused}
@@ -1014,7 +1082,7 @@ function Editor({
                       onChangeLayout={virtual && pageDef && panelHere && !isCustomLayout(panelHere) && !editing ? () => changeLayout(serial, pageHere) : undefined}
                       placement={placement}
                     >
-                      {editing && modePanel && modePage ? (
+                      {editing && modePanel && modePage ? framed(serial, pageHere, modeBlank ? undefined : modePage.background,
                         <LayoutCanvas
                           config={config}
                           serial={serial}
@@ -1029,10 +1097,10 @@ function Editor({
                           onSelect={selectKeys}
                           onChange={(panel) => saveLayout(panel)}
                           background={modeBlank ? undefined : modePage.background}
-                          screenPixels={screenPixels(serial)}
+                          framed={placed !== null}
                         />
                       ) : (
-                        (grid(serial, virtual ? room : undefined) ?? emptyCard(emptyState(config, daemon, { profile: selection.profile, serial }), serial))
+                        (framed(serial, pageHere, pageDef?.background, grid(serial, virtual ? room : undefined)) ?? emptyCard(emptyState(config, daemon, { profile: selection.profile, serial }), serial))
                       )}
                     </DeckPanel>
                   );
@@ -1072,6 +1140,29 @@ function Editor({
                     onClose={() => {
                       setBackgroundOpen(null);
                       setGroundPreview(null);
+                    }}
+                  />
+                );
+              })()}
+            {frameOpen &&
+              (() => {
+                const { serial } = frameOpen;
+                const virtual = config.decks?.[serial]?.virtual;
+                if (!virtual?.place) return null;
+                return (
+                  <FramePanel
+                    key={serial}
+                    anchor={frameOpen.anchor}
+                    name={deckLabel(config, daemon, serial)}
+                    frame={frameOf(virtual.frame)}
+                    aboveFullscreen={virtual.place.aboveFullscreen !== false}
+                    disabled={editingBlocked}
+                    onPreview={(preview) => setFramePreview(preview && { serial, ...preview })}
+                    onChange={(frame, aboveFullscreen) => void window.deckhand.apply({ kind: 'setFrame', serial, frame: frameDef(frame) ?? null, aboveFullscreen })}
+                    onRename={(name) => void window.deckhand.apply({ kind: 'renameDeck', serial, name })}
+                    onClose={() => {
+                      setFrameOpen(null);
+                      setFramePreview(null);
                     }}
                   />
                 );

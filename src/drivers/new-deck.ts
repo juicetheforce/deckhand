@@ -19,7 +19,7 @@ export class NewDeck implements PreviewDevice {
   readonly gone = new Promise<void>(() => undefined);
 
   constructor(
-    private readonly look: { panel?: PanelDef; background?: PageBackgroundDef; defaults?: Defaults },
+    private readonly look: { panel?: PanelDef; background?: PageBackgroundDef; defaults?: Defaults; name: string },
     private readonly sink: (picture: Drawn, scale: number) => void,
   ) {}
 
@@ -36,7 +36,7 @@ export class NewDeck implements PreviewDevice {
     const frame = frameOf(virtual.frame);
     const { width, height, room } = deckBox(place, frame);
     const picture = { scale, width: pixels(room.left + width + room.right, scale), height: pixels(room.top + height + room.bottom, scale) };
-    const ground = await renderFramed(this.look.background, place, frame, picture);
+    const ground = await renderFramed(this.look.background, place, frame, picture, { text: this.look.name, font: this.look.defaults?.labelFont });
     const { keys } = placedGeometry(geometryOfPanel(remakeGrid(panel, place.size), ''), place, frame, picture);
     const { builtinIconSize, labelColor, labelSize, labelPosition, background } = { ...DEFAULTS, ...this.look.defaults };
     const blank = { builtinIconSize, labelColor, labelSize, labelPosition, background };

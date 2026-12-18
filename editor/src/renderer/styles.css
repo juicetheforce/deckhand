@@ -695,6 +695,101 @@ button:disabled {
   background-position: center;
 }
 
+/* A placed deck as it is on its screen (PlacedDeck.tsx, 31a), centred in its card. */
+.placed-deck {
+  position: relative;
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.placed-deck-ground,
+.placed-deck-border {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.placed-deck-name {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.placed-deck-name svg {
+  flex-shrink: 0;
+}
+
+.placed-deck-name span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.4;
+}
+
+.placed-deck-page {
+  position: absolute;
+  display: flex;
+}
+
+/* Its keys' outline is one of its units, as the deck draws it (src/deck.ts placedOutline), drawn twice as wide and cut to the shape. */
+.placed-deck .key-outline path {
+  stroke-width: 2px;
+}
+
+.placed-deck .key-shaped.key-empty .key-outline path {
+  stroke: rgba(255, 255, 255, 0.22);
+  stroke-dasharray: none;
+}
+
+.placed-deck .key.key-placed:not(.key-shaped, .key-selected, .key-drop-target, .key-drop-refused, .key-latched) {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+/* Hide empty keys: not on the deck, and only their places here. */
+.placed-deck-hides-empty .key.key-empty {
+  background: transparent !important;
+}
+
+.placed-deck-hides-empty .key-shaped.key-empty .key-outline path {
+  stroke: rgba(255, 255, 255, 0.34);
+  stroke-dasharray: 4 4;
+}
+
+.placed-deck-hides-empty .key.key-placed.key-empty:not(.key-shaped, .key-selected, .key-drop-target, .key-drop-refused) {
+  border: 1px dashed rgba(255, 255, 255, 0.34);
+}
+
+.placed-deck .key-shaped.key-selected .key-outline path,
+.placed-deck .key-shaped.key-drop-target .key-outline path {
+  stroke: var(--accent);
+  stroke-width: 5px;
+}
+
+/* The Frame panel (32a): the background panel's card, with switches. */
+.frame-name {
+  height: 32px;
+  border-radius: 9px;
+}
+
+.frame-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 20px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.frame-line {
+  flex-shrink: 0;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
 /* The background panel (24a, 32d): under the header's icon, in document.body as the key menu is. */
 .background-panel {
   position: fixed;
@@ -1068,6 +1163,38 @@ button:disabled {
 
 .deck-panel-change-layout:not(:disabled):hover {
   background: rgba(255, 255, 255, 0.1);
+}
+
+/* A placed deck's header is drawn at the board's sizes (31b): it has more on it, over decks that are often small. */
+.deck-panel-placed .deck-panel-name {
+  font-size: 12px;
+}
+
+.deck-panel-placed .deck-panel-size {
+  font-size: 10.5px;
+}
+
+.deck-panel-placed .deck-panel-background {
+  width: 26px;
+  height: 26px;
+}
+
+.deck-panel-placed :is(.deck-panel-change-layout, .deck-panel-edit-layout, .deck-panel-discard, .deck-panel-done),
+.deck-panel-placed .deck-panel-page > .muted {
+  font-size: 11px;
+}
+
+.deck-panel-words {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A placed deck narrower than its header (31e): what is left out is out of the way, and still measured (DeckPanel.tsx). */
+.deck-panel-compact .deck-panel-wide {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .deck-panel .no-layout {
@@ -3993,8 +4120,9 @@ body.settings-body {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px 16px;
+  /* A grid's step is the longest: all of it fits the Settings window (check:add-deck). */
+  gap: 9px;
+  padding: 10px 16px;
 }
 
 .vd-dialog-foot {
@@ -4261,7 +4389,7 @@ body.settings-body {
 }
 
 .vd-preview {
-  height: 108px;
+  height: 98px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -4274,6 +4402,25 @@ body.settings-body {
 
 .vd-preview-deck {
   position: relative;
+}
+
+.vd-preview-deck > em {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.vd-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .vd-preview-deck > span {

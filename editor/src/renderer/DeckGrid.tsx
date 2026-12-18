@@ -64,8 +64,8 @@ interface Props {
    * whole screen (PageGround). Ignored on a Stream Deck.
    */
   background?: PageBackgroundDef;
-  /** How many of its screen's pixels one unit of a placed deck is (DeckStatus.scale); 1 unless said. */
-  screenPixels?: number;
+  /** A placed deck's page: its background is its frame's to draw, over the padding too (PlacedDeck). */
+  framed?: boolean;
 }
 
 /** The stamp of a background's texture or image (App's iconStamps), so a file changed on disk is drawn again. */
@@ -217,7 +217,7 @@ function scaled(scale: number): CSSProperties {
   return { inset: 'auto', left: inset, top: inset, width: `${scale * 100}%`, height: `${scale * 100}%` };
 }
 
-export function DeckGrid({ config, geometry, page, iconStamps, appIcons, failedKeys, notSetUp, latchedKeys, liveFaces, values, selectedKeys, onClickKey, onKeyMenu, onMoveKey, onCopyKey, onKeyDragOver, dropTarget, dropRefused = null, box, screen, background, screenPixels = 1 }: Props) {
+export function DeckGrid({ config, geometry, page, iconStamps, appIcons, failedKeys, notSetUp, latchedKeys, liveFaces, values, selectedKeys, onClickKey, onKeyMenu, onMoveKey, onCopyKey, onKeyDragOver, dropTarget, dropRefused = null, box, screen, background, framed = false }: Props) {
   const keyDrag = useKeyDrag(geometry.serial, {
     onMoveKey,
     onCopyKey,
@@ -244,11 +244,11 @@ export function DeckGrid({ config, geometry, page, iconStamps, appIcons, failedK
   }
 
   // One of the screen's pixels as drawn here: the screen fitted to the room, as the layout is.
-  const pixel = canvas && box ? fitScale(screen ?? canvas, box) / screenPixels : 1;
+  const pixel = canvas && box ? fitScale(screen ?? canvas, box) : 1;
 
   return (
     <div className={canvas ? 'grid grid-positioned' : 'grid'} style={gridStyle} data-deck={geometry.serial}>
-      {canvas && <PageGround background={background ?? page.background} stamp={iconStampOf(iconStamps, background ?? page.background)} inset={groundInset} pixel={pixel} />}
+      {canvas && !framed && <PageGround background={background ?? page.background} stamp={iconStampOf(iconStamps, background ?? page.background)} inset={groundInset} pixel={pixel} />}
       {geometry.keys.map((k, i) => (
         <Key
           key={k.id}

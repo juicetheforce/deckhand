@@ -1,4 +1,4 @@
-import { deckBox, type Frame } from './deck-place.js';
+import { around, deckBox, type Frame } from './deck-place.js';
 import { geometryOfPanel } from './geometry.js';
 import { isCustomLayout, KEY_GAP, keysAcross as extent, largestKey } from './panel-presets.js';
 import type { PanelDef, PlaceDef } from './types.js';
@@ -96,7 +96,7 @@ export function placeFrom(box: Box, frame: Frame, room: { w: number; h: number }
   return {
     corner: `${bottom ? 'bottom' : 'top'}-${right ? 'right' : 'left'}`,
     offset: { x: Math.max(0, right ? room.w - box.x - box.w : box.x), y: Math.max(0, bottom ? room.h - box.y - box.h : box.y) },
-    size: { width: box.w - 2 * frame.padding, height: box.h - 2 * frame.padding },
+    size: { width: box.w - around(frame).width, height: box.h - around(frame).height },
   };
 }
 
@@ -230,23 +230,23 @@ export function relisted(listed: ReadonlyArray<string>, put: ReadonlyArray<strin
  * the room; a custom page's, what the point says. The largest area either
  * can have is the room's, the least one key of 32.
  */
-export function resized(from: Box, handle: Handle, to: { x: number; y: number }, keeps: Keeps, padding: number, room: { w: number; h: number }): Box {
-  const pad = 2 * padding;
+export function resized(from: Box, handle: Handle, to: { x: number; y: number }, keeps: Keeps, frame: Frame, room: { w: number; h: number }): Box {
+  const more = around(frame);
   // How large it would be, and how large it may be, with the other edge where it is.
-  const along = (at: number, size: number, full: number, side: number, point: number) => {
+  const along = (at: number, size: number, full: number, side: number, point: number, pad: number) => {
     const most = side < 0 ? at + size : full - at;
     const near = side < 0 ? (Math.abs(point) <= SNAP ? 0 : point) : Math.abs(full - point) <= SNAP ? full : point;
     const want = side === 0 ? size : side < 0 ? at + size - near : near - at;
     return { most, want: Math.max(MIN_AREA + pad, Math.min(most, Math.round(want))) };
   };
-  const x = along(from.x, from.w, room.w, handle.x, to.x);
-  const y = along(from.y, from.h, room.h, handle.y, to.y);
+  const x = along(from.x, from.w, room.w, handle.x, to.x, more.width);
+  const y = along(from.y, from.h, room.h, handle.y, to.y, more.height);
   let w = x.want;
   let h = y.want;
   if (keeps) {
     const fits = (key: number, across: number, down: number) => {
       const area = areaFor(keeps, key);
-      return area.width + pad <= across && area.height + pad <= down;
+      return area.width + more.width <= across && area.height + more.height <= down;
     };
     // A grid whose keys are smaller already keeps them, and a room too small for the least key has what fits.
     let least = Math.min(KEY_SIDE.min, Math.max(1, Math.floor(keeps.key)));
@@ -258,8 +258,8 @@ export function resized(from: Box, handle: Handle, to: { x: number; y: number },
       if (reaches && fits(k, x.most, y.most)) key = k;
     }
     const area = areaFor(keeps, key);
-    w = area.width + pad;
-    h = area.height + pad;
+    w = area.width + more.width;
+    h = area.height + more.height;
   }
   return kept({ x: handle.x < 0 ? from.x + from.w - w : from.x, y: handle.y < 0 ? from.y + from.h - h : from.y, w, h }, room);
 }
@@ -269,31 +269,31 @@ export function resized(from: Box, handle: Handle, to: { x: number; y: number },
  * room's go to it, and it is never smaller than one key of 32 with its padding,
  * whichever way it was drawn.
  */
-export function drawnOut(from: { x: number; y: number }, to: { x: number; y: number }, padding: number, room: { w: number; h: number }): Box {
-  const least = MIN_AREA + 2 * padding;
-  const along = (a: number, b: number, full: number) => {
+export function drawnOut(from: { x: number; y: number }, to: { x: number; y: number }, frame: Frame, room: { w: number; h: number }): Box {
+  const more = around(frame);
+  const along = (a: number, b: number, full: number, least: number) => {
     const edge = (v: number) => (v <= SNAP ? 0 : full - v <= SNAP ? full : Math.round(v));
     const [low, high] = [edge(Math.min(a, b)), edge(Math.max(a, b))];
     const size = Math.max(least, high - low);
     return { at: b < a ? high - size : low, size };
   };
-  const x = along(from.x, to.x, room.w);
-  const y = along(from.y, to.y, room.h);
+  const x = along(from.x, to.x, room.w, MIN_AREA + more.width);
+  const y = along(from.y, to.y, room.h, MIN_AREA + more.height);
   return kept({ x: x.at, y: y.at, w: x.size, h: y.size }, room);
 }
 
 /** A deck too large for a screen's room, made to fit it by its page's rule; one that fits, as it is. */
-export function shrunk(size: { w: number; h: number }, keeps: Keeps, padding: number, room: { w: number; h: number }): { w: number; h: number } {
+export function shrunk(size: { w: number; h: number }, keeps: Keeps, frame: Frame, room: { w: number; h: number }): { w: number; h: number } {
   if (size.w <= room.w && size.h <= room.h) return size;
-  const pad = 2 * padding;
+  const { width: across, height: down } = around(frame);
   if (keeps) {
     for (let key = Math.min(KEY_SIDE.max, Math.ceil(keeps.key)); key > KEY_SIDE.min; key--) {
       const area = areaFor(keeps, key);
-      if (area.width + pad <= Math.min(size.w, room.w) && area.height + pad <= Math.min(size.h, room.h)) return { w: area.width + pad, h: area.height + pad };
+      if (area.width + across <= Math.min(size.w, room.w) && area.height + down <= Math.min(size.h, room.h)) return { w: area.width + across, h: area.height + down };
     }
   }
-  const scale = Math.min((room.w - pad) / (size.w - pad), (room.h - pad) / (size.h - pad));
-  return { w: Math.max(MIN_AREA, Math.floor((size.w - pad) * scale)) + pad, h: Math.max(MIN_AREA, Math.floor((size.h - pad) * scale)) + pad };
+  const scale = Math.min((room.w - across) / (size.w - across), (room.h - down) / (size.h - down));
+  return { w: Math.max(MIN_AREA, Math.floor((size.w - across) * scale)) + across, h: Math.max(MIN_AREA, Math.floor((size.h - down) * scale)) + down };
 }
 
 /**

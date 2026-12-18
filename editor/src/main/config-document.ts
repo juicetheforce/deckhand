@@ -621,12 +621,22 @@ export function applyEdit(config: Config, edit: Edit, env: EditEnvironment): Edi
       if (name === '') throw new EditError('a new deck needs a name');
       config.decks ??= {};
       const deckKey = freshId('deck-', config.decks, env);
-      config.decks[deckKey] = { name, virtual: { output: edit.output, place: structuredClone(edit.place), panel: structuredClone(edit.panel) } };
+      config.decks[deckKey] = { name, virtual: { output: edit.output, place: structuredClone(edit.place), ...(edit.showName ? { frame: { name: {} } } : {}), panel: structuredClone(edit.panel) } };
       const layout = newLayout(edit.pageName, env, edit.page ?? edit.panel);
       const pageId = layout.startPage!;
       if (edit.background) layout.pages[pageId].background = structuredClone(edit.background);
       profile.layouts[deckKey] = layout;
       return { deckKey, pageId };
+    }
+    case 'setFrame': {
+      const virtual = config.decks?.[edit.serial]?.virtual;
+      if (!virtual?.place) throw new EditError(`"${edit.serial}" is not a deck placed on a screen`);
+      if (edit.frame) virtual.frame = structuredClone(edit.frame);
+      else delete virtual.frame;
+      // On is the field's absence.
+      if (edit.aboveFullscreen) delete virtual.place.aboveFullscreen;
+      else virtual.place.aboveFullscreen = false;
+      return {};
     }
     case 'removePlacedDeck': {
       if (!config.decks?.[edit.key]?.virtual?.place) throw new EditError(`"${edit.key}" is not a deck placed on a screen`);
