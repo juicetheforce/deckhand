@@ -241,12 +241,14 @@ await inPage(editor, 'settings', type('port', String(closedPort)));
 r.savedOff = await messageAfter(editor, 'save');
 r.savedOffSetUp = (await credentials()).obs?.port === closedPort && (await credentials()).obs?.password === PASSWORD;
 // A process named obs and nothing listening: the server is off, and where to turn it on.
-// The process takes its name from the link, and Node runs under any name. A copy
-// of sleep would not do: on some systems sleep is one program of many names,
-// which looks at the name it was started by, and as obs it exits at once.
+// A shell script called obs: the process takes the script's name, and sh never
+// renames itself. It waits on its stdin, so it ends with this check even if the
+// kill below is never reached. Not a copy of sleep: on some systems sleep is one
+// program of many names, and as obs it exits at once. Not a link to Node: Node 24
+// renames its own main thread, and the process is then called MainThread.
 const obsBin = path.join(scratch, 'obs');
-await fs.symlink(process.execPath, obsBin);
-const obsProcess = spawn(obsBin, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
+await fs.writeFile(obsBin, '#!/bin/sh\nread -r _\n', { mode: 0o755 });
+const obsProcess = spawn(obsBin, [], { stdio: ['pipe', 'ignore', 'ignore'] });
 await sleep(100);
 r.testServerOff = await messageAfter(editor, 'test');
 obsProcess.kill();

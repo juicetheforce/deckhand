@@ -455,12 +455,14 @@ const realObs = await obs.obsIsRunning();
 const t4 = await test({ port: closedPort });
 check(`nothing listening and ${realObs ? 'a real OBS running: server off' : 'no OBS process: not running'}`, t4.reason === (realObs ? 'server-off' : 'not-running'));
 // A process named obs, as the RPM's and the Flatpak's both are: the server is off.
-// The process takes its name from the link, and Node runs under any name. A copy
-// of sleep would not do: on some systems sleep is one program of many names,
-// which looks at the name it was started by, and as obs it exits at once.
+// A shell script called obs: the process takes the script's name, and sh never
+// renames itself. It waits on its stdin, so it ends with this test even if the
+// kill below is never reached. Not a copy of sleep: on some systems sleep is one
+// program of many names, and as obs it exits at once. Not a link to Node: Node 24
+// renames its own main thread, and the process is then called MainThread.
 const fakeObsBin = path.join(TMP, 'obs');
-await fs.symlink(process.execPath, fakeObsBin);
-const obsProcess = spawn(fakeObsBin, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
+await fs.writeFile(fakeObsBin, '#!/bin/sh\nread -r _\n', { mode: 0o755 });
+const obsProcess = spawn(fakeObsBin, [], { stdio: ['pipe', 'ignore', 'ignore'] });
 await sleep(100);
 const t5 = await test({ port: closedPort });
 check('OBS running with nothing listening: its WebSocket server is off, and where to turn it on', t5.reason === 'server-off' && /Tools › WebSocket Server Settings/.test(t5.message));
