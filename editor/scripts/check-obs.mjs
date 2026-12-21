@@ -241,10 +241,12 @@ await inPage(editor, 'settings', type('port', String(closedPort)));
 r.savedOff = await messageAfter(editor, 'save');
 r.savedOffSetUp = (await credentials()).obs?.port === closedPort && (await credentials()).obs?.password === PASSWORD;
 // A process named obs and nothing listening: the server is off, and where to turn it on.
+// The process takes its name from the link, and Node runs under any name. A copy
+// of sleep would not do: on some systems sleep is one program of many names,
+// which looks at the name it was started by, and as obs it exits at once.
 const obsBin = path.join(scratch, 'obs');
-await fs.copyFile('/usr/bin/sleep', obsBin);
-await fs.chmod(obsBin, 0o755);
-const obsProcess = spawn(obsBin, ['30'], { stdio: 'ignore' });
+await fs.symlink(process.execPath, obsBin);
+const obsProcess = spawn(obsBin, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
 await sleep(100);
 r.testServerOff = await messageAfter(editor, 'test');
 obsProcess.kill();
