@@ -12,15 +12,18 @@
  *    or no-decks.mjs for a child running `dist/index.js`, and
  *    scripts/test/control-harness.mjs in-process — leaves it with neither of
  *    the desktop's buses, and keeps a suite's own private bus.
- * 2. Every script that starts `dist/index.js`, or loads the code that reads
- *    the lock state, does so through one of those or names a bus of its own.
- * 3. A check that runs the editor (editor/scripts/lib/run-electron-check.mjs)
- *    runs again on a private session bus before any of its own code.
+ * 2. Every script here that starts `dist/index.js`, or loads the code that
+ *    reads the lock state, does so through one of those or names a bus of
+ *    its own.
+ *
+ * Daemon only: it runs where only the root's packages are installed, and in
+ * the release's installed tree, which has no editor scripts. The editor's
+ * checks are held by its own `check:test-buses`.
  *
  *   npm run build:ts && node scripts/smoke-test-buses.mjs
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -70,38 +73,18 @@ for (const how of ['fake-decks.mjs', 'no-decks.mjs', 'control-harness.mjs']) {
   check('a suite’s own buses: kept', got === `${OWN_SYSTEM} | ${OWN_SESSION}`, got);
 }
 
-console.log('every script that starts a daemon');
+console.log('every script here that starts a daemon');
 const THROUGH = /scripts\/test\/(fake-decks|no-decks)\.mjs|control-harness\.mjs|DBUS_SYSTEM_BUS_ADDRESS/;
 const STARTS = /'dist\/index\.js'|drivers\/virtual\.js|services\/session-lock\.js/;
 let seen = 0;
-for (const dir of ['scripts', 'editor/scripts']) {
-  for (const name of readdirSync(path.join(REPO, dir))) {
-    if (!name.endsWith('.mjs')) continue;
-    const text = readFileSync(path.join(REPO, dir, name), 'utf8');
-    if (!STARTS.test(text)) continue;
-    seen++;
-    check(`${dir}/${name}: through the test plumbing, or a bus of its own`, THROUGH.test(text));
-  }
+for (const name of readdirSync(path.join(REPO, 'scripts'))) {
+  if (!name.endsWith('.mjs')) continue;
+  const text = readFileSync(path.join(REPO, 'scripts', name), 'utf8');
+  if (!STARTS.test(text)) continue;
+  seen++;
+  check(`scripts/${name}: through the test plumbing, or a bus of its own`, THROUGH.test(text));
 }
-check('the scripts that start one were found', seen >= 20, `${seen} found`);
-
-console.log('a check that runs the editor');
-{
-  const probe = path.join(TMP, 'probe.mjs');
-  const runner = pathToFileURL(path.join(REPO, 'editor/scripts/lib/run-electron-check.mjs')).href;
-  writeFileSync(probe, `await import(${JSON.stringify(runner)});\nprocess.stdout.write('session ' + process.env.DBUS_SESSION_BUS_ADDRESS);\n`);
-  const run = spawnSync(process.execPath, [probe], {
-    env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: DESKTOP_SESSION, DECKHAND_CHECK_PRIVATE_BUS: '' },
-    encoding: 'utf8',
-    timeout: 60_000,
-  });
-  const address = /session (\S+)/.exec(run.stdout)?.[1] ?? '';
-  check('it ran', run.status === 0, `exit ${run.status}: ${run.stderr.trim().split('\n').pop()}`);
-  check('it runs on a bus of its own, not the desktop’s', address !== '' && address !== DESKTOP_SESSION && !reachesDesktop(address), address || '(no address)');
-}
-function reachesDesktop(address) {
-  return address.includes(`path=${RUNTIME}/bus`);
-}
+check('the scripts that start one were found', seen >= 10, `${seen} found`);
 
 console.log(failures === 0 ? 'test-buses: all checks passed' : `test-buses: ${failures} check(s) failed`);
 process.exit(failures === 0 ? 0 : 1);

@@ -1463,7 +1463,9 @@ The checks:
   `check:tray`, `check:settings`, `check:virtual`, `check:repair`, `check:layout`, `check:background`, `check:appearance`, `check:values`, `check:value-art`, `check:titlebar`, `check:failures`,
   `check:backup`, `check:empty`, `check:one-deck`, `check:multi-deck`,
   `check:obs`, `check:vts`, `check:twitch`, `check:discord` — real
-  Electron against a test harness for the control socket.
+  Electron against a test harness for the control socket — and
+  `check:test-buses`, which holds that they stay off the desktop's own
+  D-Bus buses.
 - **`check:one-deck` runs before every commit touching `editor/` or `src/`**,
   through `scripts/hooks/pre-commit`, once a clone has run `git config
   core.hooksPath scripts/hooks`. With one deck connected the editor must
@@ -1592,7 +1594,8 @@ Each has been hit more than once.
   naming the desktop's own bus, at a socket that does not exist, and keeps a
   suite's private one; a suite that tests locking gives its daemon a private
   bus with `fake-logind.mjs`. Start a test daemon only through those.
-  `smoke-test-buses` holds this.
+  `smoke-test-buses` holds this for the daemon's suites, `check:test-buses`
+  for the editor's.
 - **No test connects to OBS's default port, 4455.** A real OBS on the
   machine may be listening there, and the test then talks to it — and
   passes or fails on what that OBS says. Tests use the fake's own port, or
