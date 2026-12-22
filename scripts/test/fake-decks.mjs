@@ -6,5 +6,7 @@
  * are loaded by specifier.
  */
 import { register } from 'node:module';
+// Never the desktop's own D-Bus buses: its lock state would put the fake deck to sleep (no-live-buses.mjs).
+import './no-live-buses.mjs';
 
 register('./fake-decks-hooks.mjs', import.meta.url);

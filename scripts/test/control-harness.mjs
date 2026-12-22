@@ -11,6 +11,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+// Never the desktop's own D-Bus buses: its lock state would put a virtual deck's touches, or a Stream Deck, to sleep (no-live-buses.mjs).
+import './no-live-buses.mjs';
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
