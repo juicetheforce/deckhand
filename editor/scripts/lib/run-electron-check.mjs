@@ -6,6 +6,13 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import electronPath from 'electron';
+import { onPrivateBus } from './drive-editor.mjs';
+
+// The calling check runs again on a private session bus, before any of its own
+// code: Electron, the editor and anything the check starts never reach the
+// desktop's bus, where the editor would read the desktop's own shortcuts and
+// GTK would start services. Returns only in the re-run, as onPrivateBus does.
+await onPrivateBus('DECKHAND_CHECK_PRIVATE_BUS');
 
 // DECKHAND_CHECK_INSTALLED_EDITOR=<dir> runs an installed editor instead of
 // this checkout's: <dir> is an app directory's editor/, as scripts/install.sh

@@ -1414,7 +1414,9 @@ under `dbus-run-session`). `scripts/test/fake-gio.mjs`,
 `fake-gsettings.mjs` and `fake-systemd-run.mjs` stand in for the programs an
 app key uses (`scripts/smoke-apps.mjs`). `scripts/test/no-decks.mjs` and
 `scripts/test/fake-decks.mjs` give a child process no decks, or decks a test
-can plug and unplug while the daemon runs. For virtual decks,
+can plug and unplug while the daemon runs, and keep it off the desktop's own
+D-Bus buses, as `control-harness.mjs` does for a daemon run in-process
+(`no-live-buses.mjs`; Traps in the checks, below). For virtual decks,
 `scripts/test/fake-panel.mjs` stands in for the display helper
 (`DECKHAND_PANEL_BIN`), `fake-sysfs.mjs` builds a scratch `/sys/class/drm`,
 `/sys/class/input` and udev database of screens and touchscreens, and
@@ -1572,8 +1574,25 @@ Each has been hit more than once.
   `credentials.json` lives — and gets a scratch one unless the script set
   it. A check window is never shown, on every path that opens one, or it
   takes the desktop's keyboard mid-run. Electron's startup asks the session
-  bus for the desktop portal, starting services that outlive the run — why
-  `screenshot.mjs` uses a bus config with no service directories.
+  bus for the desktop portal, starting services that outlive the run, and
+  the editor asks it for the desktop's own shortcuts — so every check that
+  starts the editor runs again on a private bus with no service directories
+  before any of its own code (`onPrivateBus` in
+  `editor/scripts/lib/drive-editor.mjs`, which `run-electron-check.mjs`
+  calls on import).
+- **A test daemon on the desktop's own D-Bus buses sees the desktop's
+  state.** The daemon follows logind's lock state on the system bus: while
+  the session is locked, or is not the active one, a Stream Deck sleeps —
+  its first press only wakes it — and a virtual deck takes no touches. A
+  suite that presses a key then passes with the screen unlocked and fails
+  if the screen locks during the run. On the session bus the daemon finds
+  the desktop's media players and its power management's inhibitions.
+  `scripts/test/no-live-buses.mjs`, imported by `fake-decks.mjs`,
+  `no-decks.mjs` and `control-harness.mjs`, points an address left unset, or
+  naming the desktop's own bus, at a socket that does not exist, and keeps a
+  suite's private one; a suite that tests locking gives its daemon a private
+  bus with `fake-logind.mjs`. Start a test daemon only through those.
+  `smoke-test-buses` holds this.
 - **No test connects to OBS's default port, 4455.** A real OBS on the
   machine may be listening there, and the test then talks to it — and
   passes or fails on what that OBS says. Tests use the fake's own port, or
