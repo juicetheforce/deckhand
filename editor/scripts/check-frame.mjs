@@ -189,7 +189,9 @@ const r = {};
     // One at a time: the editor answers one question after another.
     r.at = {};
     for (const [key] of looks) r.at[key] = await drawn(editor, key);
-    r.captured = (await capture(editor, file)) !== null;
+    const shot = await capture(editor, file);
+    r.captured = shot !== null;
+    r.drawn = shot?.drawn;
     await closeEditor(editor);
   }
   check('six decks side by side fit the window at 100%, so a unit is a pixel', () => assert.ok(Object.values(r.at).every((d) => d.zoom === 1), String(r.at.plain.zoom)));
@@ -342,7 +344,7 @@ r.editingIcon = await page(`document.querySelector('${icon(BAR)}').disabled`);
 // ---------------------------------------------------------------------------
 check('the picture of a deck in the editor is the deck\'s own: six frames, pixel by pixel', () => {
   assert.equal(r.captured, true, 'the window was not captured');
-  for (const [key, far] of Object.entries(r.far)) assert.ok(far < 3, `${key}: ${far}% of its pixels are another colour (${JSON.stringify(r.far)})`);
+  for (const [key, far] of Object.entries(r.far)) assert.ok(far < 3, `${key}: ${far}% of its pixels are another colour (${JSON.stringify(r.far)}; drawn before the capture: ${r.drawn})`);
 });
 check('at its own size, the keys in from its edge by the padding, its background under all of it', () => {
   assert.deepEqual([r.bar.size, r.bar.key1, r.bar.ground, r.bar.grounds], [[588, 178], [12, 12, 72, 72], [0, 0, 588, 178], 1]);

@@ -230,7 +230,32 @@ const linesOf = async (file) => {
   const text = await fs.readFile(file, 'utf8').catch(() => '');
   return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter(Boolean);
 };
-const frames = async () => (await linesOf(PANEL_LOG)).map((l) => JSON.parse(l));
+/**
+ * Every frame the stand-in helper has logged, each line parsed once. The log only grows, and with whole images
+ * in it reaches tens of MB: read and parsed whole on every call, one call took longer on a slower machine than
+ * the steps it was timing (Turn off's 700 ms had gone before the click meant to put it away).
+ */
+const parsedLog = { bytes: 0, frames: [] };
+const frames = async () => {
+  const file = await fs.open(PANEL_LOG, 'r').catch(() => null);
+  if (!file) return [...parsedLog.frames];
+  try {
+    const { size } = await file.stat();
+    if (size > parsedLog.bytes) {
+      const chunk = Buffer.alloc(size - parsedLog.bytes);
+      const { bytesRead } = await file.read(chunk, 0, chunk.length, parsedLog.bytes);
+      // Whole lines only: the last may still be being written.
+      const end = chunk.subarray(0, bytesRead).lastIndexOf(0x0a);
+      if (end >= 0) {
+        for (const line of chunk.subarray(0, end).toString('utf8').split('\n')) if (line) parsedLog.frames.push(JSON.parse(line));
+        parsedLog.bytes += end + 1;
+      }
+    }
+  } finally {
+    await file.close();
+  }
+  return [...parsedLog.frames];
+};
 const typed = async () => (await linesOf(INPUT_LOG)).map((l) => JSON.parse(l)).filter((e) => ['TAP', 'DOWN', 'UP', 'COMBO'].includes(e.cmd)).map((e) => `${e.cmd} ${e.codes.join('+')}`);
 const says = async (output, ...events) => {
   for (const event of events) {
@@ -632,7 +657,8 @@ console.log('a right-click');
   at = (await frames()).length;
   await click(point(0, 0));
   const back = (await images(at)).at(-1);
-  check('a click anywhere else puts it away, and presses nothing', back.w === 86 && back.x === off.x && pixel(back, 2, 18)[3] === 0 && pixel(back, 12, 18).join() === '0,192,0,255' && (await typed()).length === 0, [back.w, pixel(back, 2, 18), pixel(back, 12, 18), await typed()]);
+  // Nothing drawn since the click is Turn off left where it was: a failure, not a stop.
+  check('a click anywhere else puts it away, and presses nothing', back !== undefined && back.w === 86 && back.x === off.x && pixel(back, 2, 18)[3] === 0 && pixel(back, 12, 18).join() === '0,192,0,255' && (await typed()).length === 0, back === undefined ? ['nothing drawn', await typed()] : [back.w, pixel(back, 2, 18), pixel(back, 12, 18), await typed()]);
   await session.clearPreview('k2').catch(() => {});
   await click(point(0, 0));
   check('…and the next one is a press again', (await typed()).length === 1);
@@ -1090,26 +1116,48 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
     }
 
     // A page change, frame by frame: the samples of the log are the surface's, 16 across and 6 down.
-    await session.goToPage('red');
-    await sleep(300);
-    await fs.writeFile(PRESENTS, '');
-    for (const page of ['green', 'red', 'green', 'red', 'green', 'red']) {
-      await session.goToPage(page);
-      await sleep(90);
+    // A page asked while the one before is still being drawn replaces it, by design: how many are shown when they
+    // come quickly is the machine's speed, and a slower one draws a page in more than 90 ms. What is checked is that
+    // whatever is shown is whole: each page shown when it is waited for, and when they come faster than they are
+    // drawn, every frame still wholly one page, the last asked shown last.
+    const COLOURS = { red: { key: 'ff0000', ground: '400000' }, green: { key: '00ff00', ground: '004000' }, alike: { key: '00ff00', ground: '400000' } };
+    /** Which of two pages a frame is, wholly: 'mixed' with anything only the other has, 'blank' with fewer than 20 samples of its keys. */
+    const pageOf = (samples, [a, b]) => {
+      const only = (p, q) => [COLOURS[p].key, COLOURS[p].ground].filter((c) => c !== COLOURS[q].key && c !== COLOURS[q].ground);
+      const isA = samples.some((s) => only(a, b).includes(s));
+      const isB = samples.some((s) => only(b, a).includes(s));
+      if (isA && isB) return 'mixed';
+      const page = isA ? a : isB ? b : null;
+      return page && samples.filter((s) => s === COLOURS[page].key).length >= 20 ? page : 'blank';
+    };
+    const shownOf = async (pair) => (await linesOf(PRESENTS)).map((l) => pageOf(l.split(' ').slice(2), pair));
+    /** From the first of the pair, `count` changes to and fro; each waited for until it is shown, or `gap` ms apart. Returns the pages asked and every frame shown. */
+    const pageChanges = async (pair, count, { waited = false, gap = 0 }) => {
+      await session.goToPage(pair[0]);
+      await until(async () => (await shownOf(pair)).at(-1) === pair[0], 3000);
+      await sleep(150);
+      await fs.writeFile(PRESENTS, '');
+      const asked = Array.from({ length: count }, (_, i) => pair[(i + 1) % 2]);
+      for (const page of asked) {
+        const before = (await shownOf(pair)).length;
+        await session.goToPage(page);
+        if (waited) await until(async () => (await shownOf(pair)).slice(before).includes(page), 3000);
+        else await sleep(gap);
+      }
+      await until(async () => (await shownOf(pair)).at(-1) === asked.at(-1), 3000);
+      await sleep(150);
+      return { asked, shown: await shownOf(pair) };
+    };
+    const wholly = (shown) => shown.every((p) => p !== 'mixed' && p !== 'blank');
+    /** The pages in the order shown, a page shown in two frames running once. */
+    const inTurn = (shown) => shown.filter((p, i) => p !== shown[i - 1]);
+    for (const [pair, count, what] of [[['red', 'green'], 6, 'six page changes'], [['red', 'alike'], 4, '…four between two pages alike but for their keys']]) {
+      const one = await pageChanges(pair, count, { waited: true });
+      check(`${what}, each waited for: ${one.shown.length} frames, each wholly one page or the other, none without its keys, every page shown in turn`, wholly(one.shown) && JSON.stringify(inTurn(one.shown)) === JSON.stringify(one.asked), one.shown);
+      const quick = await pageChanges(pair, count, { gap: 90 });
+      const atOnce = await pageChanges(pair, count, { gap: 0 });
+      check(`…asked 90 ms apart, and all at once: ${quick.shown.length} and ${atOnce.shown.length} frames, each wholly one page, the last asked shown last`, [quick, atOnce].every(({ asked, shown }) => shown.length > 0 && wholly(shown) && shown.at(-1) === asked.at(-1)), [quick.shown, atOnce.shown]);
     }
-    const shown = (await linesOf(PRESENTS)).map((l) => l.split(' ').slice(2));
-    const mixed = shown.filter((samples) => samples.some((s) => /^ff0000$|^400000$/.test(s)) && samples.some((s) => /^00ff00$|^004000$/.test(s)));
-    const blank = shown.filter((samples) => samples.filter((s) => /^(ff0000|00ff00)$/.test(s)).length < 20);
-    check(`six page changes, ${shown.length} frames: each wholly one page or the other, none without its keys`, shown.length >= 6 && mixed.length === 0 && blank.length === 0, { mixed: mixed.length, blank: blank.length, frames: shown.length });
-
-    await fs.writeFile(PRESENTS, '');
-    for (const page of ['alike', 'red', 'alike', 'red']) {
-      await session.goToPage(page);
-      await sleep(90);
-    }
-    const alike = (await linesOf(PRESENTS)).map((l) => l.split(' ').slice(2));
-    const both = alike.filter((samples) => samples.includes('ff0000') && samples.includes('00ff00'));
-    check(`…and between two pages alike but for their keys, ${alike.length} frames`, alike.length >= 4 && both.length === 0, { mixed: both.length, frames: alike.length });
 
     const helperPid = Number((await fs.readFile(PID, 'utf8')).trim());
     const child = execFileSync('pgrep', ['-P', String(helperPid), '-f', 'deckhand-panel']).toString().trim().split('\n')[0];
