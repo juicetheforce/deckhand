@@ -91,8 +91,34 @@ export async function inPage(editor, which, expression) {
   return report.result;
 }
 
-/** The editor's window, or the settings window, as a PNG at `file` (check mode 'tray' only), for looking at it; null if it could not. */
+/**
+ * Every image of a window's page decoded — its <img> elements and its CSS background images — and then two
+ * animation frames, so that its last frame drawn shows them. A window never shown may draw as rarely as once a
+ * second, and capturePage() returns the last frame drawn, not the page as it is now: captured without this, a
+ * picture loaded since that frame is missing from it. At most `ms`, for a window that draws no frames at all;
+ * says whether the frames came.
+ */
+async function drawnSince(editor, which, ms = 4000) {
+  return inPage(
+    editor,
+    which,
+    `(async () => {
+      const urls = new Set();
+      for (const el of document.querySelectorAll('*')) for (const [, url] of getComputedStyle(el).backgroundImage.matchAll(/url\\("?([^")]+)"?\\)/g)) urls.add(url);
+      const decoded = [...document.images].map((img) => img.decode().catch(() => undefined));
+      for (const url of urls) { const img = new Image(); img.src = url; decoded.push(img.decode().catch(() => undefined)); }
+      const frames = Promise.all(decoded).then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))));
+      return Promise.race([frames, new Promise((r) => setTimeout(() => r(false), ${ms}))]);
+    })()`,
+  );
+}
+
+/**
+ * The editor's window, or the settings window, as a PNG at `file` (check mode 'tray' only), for looking at it; null if
+ * it could not. Taken once what the page shows has been drawn (drawnSince); `drawn` is false when it never was.
+ */
 export async function capture(editor, file, which = 'editor') {
+  const drawn = await drawnSince(editor, which);
   const report = await ask(editor, `${which === 'settings' ? 'capture-settings' : 'capture'} ${file}`, 'captured');
-  return report && !report.error ? report : null;
+  return report && !report.error ? { ...report, drawn } : null;
 }

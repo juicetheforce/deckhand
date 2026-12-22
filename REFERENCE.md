@@ -1556,6 +1556,15 @@ Each has been hit more than once.
 - **Hidden windows deliver no `ResizeObserver` callbacks, never finish lazy
   `<img>` loads, and cache icon URLs.** A check that depends on any of them
   passes or fails for the wrong reason.
+- **A window never shown may draw as rarely as once a second, and
+  `capturePage()` returns the last frame it drew**, not the page as it is
+  now. A picture that loaded after that frame is missing from the capture,
+  though the page holds it and its `<img>` reports it complete; whether a
+  frame happened to fall between the load and the capture decides the
+  result, so the same check can pass one run and fail the next.
+  `capture()` in `editor/scripts/lib/drive-editor.mjs` waits for every
+  image in the page to be decoded and then two animation frames; capture
+  only through it.
 - **Editor checks must never touch an installed daemon or the real session
   bus.** They point `DECKHAND_SOCKET`, `DECKHAND_CONFIG_DIR` and
   `DECKHAND_STATE_DIR` at scratch paths. The daemon the control harness
