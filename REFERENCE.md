@@ -1254,7 +1254,10 @@ Input mode show Discord's own state, including changes you make in Discord.
 (`com.discordapp.Discord`), or a package that installs Discord itself, such
 as Fedora's from the Terra repository; both are supported. Discord's own
 `.deb` and `.tar.gz` put their connection in the same place as Terra's
-package, but haven't been tried. **Vesktop isn't supported**,
+package, but haven't been tried. **The Snap isn't found**, the Discord
+that Ubuntu's App Center installs: it keeps its connection where Deckhand
+doesn't look, so Deckhand says Discord isn't running. On Ubuntu, install
+the Flathub Flatpak instead. **Vesktop isn't supported**,
 and neither are other third-party Discord apps or Discord in a browser:
 Deckhand needs the official app's connection. If Vesktop is the Discord you
 run, Deckhand's Discord keys won't work with it.
@@ -1338,6 +1341,7 @@ computer.
 **Known gaps.**
 
 - **Vesktop and other third-party clients**, as above.
+- **Discord as a Snap**, as above: use the Flathub Flatpak.
 - **Voice channels in servers only**: Join channel can't call a direct
   message or a group.
 - **User volume works only on someone in your voice channel.**

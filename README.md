@@ -345,7 +345,8 @@ quieter for you. Mute, Deafen and Input mode show Discord's own state.
   profile with Discord keys, can take a few seconds before the keys respond;
   until then they show they're connecting.
 - **The official app only**: the Flathub Flatpak, or a package of Discord
-  itself. Not Vesktop.
+  itself. Not Vesktop, and not the Snap, which Ubuntu's App Center
+  installs: on Ubuntu, use the Flathub Flatpak.
 
 The tokens stay on your computer, in the same file only you can read as the
 OBS password ([SECURITY.md](SECURITY.md), [PRIVACY.md](PRIVACY.md)).
@@ -444,6 +445,9 @@ And what it doesn't do well yet:
 - **Twitch keys act on your own channel only**, not one you moderate.
 - **Discord keys need the official Discord app.** Vesktop and other
   third-party clients aren't supported.
+- **Discord installed as a Snap isn't found.** It's what Ubuntu's App
+  Center installs; Deckhand says Discord isn't running. Use the Flathub
+  Flatpak instead.
 - **A Twitch clip that fails after the press** isn't reported. Twitch
   accepts the press and makes the clip in the background; Deckhand doesn't
   keep asking whether it worked.
