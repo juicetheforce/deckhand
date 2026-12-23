@@ -22,6 +22,7 @@ import * as notifications from './services/notifications.js';
 import * as sessionLock from './services/session-lock.js';
 import * as soundService from './services/sounds.js';
 import * as virtualPower from './services/virtual-power.js';
+import * as touchMap from './services/gnome-touch-map.js';
 import * as discordService from './services/discord.js';
 import * as obsService from './services/obs.js';
 import * as twitchService from './services/twitch.js';
@@ -530,6 +531,8 @@ async function main(): Promise<void> {
   // Off stays off across a restart: read before the first scan opens anything.
   virtualPower.load();
   virtualPower.forgetMissing();
+  // On GNOME, a touchscreen mapping whose pairing went while the daemon was not running is put back (services/gnome-touch-map.ts).
+  void touchMap.settle(touchMap.pairedTouchscreens(config));
   const stopPower = virtualPower.subscribe((deck) => {
     console.log(virtualPower.isOff(deck) ? `[main] virtual deck ${deck} turned off: its screen and touchscreen go back to the desktop` : `[main] virtual deck ${deck} turned on`);
     void requestScan();

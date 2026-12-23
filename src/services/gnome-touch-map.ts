@@ -1,0 +1,412 @@
+import * as dbus from 'dbus-next';
+import { execFile } from 'node:child_process';
+import { readFileSync, promises as fs } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { STATE_DIR } from '../backups.js';
+import { mutterConnector } from '../connector-names.js';
+
+/**
+ * On GNOME, the screen a paired touchscreen's touches go to.
+ *
+ * A virtual deck reads its touchscreen directly, grabbed, so while it is on the
+ * desktop never sees those touches. While it is off they are the desktop's, and
+ * GNOME sends a touchscreen nobody has mapped to its built-in monitor, else
+ * another screen (measured on GNOME 50.1 with no built-in monitor: the
+ * primary), and has no Settings page to change it. So **on GNOME, pairing a
+ * touchscreen writes its mapping**, removing the pairing puts back whatever was
+ * there before, and uninstalling does the same (Ryan's decision, 2026-12-20;
+ * what was there before restored rather than cleared, 2026-12-22). **Nothing
+ * is written unless mutter's DisplayConfig is on the session bus**, so KDE,
+ * which may have GNOME's schemas installed too, is never touched.
+ *
+ * The mapping is `org.gnome.desktop.peripherals.touchscreen`'s `output`,
+ * relocated per touchscreen model at
+ * `/org/gnome/desktop/peripherals/touchscreens/<vid>:<pid>/`, as mutter's own
+ * `[vendor, product, serial]` for the screen (from DisplayConfig's
+ * GetCurrentState, never made from the daemon's EDID key, which is not
+ * mutter's), with mutter's connector name as a fourth only when another
+ * connected screen has the same three: mutter 50.1 uses the fourth only then
+ * (`meta-input-mapper.c`, read). **Mutter treats an unset key as automatic and
+ * any value, `['', '', '']` included, as set**, so what was there before is
+ * read with `dconf read`, which prints nothing for an unset key, and put back
+ * with `dconf reset` when it was unset.
+ *
+ * **One mapping per touchscreen model**: two identical touchscreens share it,
+ * so GNOME sends both to one screen whatever is written. The first paired is
+ * mapped; a second of the same model is paired as always and the journal says
+ * so once (Ryan, 2026-12-22, a known limit). It matters only while those decks
+ * are off: while on, each grabs its own touchscreen.
+ *
+ * **A value someone has changed since Deckhand wrote it is theirs**: removing
+ * the pairing then leaves it as it is. **And nothing is put back away from
+ * GNOME either**: every write, the undo's included, needs mutter on the bus —
+ * which also keeps a test's daemon, held off the desktop's buses, from ever
+ * acting on a real record (scripts/test/no-live-buses.mjs).
+ *
+ * What was written, and what was there before, is kept in the state directory
+ * (`gnome-touch-map.json`), so it survives restarts and the uninstaller can put
+ * it back (`node dist/services/gnome-touch-map.js restore`). One change at a
+ * time. Nothing here runs at rest: only a pairing, its removal, the daemon's
+ * start (a pairing removed while it was not running), and uninstalling.
+ */
+
+/** Where what was written, and what was there before, is kept. */
+export const MAP_PATH = path.join(STATE_DIR, 'gnome-touch-map.json');
+/** `dconf`; overridable for tests only. */
+const DCONF = process.env.DECKHAND_DCONF ?? 'dconf';
+const DISPLAY_CONFIG = 'org.gnome.Mutter.DisplayConfig';
+
+/** One touchscreen model's mapping, as Deckhand wrote it. */
+interface Entry {
+  /** What `dconf read` gave before Deckhand wrote anything: null when the key was unset. */
+  before: string | null;
+  /** What `dconf read` gave after Deckhand wrote it. */
+  wrote: string;
+  /** The deck whose screen is written. */
+  writer: string;
+  /** Every deck paired with a touchscreen of this model, and the value its screen would be. */
+  decks: Record<string, string>;
+}
+interface State {
+  touchscreens: Record<string, Entry>;
+}
+
+export interface TouchModel {
+  vendor: string;
+  product: string;
+}
+
+export interface MapResult {
+  /** Whether the mapping now sends this touchscreen's touches to this deck's screen. */
+  mapped: boolean;
+  /** What happened, in a few words, for the journal and the reply. */
+  says: string;
+}
+
+/** The model as mutter keys its setting (`%.4x:%.4x`), or null when the IDs are not four hex digits each. */
+export function modelOf(touch: TouchModel): string | null {
+  const vendor = touch.vendor.toLowerCase();
+  const product = touch.product.toLowerCase();
+  return /^[0-9a-f]{4}$/.test(vendor) && /^[0-9a-f]{4}$/.test(product) ? `${vendor}:${product}` : null;
+}
+
+/** Each virtual deck in the config with a touchscreen, and that touchscreen's model. */
+export function pairedTouchscreens(config: { decks?: Record<string, { virtual?: { touch?: TouchModel } }> } | null): Map<string, string> {
+  const paired = new Map<string, string>();
+  for (const [deck, def] of Object.entries(config?.decks ?? {})) {
+    const model = def.virtual?.touch ? modelOf(def.virtual.touch) : null;
+    if (model) paired.set(deck, model);
+  }
+  return paired;
+}
+
+/** The key of a touchscreen model's mapping, as dconf names it. */
+export function settingKey(model: string): string {
+  return `/org/gnome/desktop/peripherals/touchscreens/${model}/output`;
+}
+
+/** An array of strings as GVariant text, for `dconf write`: `['GRA', 'HD Display', '0x00000000']`. */
+export function gvariantStrings(values: readonly string[]): string {
+  return `[${values.map((v) => `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`).join(', ')}]`;
+}
+
+// ---- dconf ----
+
+class DconfError extends Error {}
+
+function dconf(args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(DCONF, args, { timeout: 5000, encoding: 'utf8' }, (err, stdout, stderr) => {
+      if (err) {
+        const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
+        reject(new DconfError(missing ? `${DCONF} is not installed` : `dconf ${args[0]} failed: ${(stderr || err.message).trim()}`));
+      } else resolve(stdout.trim());
+    });
+  });
+}
+
+/** The key's value as dconf prints it, or null when it is unset. */
+async function readKey(key: string): Promise<string | null> {
+  const value = await dconf(['read', key]);
+  return value === '' ? null : value;
+}
+
+/** Put a key back as it was: its old value, or unset. */
+async function putBack(key: string, before: string | null): Promise<void> {
+  if (before === null) await dconf(['reset', key]);
+  else await dconf(['write', key, before]);
+}
+
+// ---- mutter ----
+
+/** A screen as mutter names it. */
+interface MutterScreen {
+  connector: string;
+  vendor: string;
+  product: string;
+  serial: string;
+}
+
+interface DbusInterface {
+  NameHasOwner(name: string): Promise<boolean>;
+}
+interface DisplayConfig {
+  GetCurrentState(): Promise<[number, Array<[[string, string, string, string], unknown, unknown]>, unknown, unknown]>;
+}
+
+/**
+ * The connected screens as mutter names them, or null when mutter's
+ * DisplayConfig is not on the session bus (not GNOME), or there is no session
+ * bus. Asked by name first, so nothing is started by asking.
+ */
+async function mutterScreens(): Promise<MutterScreen[] | null> {
+  let bus: dbus.MessageBus;
+  try {
+    bus = dbus.sessionBus();
+  } catch {
+    return null;
+  }
+  // A bus that cannot be reached says so here, not as an uncaught error.
+  const lost = new Promise<null>((resolve) => bus.on('error', () => resolve(null)));
+  const ask = async (): Promise<MutterScreen[] | null> => {
+    const daemon = await bus.getProxyObject('org.freedesktop.DBus', '/org/freedesktop/DBus');
+    const names = daemon.getInterface('org.freedesktop.DBus') as unknown as DbusInterface;
+    if (!(await names.NameHasOwner(DISPLAY_CONFIG))) return null;
+    const object = await bus.getProxyObject(DISPLAY_CONFIG, '/org/gnome/Mutter/DisplayConfig');
+    const config = object.getInterface(DISPLAY_CONFIG) as unknown as DisplayConfig;
+    const [, monitors] = await config.GetCurrentState();
+    return monitors.map(([[connector, vendor, product, serial]]) => ({ connector, vendor, product, serial }));
+  };
+  try {
+    return await Promise.race([ask(), lost]);
+  } catch {
+    return null;
+  } finally {
+    bus.disconnect();
+  }
+}
+
+/** The screen on the kernel's connector `output`: as given, else as mutter spells it. */
+function screenOn(screens: MutterScreen[], output: string): MutterScreen | undefined {
+  return screens.find((s) => s.connector === output) ?? screens.find((s) => s.connector === mutterConnector(output));
+}
+
+/** Mutter's mapping for a screen: its three strings, and its connector when another screen shares them. */
+function valueFor(screen: MutterScreen, screens: MutterScreen[]): string[] {
+  const three = [screen.vendor, screen.product, screen.serial];
+  const twin = screens.some((s) => s !== screen && s.vendor === screen.vendor && s.product === screen.product && s.serial === screen.serial);
+  return twin ? [...three, screen.connector] : three;
+}
+
+// ---- what was written ----
+
+function load(): State {
+  let text: string;
+  try {
+    text = readFileSync(MAP_PATH, 'utf8');
+  } catch {
+    return { touchscreens: {} };
+  }
+  try {
+    const saved = JSON.parse(text) as Partial<State>;
+    if (typeof saved.touchscreens !== 'object' || saved.touchscreens === null) throw new Error('no "touchscreens"');
+    return { touchscreens: saved.touchscreens };
+  } catch (err) {
+    // Kept, not overwritten, so what it says can still be put back by hand.
+    throw new Error(`${MAP_PATH} cannot be read (${(err as Error).message}): nothing is changed until it is fixed or removed`);
+  }
+}
+
+async function save(state: State): Promise<void> {
+  if (Object.keys(state.touchscreens).length === 0) {
+    await fs.rm(MAP_PATH, { force: true });
+    return;
+  }
+  const temp = `${MAP_PATH}.${process.pid}.tmp`;
+  await fs.mkdir(STATE_DIR, { recursive: true, mode: 0o700 });
+  await fs.writeFile(temp, JSON.stringify(state, null, 2) + '\n');
+  await fs.rename(temp, MAP_PATH);
+}
+
+/** One change at a time, each reading the file afresh. */
+let queue: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const next = queue.then(work, work);
+  queue = next.catch(() => undefined);
+  return next;
+}
+
+function log(line: string): void {
+  console.log(`[touch-map] ${line}`);
+}
+
+/**
+ * A deck is no longer paired with a touchscreen of `model`'s: if it was the one
+ * written, the next deck of that model is written instead, or, with none left,
+ * what was there before is put back — unless someone has changed it since.
+ */
+async function releaseFrom(state: State, model: string, deck: string): Promise<void> {
+  const entry = state.touchscreens[model];
+  if (!entry || !(deck in entry.decks)) return;
+  delete entry.decks[deck];
+  const key = settingKey(model);
+  if (entry.writer !== deck) return;
+  const now = await readKey(key);
+  const next = Object.keys(entry.decks).sort()[0];
+  if (now !== entry.wrote) {
+    log(`${key} was changed since Deckhand wrote it: left as it is`);
+    if (next === undefined) delete state.touchscreens[model];
+    else entry.writer = next;
+    return;
+  }
+  if (next === undefined) {
+    await putBack(key, entry.before);
+    delete state.touchscreens[model];
+    log(`${key} put back as it was before pairing: ${entry.before ?? 'unset'}`);
+    return;
+  }
+  await dconf(['write', key, entry.decks[next]]);
+  entry.writer = next;
+  entry.wrote = (await readKey(key)) ?? '';
+  log(`${key} now ${entry.wrote}, for ${next}, the other deck with this touchscreen model`);
+}
+
+/**
+ * A touchscreen of `touch`'s model was paired with `deck`, shown on the
+ * kernel's connector `output`: on GNOME, send its touches to that screen.
+ * Called by the editor once the pairing is saved (`virtual.mapTouch`).
+ */
+export function mapPairing(deck: string, output: string, touch: TouchModel): Promise<MapResult> {
+  return oneAtATime(async () => {
+    const model = modelOf(touch);
+    if (!model) throw new Error(`a touchscreen's vendor and product are four hex digits each, not ${touch.vendor}:${touch.product}`);
+    const screens = await mutterScreens();
+    if (screens === null) return { mapped: false, says: 'not GNOME: nothing written' };
+    const state = load();
+    // A deck has one touchscreen: one of another model it had is let go first.
+    for (const other of Object.keys(state.touchscreens)) if (other !== model) await releaseFrom(state, other, deck);
+    await save(state);
+    const screen = screenOn(screens, output);
+    if (!screen) {
+      log(`mutter has no screen on ${output} (${mutterConnector(output)}): nothing written for ${model}`);
+      return { mapped: false, says: `mutter has no screen on ${output}` };
+    }
+    const value = gvariantStrings(valueFor(screen, screens));
+    const key = settingKey(model);
+    const entry = state.touchscreens[model];
+    if (entry && entry.writer !== deck) {
+      entry.decks[deck] = value;
+      await save(state);
+      if (value === entry.decks[entry.writer]) return { mapped: true, says: `already ${entry.wrote}` };
+      log(`GNOME keeps one mapping per touchscreen model, so every ${model} touchscreen goes to the screen of ${entry.writer} while its deck is off, ${deck}'s too`);
+      return { mapped: false, says: `GNOME sends every ${model} touchscreen to one screen: ${entry.writer}'s` };
+    }
+    // This deck again (Tap again), or the first of its model.
+    const was = entry ? { wrote: entry.wrote, value: entry.decks[deck] } : null;
+    const fresh: Entry = entry ?? { before: await readKey(key), wrote: value, writer: deck, decks: {} };
+    fresh.decks[deck] = value;
+    fresh.writer = deck;
+    fresh.wrote = value;
+    state.touchscreens[model] = fresh;
+    // Kept before it is written, so a write that lands is never forgotten.
+    await save(state);
+    try {
+      await dconf(['write', key, value]);
+    } catch (err) {
+      // As it was: nothing was written.
+      if (was) {
+        fresh.wrote = was.wrote;
+        fresh.decks[deck] = was.value;
+      } else {
+        delete state.touchscreens[model];
+      }
+      await save(state);
+      throw err;
+    }
+    fresh.wrote = (await readKey(key)) ?? value;
+    await save(state);
+    log(`${key} = ${fresh.wrote}, for ${deck} on ${output} (before: ${fresh.before ?? 'unset'})`);
+    return { mapped: true, says: fresh.wrote };
+  });
+}
+
+/** `deck` is no longer paired with any touchscreen (`virtual.unmapTouch`). */
+export function releasePairing(deck: string): Promise<void> {
+  return oneAtATime(async () => {
+    if ((await mutterScreens()) === null) return;
+    const state = load();
+    for (const model of Object.keys(state.touchscreens)) await releaseFrom(state, model, deck);
+    await save(state);
+  });
+}
+
+/**
+ * At start: a pairing removed while the daemon was not running, or replaced by
+ * one of another touchscreen model, is let go as if removed then. `paired` is
+ * each virtual deck's touchscreen model in the config.
+ */
+export function settle(paired: ReadonlyMap<string, string>): Promise<void> {
+  return oneAtATime(async () => {
+    if ((await mutterScreens()) === null) return;
+    let state: State;
+    try {
+      state = load();
+    } catch (err) {
+      log((err as Error).message);
+      return;
+    }
+    for (const [model, entry] of Object.entries(state.touchscreens)) {
+      for (const deck of Object.keys(entry.decks)) if (paired.get(deck) !== model) await releaseFrom(state, model, deck);
+    }
+    await save(state);
+  }).catch((err) => log(`cannot put a mapping back: ${(err as Error).message}`));
+}
+
+/**
+ * Uninstalling: every mapping Deckhand wrote put back, and the record removed.
+ * Returns what it says. Away from GNOME it changes nothing, and says what to run
+ * there instead, since the record goes with the state directory.
+ */
+export function restoreAll(): Promise<string[]> {
+  return oneAtATime(async () => {
+    const state = load();
+    const said: string[] = [];
+    if (Object.keys(state.touchscreens).length > 0 && (await mutterScreens()) === null) {
+      for (const [model, entry] of Object.entries(state.touchscreens)) {
+        const key = settingKey(model);
+        said.push(`not on GNOME, so left as it is: ${key}; on GNOME, ${entry.before === null ? `dconf reset ${key}` : `dconf write ${key} "${entry.before}"`}`);
+      }
+      return said;
+    }
+    for (const [model, entry] of Object.entries(state.touchscreens)) {
+      const key = settingKey(model);
+      if ((await readKey(key)) !== entry.wrote) said.push(`${key}: changed since Deckhand wrote it, left as it is`);
+      else {
+        await putBack(key, entry.before);
+        said.push(`${key}: put back as it was, ${entry.before ?? 'unset'}`);
+      }
+      delete state.touchscreens[model];
+      await save(state);
+    }
+    return said;
+  });
+}
+
+/** Settled once every change so far is done: for the tests. */
+export function settled(): Promise<void> {
+  return queue.then(() => undefined);
+}
+
+// `node dist/services/gnome-touch-map.js restore`: the uninstaller's, with the daemon stopped.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv[2] === 'restore') {
+  restoreAll().then(
+    (said) => {
+      for (const line of said) console.log(line);
+    },
+    (err) => {
+      console.error((err as Error).message);
+      process.exitCode = 1;
+    },
+  );
+}

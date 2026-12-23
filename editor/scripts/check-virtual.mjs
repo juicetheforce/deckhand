@@ -32,6 +32,10 @@
 // - The screen list: name, size and resolution, the laptop's own screen
 //   marked built-in, a screen already a deck left out; no touch on the screen
 //   chosen says so.
+// - On GNOME (a fake mutter on the check's private bus, a stand-in dconf on a
+//   scratch database): Add writes the touchscreen's mapping, mutter's own three
+//   strings for the screen; Remove puts back what was there before. KDE's way,
+//   with no mutter, is check:repair's.
 //
 // Usage: npm run check:virtual   (builds first)
 
@@ -78,7 +82,18 @@ Object.assign(process.env, {
   DECKHAND_PAIR_MS: '5000',
   // No logind: a virtual deck's touch would be "unknown". Nothing here touches.
   DBUS_SYSTEM_BUS_ADDRESS: `unix:path=${path.join(scratch, 'no-bus')}`,
+  // On GNOME, pairing writes the touchscreen's mapping: here to a scratch database.
+  DECKHAND_DCONF: path.join(repoRoot, 'scripts/test/fake-dconf.mjs'),
+  FAKE_DCONF_DB: path.join(scratch, 'dconf.json'),
+  FAKE_DCONF_LOG: path.join(scratch, 'dconf.log'),
 });
+// GNOME's mutter, on the check's own bus, naming the screens as it does (HDMI-1 for the kernel's HDMI-A-1).
+const { startFakeMutter } = await import(pathToFileURL(path.join(repoRoot, 'scripts/test/fake-mutter.mjs')).href);
+const mutter = await startFakeMutter(process.env.DBUS_SESSION_BUS_ADDRESS, [['DP-4', 'GRA', 'HD Display', '0x00000001'], ['HDMI-1', 'HPN', 'HP E243', 'CNK8231CGN'], ['eDP-1', 'SHP', '0x1515', '0x00000000']]);
+const MAPPING = '/org/gnome/desktop/peripherals/touchscreens/222a:0001/output';
+const dconfDb = () => fs.readFile(path.join(scratch, 'dconf.json'), 'utf8').then(JSON.parse, () => ({}));
+// What GNOME had before the pairing, to be put back at Remove.
+await fs.writeFile(path.join(scratch, 'dconf.json'), JSON.stringify({ [MAPPING]: "['HPN', 'HP E243', 'CNK8231CGN']" }));
 const { FakeDeck, connect, startDaemon, reloadLikeTheDaemon, sleep } = await import(pathToFileURL(path.join(repoRoot, 'scripts/test/control-harness.mjs')).href);
 const { createVirtualDriver } = await import(pathToFileURL(path.join(repoRoot, 'dist/drivers/virtual.js')).href);
 const electronPath = (await import('electron')).default;
@@ -241,6 +256,8 @@ r.config = await onDisk();
 r.notice = await inPage(editor, 'settings', "document.querySelector('[data-vd-notice]')?.textContent ?? null");
 r.rulesAfterAdd = await fs.readFile(rules, 'utf8').catch(() => '');
 r.accessAfterAdd = await panelAcl();
+r.mappedAtAdd = await until(async () => (await dconfDb())[MAPPING] === "['GRA', 'HD Display', '0x00000001']");
+r.mappingAfterAdd = (await dconfDb())[MAPPING];
 
 // A PROFILE MADE AFTER THE DECK (found on both machines, 2026-10-17: the deck
 // got no panel there, "0 keys", and Settings could not size it). The call the
@@ -290,6 +307,8 @@ r.afterRemove = await onDisk();
 r.removeRun = (await pkexecRuns()).at(-1);
 r.rulesAfterRemove = await fs.stat(rules).then(() => true, () => false);
 r.accessAfterRemove = await panelAcl();
+r.mappingPutBack = await until(async () => (await dconfDb())[MAPPING] === "['HPN', 'HP E243', 'CNK8231CGN']");
+r.mappingAfterRemove = (await dconfDb())[MAPPING];
 r.rowGone = await until(async () => !(await exists(editor, `[data-vd-deck="${KEY}"]`)));
 
 // ADD AGAIN: its layout was kept, so no size is asked, and it says so.
@@ -577,6 +596,12 @@ check('…the new page is selected, drawn at its own grid in the editor, and sho
   assert.equal(r.newGrid, true);
   assert.equal(r.newOnDeck, true);
 });
+check('on GNOME, Add writes the touchscreen\'s mapping: mutter\'s own strings for the screen tapped', () => {
+  assert.ok(r.mappedAtAdd, `the mapping after Add: ${r.mappingAfterAdd}`);
+});
+check('…and Remove puts back the mapping that was there before the pairing', () => {
+  assert.ok(r.mappingPutBack, `the mapping after Remove: ${r.mappingAfterRemove}`);
+});
 check('a page change between two pages of the same grid sends no canvas: the screen is not cleared', () => {
   assert.equal(r.sameGridSwitch, true);
   assert.equal(r.sameGridSent.canvases, 0, JSON.stringify(r.sameGridSent));
@@ -602,6 +627,7 @@ check('a Stream Deck\'s page menu has no Change layout, and its New page no grid
 
 editor.child.kill();
 stopWatching();
+await mutter.stop();
 await daemon.stop();
 await fs.rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 console.log(failures === 0 ? '\nall checks passed' : `\n${failures} check(s) failed`);

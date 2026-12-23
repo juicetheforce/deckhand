@@ -103,6 +103,39 @@ out="$(DISCORD_REPLY='{ "setUp": false, "revoked": false }' end_discord_authoriz
 rm -f "$APP_DIR/runtime/node"
 grep -n 'end_discord_authorization$' "$REPO/scripts/install.sh" | head -1 | cut -d: -f1 > "$S/call-line"
 [ "$(cat "$S/call-line")" -lt "$(cat "$S/stop-line")" ] && ok "cmd_uninstall revokes Discord's authorization before it stops the service" || no "end_discord_authorization is not called before the service stops"
+# put_back_touch_mappings: on GNOME, the touchscreen mappings pairing wrote are
+# put back by the installed code, run with the state directory it was given;
+# nothing is run without a record, and a failure never fails the uninstall.
+mkdir -p "$APP_DIR/runtime" "$APP_DIR/dist/services"
+: > "$APP_DIR/dist/services/gnome-touch-map.js"
+cat > "$APP_DIR/runtime/node" <<STUB
+#!/bin/bash
+echo "\$* state=\$DECKHAND_STATE_DIR" >> '$CALLS'
+printf '%s' "\$MAP_REPLY"
+exit \${MAP_EXIT:-0}
+STUB
+chmod +x "$APP_DIR/runtime/node"
+rm -f "$CALLS" "$STATE_DIR/gnome-touch-map.json"
+out="$(put_back_touch_mappings 2>&1)"; status=$?
+[ "$status" = 0 ] && [ -z "$out" ] && [ ! -e "$CALLS" ] && ok "put_back_touch_mappings: no record — runs nothing, says nothing" || no "no record ($status): $out"
+printf '{ "touchscreens": {} }\n' > "$STATE_DIR/gnome-touch-map.json"
+out="$(MAP_REPLY='/org/gnome/desktop/peripherals/touchscreens/222a:0001/output: put back as it was, unset' put_back_touch_mappings 2>&1)"; status=$?
+[ "$status" = 0 ] && grep -q 'Touchscreen mapping: .*222a:0001/output: put back as it was, unset' <<<"$out" \
+  && grep -qx "$APP_DIR/dist/services/gnome-touch-map.js restore state=$STATE_DIR" "$CALLS" \
+  && ok "put_back_touch_mappings: a record — runs the installed restore with this state directory, and says what it put back" || no "record ($status): $out / $(cat "$CALLS" 2>/dev/null)"
+out="$(MAP_REPLY='cannot be read' MAP_EXIT=1 put_back_touch_mappings 2>&1)"; status=$?
+[ "$status" = 0 ] && grep -q 'Could not put back' <<<"$out" && grep -q 'cannot be read' <<<"$out" \
+  && ok "put_back_touch_mappings: the restore fails — says so and why, and the uninstall goes on" || no "failed restore ($status): $out"
+rm -f "$APP_DIR/runtime/node"
+out="$(put_back_touch_mappings 2>&1)"; status=$?
+[ "$status" = 0 ] && grep -q 'Could not put back' <<<"$out" && ok "put_back_touch_mappings: no installed code to run — says so, and the uninstall goes on" || no "no code ($status): $out"
+rm -f "$STATE_DIR/gnome-touch-map.json"
+# In cmd_uninstall: after the service stops (nothing else writes), before the app and its state are removed.
+body="$(sed -n '/^cmd_uninstall() {/,/^}/p' "$REPO/scripts/install.sh")"
+at() { grep -n -m1 -e "$1" <<<"$body" | cut -d: -f1; }
+put="$(at '^  put_back_touch_mappings$')"; stop="$(at 'systemctl --user disable --now deckhand')"; app="$(at 'rm -rf "\$APP_DIR"')"; state="$(at 'rm -rf "\$STATE_DIR"')"
+[ -n "$put" ] && [ -n "$stop" ] && [ -n "$app" ] && [ -n "$state" ] && [ "$stop" -lt "$put" ] && [ "$put" -lt "$app" ] && [ "$put" -lt "$state" ] \
+  && ok "cmd_uninstall puts the mappings back after stopping the service and before removing the app and its state" || no "put_back_touch_mappings misplaced (put=$put stop=$stop app=$app state=$state)"
 # Uninstalling removes Deckhand's rule, every paired touchscreen's rule and the
 # pairing helper; sudo and udevadm stand-ins, access re-applied (not run here).
 mkdir -p "$S/etc"
