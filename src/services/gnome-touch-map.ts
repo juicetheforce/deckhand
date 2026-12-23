@@ -160,19 +160,28 @@ interface DisplayConfig {
  * DisplayConfig is not on the session bus (not GNOME), or there is no session
  * bus. Asked by name first, so nothing is started by asking.
  */
-async function mutterScreens(): Promise<MutterScreen[] | null> {
+async function mutterScreens(why?: (reason: string) => void): Promise<MutterScreen[] | null> {
   let bus: dbus.MessageBus;
   try {
     bus = dbus.sessionBus();
-  } catch {
+  } catch (err) {
+    why?.(`no session bus (${(err as Error).message})`);
     return null;
   }
   // A bus that cannot be reached says so here, not as an uncaught error.
-  const lost = new Promise<null>((resolve) => bus.on('error', () => resolve(null)));
+  const lost = new Promise<null>((resolve) =>
+    bus.on('error', (err: Error) => {
+      why?.(`the session bus went away (${err.message})`);
+      resolve(null);
+    }),
+  );
   const ask = async (): Promise<MutterScreen[] | null> => {
     const daemon = await bus.getProxyObject('org.freedesktop.DBus', '/org/freedesktop/DBus');
     const names = daemon.getInterface('org.freedesktop.DBus') as unknown as DbusInterface;
-    if (!(await names.NameHasOwner(DISPLAY_CONFIG))) return null;
+    if (!(await names.NameHasOwner(DISPLAY_CONFIG))) {
+      why?.(`${DISPLAY_CONFIG} is not on the session bus`);
+      return null;
+    }
     const object = await bus.getProxyObject(DISPLAY_CONFIG, '/org/gnome/Mutter/DisplayConfig');
     const config = object.getInterface(DISPLAY_CONFIG) as unknown as DisplayConfig;
     const [, monitors] = await config.GetCurrentState();
@@ -180,7 +189,8 @@ async function mutterScreens(): Promise<MutterScreen[] | null> {
   };
   try {
     return await Promise.race([ask(), lost]);
-  } catch {
+  } catch (err) {
+    why?.(`mutter did not answer (${(err as Error).message})`);
     return null;
   } finally {
     bus.disconnect();
@@ -348,12 +358,19 @@ export function releasePairing(deck: string): Promise<void> {
  */
 export function settle(paired: ReadonlyMap<string, string>): Promise<void> {
   return oneAtATime(async () => {
-    if ((await mutterScreens()) === null) return;
     let state: State;
     try {
       state = load();
     } catch (err) {
       log((err as Error).message);
+      return;
+    }
+    // Nothing written, nothing to settle: no bus asked at all.
+    const stale = Object.entries(state.touchscreens).some(([model, entry]) => Object.keys(entry.decks).some((deck) => paired.get(deck) !== model));
+    if (!stale) return;
+    let reason = '';
+    if ((await mutterScreens((r) => (reason = r))) === null) {
+      log(`a mapping whose pairing has gone is left until GNOME is running: ${reason}`);
       return;
     }
     for (const [model, entry] of Object.entries(state.touchscreens)) {

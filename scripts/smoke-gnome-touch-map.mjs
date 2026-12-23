@@ -11,6 +11,7 @@
  *   npm run build:ts && node scripts/smoke-gnome-touch-map.mjs
  */
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import net from 'node:net';
 import { existsSync, promises as fs, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -240,15 +241,20 @@ try {
     await fs.rm(map.MAP_PATH, { force: true });
 
     // ---- the daemon itself, at start: a pairing removed while it was not running ----
+    // On a scratch sysfs with nothing in it, and keys no real screen has: a test never hears this machine's devices.
+    const { edid, fakeSysfs } = await import('./test/fake-sysfs.mjs');
+    const sysfs = fakeSysfs(path.join(TMP, 'sys'));
+    // A screen only the scratch sysfs has: the daemon finding it says which it read.
+    await sysfs.plug('DP-7', 'connected', edid({ maker: 'TST', product: '0abc', numeric: 1, name: 'Scratch screen', widthMm: 200, heightMm: 100 }), ['800x480']);
     await fresh({ [KEY]: "['X', 'Y', 'Z']" });
-    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH);
+    await map.mapPairing('TEST-1', 'HDMI-A-1', TOUCH);
     await map.mapPairing('HPN-9', 'DP-2', { vendor: '0eef', product: 'c000' });
     const CONFIG_DIR = path.join(TMP, 'config');
     await fs.mkdir(CONFIG_DIR, { recursive: true });
-    // GRA-544b still paired with its touchscreen; HPN-9's pairing is gone.
-    await fs.writeFile(path.join(CONFIG_DIR, 'config.json'), JSON.stringify({ version: 2, profiles: { main: { layouts: {} } }, decks: { 'GRA-544b': { virtual: { output: 'HDMI-A-1', touch: { vendor: '222a', product: '0001' } } } } }));
+    // TEST-1 still paired with its touchscreen; HPN-9's pairing is gone.
+    await fs.writeFile(path.join(CONFIG_DIR, 'config.json'), JSON.stringify({ version: 2, profiles: { main: { layouts: {} } }, decks: { 'TEST-1': { virtual: { output: 'HDMI-A-1', touch: { vendor: '222a', product: '0001' } } } } }));
     const daemon = spawn(process.execPath, ['--import', path.join(REPO, 'scripts/test/no-decks.mjs'), path.join(REPO, 'dist/index.js')], {
-      env: { ...process.env, DECKHAND_CONFIG_DIR: CONFIG_DIR, DECKHAND_SOCKET: path.join(TMP, 'deckhand.sock'), DECKHAND_INPUT_BIN: path.join(REPO, 'scripts/test/fake-input-helper.mjs'), DECKHAND_UDEVADM: path.join(REPO, 'scripts/test/fake-udevadm.mjs'), DECKHAND_PANEL_BIN: path.join(REPO, 'scripts/test/fake-panel.mjs') },
+      env: { ...process.env, DECKHAND_CONFIG_DIR: CONFIG_DIR, DECKHAND_SOCKET: path.join(TMP, 'deckhand.sock'), DECKHAND_INPUT_BIN: path.join(REPO, 'scripts/test/fake-input-helper.mjs'), DECKHAND_UDEVADM: path.join(REPO, 'scripts/test/fake-udevadm.mjs'), DECKHAND_PANEL_BIN: path.join(REPO, 'scripts/test/fake-panel.mjs'), DECKHAND_DRM_DIR: sysfs.drm, DECKHAND_INPUT_DIR: sysfs.input, DECKHAND_UDEV_DATA_DIR: sysfs.udev, DECKHAND_DEV_INPUT_DIR: sysfs.dev },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let daemonLog = '';
@@ -256,12 +262,24 @@ try {
     daemon.stderr.on('data', (d) => (daemonLog += d));
     const OTHER3 = '/org/gnome/desktop/peripherals/touchscreens/0eef:c000/output';
     const end = Date.now() + 15000;
-    while (Date.now() < end && OTHER3 in db()) await new Promise((r) => setTimeout(r, 50));
-    daemon.kill('SIGTERM');
-    await new Promise((r) => daemon.once('exit', r));
-    check('the daemon at start puts back a mapping whose pairing went while it was not running', !(OTHER3 in db()) && /put back as it was before pairing/.test(daemonLog), daemonLog.split('\n').filter((l) => l.includes('touch-map') || l.includes('rror')).join(' | '));
-    check('…and keeps the one still paired', db()[KEY] === PANEL_VALUE && record()?.touchscreens['222a:0001']?.writer === 'GRA-544b', JSON.stringify(record()));
-    await map.releasePairing('GRA-544b');
+    // Put back, and said: the line comes after the write, so both are waited for before the daemon is stopped.
+    while (Date.now() < end && (OTHER3 in db() || !/put back as it was before pairing/.test(daemonLog))) await new Promise((r) => setTimeout(r, 50));
+    const stopDaemon = async () => {
+      daemon.kill('SIGTERM');
+      await new Promise((r) => (daemon.exitCode !== null ? r() : daemon.once('exit', r)));
+    };
+    check('the daemon at start puts back a mapping whose pairing went while it was not running', !(OTHER3 in db()) && /put back as it was before pairing/.test(daemonLog), `exit ${daemon.exitCode} ${daemon.signalCode}; its log: ${daemonLog.trim().split('\n').slice(-12).join(' | ')}`);
+    check('…and keeps the one still paired', db()[KEY] === PANEL_VALUE && record()?.touchscreens['222a:0001']?.writer === 'TEST-1', JSON.stringify(record()));
+    const seen = await new Promise((resolve) => {
+      const client = net.connect(path.join(TMP, 'deckhand.sock'), () => client.write(JSON.stringify({ id: 1, cmd: 'screens' }) + '\n'));
+      let text = '';
+      client.on('data', (d) => (text += d));
+      client.on('error', () => resolve(null));
+      setTimeout(() => { client.destroy(); try { resolve(JSON.parse(text.split('\n')[0]).result.screens.map((x) => x.connector)); } catch { resolve(null); } }, 1500);
+    });
+    check('…and read the scratch sysfs, not this machine\'s screens', JSON.stringify(seen) === JSON.stringify(['DP-7']), JSON.stringify(seen));
+    await stopDaemon();
+    await map.releasePairing('TEST-1');
 
     // ---- mutter goes away ----
     await fresh();
