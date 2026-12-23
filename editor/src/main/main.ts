@@ -240,14 +240,14 @@ function sendVirtualDecks(): void {
  * GNOME. Never waited for and never a reason to refuse the edit: the pairing
  * stands either way, and the daemon's journal says what was done.
  */
-function followTouchMapping(kind: string, edit: { key?: unknown; output?: unknown; touch?: unknown }): void {
+function followTouchMapping(kind: string, edit: { key?: unknown; output?: unknown; touch?: unknown }, savedAt: number): void {
   const path = socketPath();
   if (typeof edit.key !== 'string' || path === null) return;
   const deck = edit.key;
   const touch = edit.touch as { vendor?: unknown; product?: unknown } | undefined;
   let work: Promise<unknown> | null = null;
   if ((kind === 'addVirtualDeck' || kind === 'repairVirtualDeck') && typeof edit.output === 'string' && typeof touch?.vendor === 'string' && typeof touch.product === 'string') {
-    work = mapTouchscreen(path, deck, edit.output, { vendor: touch.vendor, product: touch.product });
+    work = mapTouchscreen(path, deck, edit.output, { vendor: touch.vendor, product: touch.product }, savedAt);
   } else if (kind === 'removeVirtualDeck') {
     work = unmapTouchscreen(path, deck);
   }
@@ -1106,7 +1106,11 @@ function registerIpc(): void {
     // fails, or meets an outside edit, must not leave the mapping for a pairing the file does not have.
     await store.flush();
     const saved = store.state();
-    if (!saved.dirty && !saved.conflict && !saved.saveError) followTouchMapping(kind, e as { key?: unknown; output?: unknown; touch?: unknown });
+    if (!saved.dirty && !saved.conflict && !saved.saveError) {
+      // When the file had it: a later config without the pairing removes it again, however late the mapping runs.
+      const savedAt = await fs.stat(CONFIG_PATH).then((st) => st.mtimeMs, () => Date.now());
+      followTouchMapping(kind, e as { key?: unknown; output?: unknown; touch?: unknown }, savedAt);
+    }
     else console.error(`[touch-map] ${String(e.key)}: config.json does not have the edit yet, so its touchscreen mapping is left as it is`);
     return { ok: true };
   });

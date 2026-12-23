@@ -269,8 +269,8 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
     /**
      * On GNOME, send a paired touchscreen's touches to its deck's screen while
      * the deck is off (services/gnome-touch-map.ts): the editor's, once a
-     * pairing is saved — `deck`, its kernel connector `output`, and `touch`'s
-     * `vendor` and `product`. Writes nothing unless mutter is on the session
+     * pairing is saved — `deck`, its kernel connector `output`, `touch`'s
+     * `vendor` and `product`, and `savedAt`, config.json's time once it had it. Writes nothing unless mutter is on the session
      * bus. Replies `mapped` and what it did, in a few words.
      */
     async 'virtual.mapTouch'(args) {
@@ -280,7 +280,9 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
       if (typeof touch?.vendor !== 'string' || typeof touch.product !== 'string' || !touchMap.modelOf({ vendor: touch.vendor, product: touch.product })) {
         throw new ControlError('bad_request', '"touch" needs "vendor" and "product", four hex digits each');
       }
-      return touchMap.mapPairing(deck, output, { vendor: touch.vendor, product: touch.product });
+      if (args.savedAt !== undefined && (typeof args.savedAt !== 'number' || !Number.isFinite(args.savedAt))) throw new ControlError('bad_request', '"savedAt" must be a time in ms');
+      // When config.json had the pairing; without it, now (before any queue).
+      return touchMap.mapPairing(deck, output, { vendor: touch.vendor, product: touch.product }, (args.savedAt as number | undefined) ?? Date.now());
     },
 
     /** The pairing of `deck` removed: on GNOME, what its touchscreen's mapping was before is put back. */

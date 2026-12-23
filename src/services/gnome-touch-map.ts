@@ -70,8 +70,9 @@ interface Entry {
   /** Every deck paired with a touchscreen of this model, and the value its screen would be. */
   decks: Record<string, string>;
   /**
-   * When each deck's pairing was mapped, in ms: a configuration read from a
-   * file written before it cannot undo it (settle). Absent: long ago.
+   * When each deck's pairing was saved (config.json's time once it had it), in
+   * ms: a configuration read from a file written before it cannot undo it
+   * (settle). Absent: long ago.
    */
   pairedAt?: Record<string, number>;
 }
@@ -256,6 +257,9 @@ async function save(state: State): Promise<void> {
   await fs.rename(temp, MAP_PATH);
 }
 
+/** The newest configuration settled against, and when its file was written. */
+let latest: { paired: ReadonlyMap<string, string>; readAt: number } | null = null;
+
 /** One change at a time, each reading the file afresh. */
 let queue: Promise<unknown> = Promise.resolve();
 function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
@@ -303,12 +307,19 @@ async function releaseFrom(state: State, model: string, deck: string): Promise<v
 /**
  * A touchscreen of `touch`'s model was paired with `deck`, shown on the
  * kernel's connector `output`: on GNOME, send its touches to that screen.
- * Called by the editor once the pairing is saved (`virtual.mapTouch`).
+ * Called by the editor once the pairing is saved (`virtual.mapTouch`), with
+ * `savedAt`, the time of config.json once it had the pairing: a configuration
+ * written after that without the pairing removes it again, whenever this runs.
  */
-export function mapPairing(deck: string, output: string, touch: TouchModel): Promise<MapResult> {
+export function mapPairing(deck: string, output: string, touch: TouchModel, savedAt = Date.now()): Promise<MapResult> {
   return oneAtATime(async () => {
     const model = modelOf(touch);
     if (!model) throw new Error(`a touchscreen's vendor and product are four hex digits each, not ${touch.vendor}:${touch.product}`);
+    // A config saved after the pairing, and already read without it, has removed it again (Codex, PR #27).
+    if (latest && latest.readAt > savedAt && latest.paired.get(deck) !== model) {
+      log(`${deck}'s pairing is no longer in config.json: its touchscreen mapping is not written`);
+      return { mapped: false, says: 'the pairing is no longer in config.json' };
+    }
     const screens = await mutterScreens();
     if (screens === null) return { mapped: false, says: 'not GNOME: nothing written' };
     const state = load();
@@ -325,7 +336,7 @@ export function mapPairing(deck: string, output: string, touch: TouchModel): Pro
     const entry = state.touchscreens[model];
     if (entry && entry.writer !== deck) {
       entry.decks[deck] = value;
-      (entry.pairedAt ??= {})[deck] = Date.now();
+      (entry.pairedAt ??= {})[deck] = savedAt;
       await save(state);
       if (value === entry.decks[entry.writer]) return { mapped: true, says: `already ${entry.wrote}` };
       log(`GNOME keeps one mapping per touchscreen model, so every ${model} touchscreen goes to the screen of ${entry.writer} while its deck is off, ${deck}'s too`);
@@ -335,7 +346,7 @@ export function mapPairing(deck: string, output: string, touch: TouchModel): Pro
     const was = entry ? { wrote: entry.wrote, value: entry.decks[deck], at: entry.pairedAt?.[deck] } : null;
     const fresh: Entry = entry ?? { before: await readKey(key), wrote: value, writer: deck, decks: {} };
     fresh.decks[deck] = value;
-    (fresh.pairedAt ??= {})[deck] = Date.now();
+    (fresh.pairedAt ??= {})[deck] = savedAt;
     fresh.writer = deck;
     fresh.wrote = value;
     state.touchscreens[model] = fresh;
@@ -383,7 +394,9 @@ export function releasePairing(deck: string): Promise<void> {
  * predates it, as a reload of an older file finishing late would. Called at
  * start and after every reload that succeeds.
  */
-export function settle(paired: ReadonlyMap<string, string>, readAt = Number.POSITIVE_INFINITY): Promise<void> {
+export function settle(paired: ReadonlyMap<string, string>, readAt: number): Promise<void> {
+  // Known at once, not when its turn comes: a pairing queued behind this, saved before it, is checked against it.
+  if (!latest || readAt >= latest.readAt) latest = { paired, readAt };
   return oneAtATime(async () => {
     let state: State;
     try {

@@ -10,6 +10,7 @@
  *   mutter.monitors = [...]      // what the next GetCurrentState says
  *   mutter.calls                 // ['GetCurrentState', …]
  *   mutter.hang = true           // GetCurrentState never answers
+ *   mutter.delay = 500           // …answers 500 ms late
  *   await mutter.stop();         // the name goes away: not GNOME any more
  */
 import dbus from 'dbus-next';
@@ -27,6 +28,8 @@ class DisplayConfig extends Interface {
     // `hang`: never answers, as a mutter that is stuck, or a bus closed while it is asked.
     if (this.state.hang) return new Promise(() => undefined);
     const monitors = this.state.monitors.map((spec) => [spec, [], {}]);
+    // `delay` ms: answers late, as a busy mutter does.
+    if (this.state.delay) return new Promise((resolve) => setTimeout(() => resolve([1, monitors, [], {}]), this.state.delay));
     return [1, monitors, [], {}];
   }
 }
@@ -36,7 +39,7 @@ DisplayConfig.configureMembers({
 
 export async function startFakeMutter(busAddress, monitors) {
   const bus = dbus.sessionBus({ busAddress });
-  const state = { monitors, calls: [], hang: false };
+  const state = { monitors, calls: [], hang: false, delay: 0 };
   bus.export('/org/gnome/Mutter/DisplayConfig', new DisplayConfig(state));
   await bus.requestName(NAME, 0);
   return {
@@ -51,6 +54,9 @@ export async function startFakeMutter(busAddress, monitors) {
     },
     set hang(value) {
       state.hang = value;
+    },
+    set delay(ms) {
+      state.delay = ms;
     },
     async stop() {
       await bus.releaseName(NAME);

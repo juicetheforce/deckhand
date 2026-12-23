@@ -82,7 +82,7 @@ try {
   await fs.writeFile(map.MAP_PATH, JSON.stringify({ touchscreens: { '222a:0001': { before: null, wrote: PANEL_VALUE, writer: 'GRA-544b', decks: { 'GRA-544b': PANEL_VALUE } } } }));
   await setDb({ [KEY]: PANEL_VALUE });
   await map.releasePairing('GRA-544b');
-  await map.settle(new Map());
+  await map.settle(new Map(), Date.now());
   check('not GNOME: removing a pairing or starting changes nothing, and runs no dconf', calls().length === 0 && db()[KEY] === PANEL_VALUE && record() !== null, calls().join(' | '));
   const away = await map.restoreAll();
   check('not GNOME: uninstalling leaves it, and says what to run on GNOME', calls().length === 0 && db()[KEY] === PANEL_VALUE && away.length === 1 && away[0].includes(`dconf reset ${KEY}`), away.join(' | '));
@@ -200,13 +200,13 @@ try {
 
     // ---- at start: a pairing that went while the daemon was not running ----
     await fresh({ [KEY]: "['X', 'Y', 'Z']" });
-    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH);
-    await map.settle(new Map([['GRA-544b', '222a:0001']]));
+    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH, Date.now() - 1000);
+    await map.settle(new Map([['GRA-544b', '222a:0001']]), Date.now());
     check('at start, a pairing still in the config is kept', db()[KEY] === PANEL_VALUE && record() !== null);
-    await map.settle(new Map([['GRA-544b', '0eef:c000']]));
+    await map.settle(new Map([['GRA-544b', '0eef:c000']]), Date.now());
     check('at start, a deck now paired with another model lets this one go', db()[KEY] === "['X', 'Y', 'Z']" && record() === null, JSON.stringify(db()));
-    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH);
-    await map.settle(new Map());
+    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH, Date.now() - 1000);
+    await map.settle(new Map(), Date.now());
     check('at start, a pairing gone from the config is put back', db()[KEY] === "['X', 'Y', 'Z']" && record() === null);
 
     // ---- uninstalling ----
@@ -236,18 +236,39 @@ try {
     } catch {
       refused = true;
     }
-    await map.settle(new Map());
+    await map.settle(new Map(), Date.now());
     check('an unreadable record: pairing refuses to map, start changes nothing, and the file is kept', refused && readFileSync(map.MAP_PATH, 'utf8') === 'not json' && !calls().some((c) => c.startsWith('write') || c.startsWith('reset')), calls().join(' | '));
     await fs.rm(map.MAP_PATH, { force: true });
 
     // ---- a configuration read before a pairing was saved never undoes it ----
     await fresh({ [KEY]: "['X', 'Y', 'Z']" });
-    const readBefore = Date.now() - 1000;
-    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH);
-    await map.settle(new Map(), readBefore);
+    // Saved now, after every config this suite has read so far; a config written half a second before it.
+    const pairingSaved = Date.now();
+    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH, pairingSaved);
+    await map.settle(new Map(), pairingSaved - 500);
     check('a configuration older than the pairing, without it: the pairing is kept', db()[KEY] === PANEL_VALUE && record() !== null, JSON.stringify(db()));
-    await map.settle(new Map(), Date.now() + 1000);
+    await map.settle(new Map(), pairingSaved + 1);
+    await new Promise((r) => setTimeout(r, 5));
     check('…one newer than the pairing, without it: put back', db()[KEY] === "['X', 'Y', 'Z']" && record() === null);
+
+    // ---- a removal saved while the pairing's mapping waits (Codex, PR #27) ----
+    // The pairing saved at savedAt; mutter slow to answer; meanwhile a config without it, written after, is read.
+    await fresh({ [KEY]: "['X', 'Y', 'Z']" });
+    mutter.delay = 600;
+    let savedAt = Date.now() - 200;
+    const pending = map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH, savedAt);
+    await new Promise((r) => setTimeout(r, 100));
+    await map.settle(new Map(), savedAt + 50);
+    await pending;
+    check('a removal saved while its pairing\'s mapping waits on mutter: put back, not left mapped', db()[KEY] === "['X', 'Y', 'Z']" && record() === null, `${db()[KEY]} ${JSON.stringify(record())}`);
+    // The other order: the newer config is read before the mapping's turn comes at all.
+    await fresh({ [KEY]: "['X', 'Y', 'Z']" });
+    savedAt = Date.now() - 200;
+    void map.settle(new Map(), savedAt + 50);
+    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH, savedAt);
+    await map.settled();
+    check('…and one read before the mapping\'s turn came: nothing written', db()[KEY] === "['X', 'Y', 'Z']" && record() === null, `${db()[KEY]} ${JSON.stringify(record())}`);
+    mutter.delay = 0;
 
     // ---- the daemon itself, at start: a pairing removed while it was not running ----
     // On a scratch sysfs with nothing in it, and keys no real screen has: a test never hears this machine's devices.
@@ -291,7 +312,7 @@ try {
     await fs.writeFile(path.join(CONFIG_DIR, 'config.json.tmp'), JSON.stringify({ version: 2, profiles: { main: { layouts: {} } } }));
     await fs.rename(path.join(CONFIG_DIR, 'config.json.tmp'), path.join(CONFIG_DIR, 'config.json'));
     const reloadEnd = Date.now() + 10000;
-    while (Date.now() < reloadEnd && db()[KEY] !== "['X', 'Y', 'Z']") await new Promise((r) => setTimeout(r, 50));
+    while (Date.now() < reloadEnd && (db()[KEY] !== "['X', 'Y', 'Z']" || record() !== null)) await new Promise((r) => setTimeout(r, 50));
     check('a configuration replaced without the pairing, while the daemon runs: put back at the reload', db()[KEY] === "['X', 'Y', 'Z']" && record() === null, `${db()[KEY]} ${JSON.stringify(record())}`);
     await stopDaemon();
     await map.releasePairing('TEST-1');
