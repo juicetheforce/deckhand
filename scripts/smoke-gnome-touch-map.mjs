@@ -240,6 +240,15 @@ try {
     check('an unreadable record: pairing refuses to map, start changes nothing, and the file is kept', refused && readFileSync(map.MAP_PATH, 'utf8') === 'not json' && !calls().some((c) => c.startsWith('write') || c.startsWith('reset')), calls().join(' | '));
     await fs.rm(map.MAP_PATH, { force: true });
 
+    // ---- a configuration read before a pairing was saved never undoes it ----
+    await fresh({ [KEY]: "['X', 'Y', 'Z']" });
+    const readBefore = Date.now() - 1000;
+    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH);
+    await map.settle(new Map(), readBefore);
+    check('a configuration older than the pairing, without it: the pairing is kept', db()[KEY] === PANEL_VALUE && record() !== null, JSON.stringify(db()));
+    await map.settle(new Map(), Date.now() + 1000);
+    check('…one newer than the pairing, without it: put back', db()[KEY] === "['X', 'Y', 'Z']" && record() === null);
+
     // ---- the daemon itself, at start: a pairing removed while it was not running ----
     // On a scratch sysfs with nothing in it, and keys no real screen has: a test never hears this machine's devices.
     const { edid, fakeSysfs } = await import('./test/fake-sysfs.mjs');
@@ -278,10 +287,47 @@ try {
       setTimeout(() => { client.destroy(); try { resolve(JSON.parse(text.split('\n')[0]).result.screens.map((x) => x.connector)); } catch { resolve(null); } }, 1500);
     });
     check('…and read the scratch sysfs, not this machine\'s screens', JSON.stringify(seen) === JSON.stringify(['DP-7']), JSON.stringify(seen));
+    // A configuration replaced while it runs (an import, a restore, a hand edit) without TEST-1: put back at the reload.
+    await fs.writeFile(path.join(CONFIG_DIR, 'config.json.tmp'), JSON.stringify({ version: 2, profiles: { main: { layouts: {} } } }));
+    await fs.rename(path.join(CONFIG_DIR, 'config.json.tmp'), path.join(CONFIG_DIR, 'config.json'));
+    const reloadEnd = Date.now() + 10000;
+    while (Date.now() < reloadEnd && db()[KEY] !== "['X', 'Y', 'Z']") await new Promise((r) => setTimeout(r, 50));
+    check('a configuration replaced without the pairing, while the daemon runs: put back at the reload', db()[KEY] === "['X', 'Y', 'Z']" && record() === null, `${db()[KEY]} ${JSON.stringify(record())}`);
     await stopDaemon();
     await map.releasePairing('TEST-1');
 
-    // ---- mutter goes away ----
+    // ---- the bus closes while mutter is being asked, and a mutter that never answers ----
+    {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dh-touchmap-close-'));
+      await fs.writeFile(path.join(dir, 'bus.conf'), readFileSync(path.join(TMP, 'bus.conf'), 'utf8').replace(`unix:dir=${TMP}`, `unix:dir=${dir}`));
+      const [closingAddress, closingPid] = execFileSync('dbus-daemon', ['--config-file', path.join(dir, 'bus.conf'), '--fork', '--print-address=1', '--print-pid=1']).toString().trim().split('\n');
+      const stuck = await startFakeMutter(closingAddress, [ACER, PANEL]);
+      stuck.hang = true;
+      await fresh();
+      process.env.DBUS_SESSION_BUS_ADDRESS = closingAddress;
+      const asked = map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH);
+      const within = (promise, ms) => Promise.race([promise.then((r) => ({ done: r }), (e) => ({ done: e })), new Promise((r) => setTimeout(() => r(null), ms))]);
+      await new Promise((r) => setTimeout(r, 300));
+      // The broker shuts every socket: a clean close, not an error.
+      process.kill(Number(closingPid));
+      const ended = await within(asked, 3000);
+      check('the bus closing while mutter is asked ends the ask: nothing written, and the queue goes on', ended !== null && ended.done?.mapped === false && !(KEY in db()), JSON.stringify(ended));
+      process.env.DBUS_SESSION_BUS_ADDRESS = busAddress;
+      const next = await within(map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH), 3000);
+      check('…and the next pairing is not stuck behind it', next !== null && next.done?.mapped === true, JSON.stringify(next));
+      await map.releasePairing('GRA-544b');
+      await stuck.stop().catch(() => undefined);
+      await fs.rm(dir, { recursive: true, force: true });
+      // A mutter that never answers, on a bus that stays: the ask has a deadline of its own.
+      mutter.hang = true;
+      await fresh();
+      const started = Date.now();
+      const late = await within(map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH), 15000);
+      check('a mutter that never answers: the ask gives up by its deadline, writing nothing', late !== null && late.done?.mapped === false && !(KEY in db()) && Date.now() - started < 12000, `${JSON.stringify(late)} after ${Date.now() - started} ms`);
+      mutter.hang = false;
+    }
+
+    // ---- mutter goes away ----    // ---- mutter goes away ----
     await fresh();
     await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH);
     await mutter.stop();

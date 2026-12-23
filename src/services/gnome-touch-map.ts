@@ -56,6 +56,8 @@ export const MAP_PATH = path.join(STATE_DIR, 'gnome-touch-map.json');
 /** `dconf`; overridable for tests only. */
 const DCONF = process.env.DECKHAND_DCONF ?? 'dconf';
 const DISPLAY_CONFIG = 'org.gnome.Mutter.DisplayConfig';
+/** How long mutter is given to answer: a one-shot deadline per ask, never at rest. */
+const ASK_MS = 5000;
 
 /** One touchscreen model's mapping, as Deckhand wrote it. */
 interface Entry {
@@ -67,6 +69,11 @@ interface Entry {
   writer: string;
   /** Every deck paired with a touchscreen of this model, and the value its screen would be. */
   decks: Record<string, string>;
+  /**
+   * When each deck's pairing was mapped, in ms: a configuration read from a
+   * file written before it cannot undo it (settle). Absent: long ago.
+   */
+  pairedAt?: Record<string, number>;
 }
 interface State {
   touchscreens: Record<string, Entry>;
@@ -168,13 +175,22 @@ async function mutterScreens(why?: (reason: string) => void): Promise<MutterScre
     why?.(`no session bus (${(err as Error).message})`);
     return null;
   }
-  // A bus that cannot be reached says so here, not as an uncaught error.
-  const lost = new Promise<null>((resolve) =>
-    bus.on('error', (err: Error) => {
-      why?.(`the session bus went away (${err.message})`);
+  // Every way the ask can end without an answer ends it, so the one queue of
+  // changes never waits for good: an error (a failed connect, a reset); a
+  // clean close by the broker, which dbus-next 0.10.2 gives only as an 'end'
+  // on its private connection and never answers pending calls after (as
+  // src/services/mpris.ts reads it); and a one-shot deadline, for a mutter
+  // that never answers. Mutter answers in milliseconds.
+  let deadline: NodeJS.Timeout | undefined;
+  const lost = new Promise<null>((resolve) => {
+    const end = (reason: string) => {
+      why?.(reason);
       resolve(null);
-    }),
-  );
+    };
+    bus.on('error', (err: Error) => end(`the session bus went away (${err.message})`));
+    (bus as unknown as { _connection?: NodeJS.EventEmitter })._connection?.on('end', () => end('the session bus closed the connection'));
+    deadline = setTimeout(() => end(`mutter did not answer within ${ASK_MS / 1000} s`), ASK_MS);
+  });
   const ask = async (): Promise<MutterScreen[] | null> => {
     const daemon = await bus.getProxyObject('org.freedesktop.DBus', '/org/freedesktop/DBus');
     const names = daemon.getInterface('org.freedesktop.DBus') as unknown as DbusInterface;
@@ -193,6 +209,7 @@ async function mutterScreens(why?: (reason: string) => void): Promise<MutterScre
     why?.(`mutter did not answer (${(err as Error).message})`);
     return null;
   } finally {
+    clearTimeout(deadline);
     bus.disconnect();
   }
 }
@@ -260,6 +277,7 @@ async function releaseFrom(state: State, model: string, deck: string): Promise<v
   const entry = state.touchscreens[model];
   if (!entry || !(deck in entry.decks)) return;
   delete entry.decks[deck];
+  if (entry.pairedAt) delete entry.pairedAt[deck];
   const key = settingKey(model);
   if (entry.writer !== deck) return;
   const now = await readKey(key);
@@ -307,15 +325,17 @@ export function mapPairing(deck: string, output: string, touch: TouchModel): Pro
     const entry = state.touchscreens[model];
     if (entry && entry.writer !== deck) {
       entry.decks[deck] = value;
+      (entry.pairedAt ??= {})[deck] = Date.now();
       await save(state);
       if (value === entry.decks[entry.writer]) return { mapped: true, says: `already ${entry.wrote}` };
       log(`GNOME keeps one mapping per touchscreen model, so every ${model} touchscreen goes to the screen of ${entry.writer} while its deck is off, ${deck}'s too`);
       return { mapped: false, says: `GNOME sends every ${model} touchscreen to one screen: ${entry.writer}'s` };
     }
     // This deck again (Tap again), or the first of its model.
-    const was = entry ? { wrote: entry.wrote, value: entry.decks[deck] } : null;
+    const was = entry ? { wrote: entry.wrote, value: entry.decks[deck], at: entry.pairedAt?.[deck] } : null;
     const fresh: Entry = entry ?? { before: await readKey(key), wrote: value, writer: deck, decks: {} };
     fresh.decks[deck] = value;
+    (fresh.pairedAt ??= {})[deck] = Date.now();
     fresh.writer = deck;
     fresh.wrote = value;
     state.touchscreens[model] = fresh;
@@ -328,6 +348,8 @@ export function mapPairing(deck: string, output: string, touch: TouchModel): Pro
       if (was) {
         fresh.wrote = was.wrote;
         fresh.decks[deck] = was.value;
+        if (was.at === undefined) delete fresh.pairedAt?.[deck];
+        else fresh.pairedAt![deck] = was.at;
       } else {
         delete state.touchscreens[model];
       }
@@ -352,11 +374,16 @@ export function releasePairing(deck: string): Promise<void> {
 }
 
 /**
- * At start: a pairing removed while the daemon was not running, or replaced by
- * one of another touchscreen model, is let go as if removed then. `paired` is
- * each virtual deck's touchscreen model in the config.
+ * A pairing no longer in the configuration — removed by the editor, an
+ * import, a restore or a hand edit, while the daemon ran or before it started
+ * — is let go as if removed then; one replaced by a touchscreen of another
+ * model too. `paired` is each virtual deck's touchscreen model in the
+ * configuration read; `readAt`, when the file read was written (its mtime,
+ * taken before reading). **A pairing mapped after that is kept**: the file
+ * predates it, as a reload of an older file finishing late would. Called at
+ * start and after every reload that succeeds.
  */
-export function settle(paired: ReadonlyMap<string, string>): Promise<void> {
+export function settle(paired: ReadonlyMap<string, string>, readAt = Number.POSITIVE_INFINITY): Promise<void> {
   return oneAtATime(async () => {
     let state: State;
     try {
@@ -366,7 +393,8 @@ export function settle(paired: ReadonlyMap<string, string>): Promise<void> {
       return;
     }
     // Nothing written, nothing to settle: no bus asked at all.
-    const stale = Object.entries(state.touchscreens).some(([model, entry]) => Object.keys(entry.decks).some((deck) => paired.get(deck) !== model));
+    const gone = (model: string, entry: Entry, deck: string) => paired.get(deck) !== model && (entry.pairedAt?.[deck] ?? 0) < readAt;
+    const stale = Object.entries(state.touchscreens).some(([model, entry]) => Object.keys(entry.decks).some((deck) => gone(model, entry, deck)));
     if (!stale) return;
     let reason = '';
     if ((await mutterScreens((r) => (reason = r))) === null) {
@@ -374,7 +402,7 @@ export function settle(paired: ReadonlyMap<string, string>): Promise<void> {
       return;
     }
     for (const [model, entry] of Object.entries(state.touchscreens)) {
-      for (const deck of Object.keys(entry.decks)) if (paired.get(deck) !== model) await releaseFrom(state, model, deck);
+      for (const deck of Object.keys(entry.decks)) if (gone(model, entry, deck)) await releaseFrom(state, model, deck);
     }
     await save(state);
   }).catch((err) => log(`cannot put a mapping back: ${(err as Error).message}`));

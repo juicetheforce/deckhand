@@ -9,6 +9,7 @@
  *   const mutter = await startFakeMutter(busAddress, [['HDMI-1', 'GRA', 'HD Display', '0x00000000']]);
  *   mutter.monitors = [...]      // what the next GetCurrentState says
  *   mutter.calls                 // ['GetCurrentState', …]
+ *   mutter.hang = true           // GetCurrentState never answers
  *   await mutter.stop();         // the name goes away: not GNOME any more
  */
 import dbus from 'dbus-next';
@@ -23,6 +24,8 @@ class DisplayConfig extends Interface {
   }
   GetCurrentState() {
     this.state.calls.push('GetCurrentState');
+    // `hang`: never answers, as a mutter that is stuck, or a bus closed while it is asked.
+    if (this.state.hang) return new Promise(() => undefined);
     const monitors = this.state.monitors.map((spec) => [spec, [], {}]);
     return [1, monitors, [], {}];
   }
@@ -33,7 +36,7 @@ DisplayConfig.configureMembers({
 
 export async function startFakeMutter(busAddress, monitors) {
   const bus = dbus.sessionBus({ busAddress });
-  const state = { monitors, calls: [] };
+  const state = { monitors, calls: [], hang: false };
   bus.export('/org/gnome/Mutter/DisplayConfig', new DisplayConfig(state));
   await bus.requestName(NAME, 0);
   return {
@@ -45,6 +48,9 @@ export async function startFakeMutter(busAddress, monitors) {
     },
     set monitors(next) {
       state.monitors = next;
+    },
+    set hang(value) {
+      state.hang = value;
     },
     async stop() {
       await bus.releaseName(NAME);

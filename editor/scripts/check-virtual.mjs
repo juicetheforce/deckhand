@@ -563,6 +563,23 @@ await clickEditor('.add-menu-wrap .tab-menu-item');
 await until(() => inEditorExists('.add-page input'));
 r.xlPicker = await inEditorExists('[data-add-page=virtual], .add-page [data-vd-size]');
 
+// A REMOVE THAT NEVER REACHES config.json (Codex, PR #27): its folder read-only, so the save fails.
+// GNOME's mapping changes only once the edit is on disk, so it stays as the pairing wrote it.
+r.mappedBeforeUnsaved = await until(async () => (await dconfDb())[MAPPING] === "['GRA', 'HD Display', '0x00000001']");
+await fs.chmod(configDir, 0o555);
+try {
+  r.settingsThere = await until(() => exists(editor, `[data-vd-deck="${KEY}"] [data-vd=remove]`), 5000);
+  if (r.settingsThere) {
+    await inPage(editor, 'settings', clickIn(`[data-vd-deck="${KEY}"] [data-vd=remove]`));
+    await inPage(editor, 'settings', clickIn('[data-vd=confirm-remove]'));
+    await sleep(2500);
+  }
+  r.unsavedOnDisk = (await onDisk()).decks?.[KEY]?.virtual !== undefined;
+  r.mappingAfterUnsaved = (await dconfDb())[MAPPING];
+} finally {
+  await fs.chmod(configDir, 0o755);
+}
+
 check('connected: the deck attaches with its first page\'s grid, and the editor draws it', () => {
   assert.equal(r.attachedKeys, 24);
   assert.equal(r.gridAtFirst, true);
@@ -598,6 +615,11 @@ check('…the new page is selected, drawn at its own grid in the editor, and sho
 });
 check('on GNOME, Add writes the touchscreen\'s mapping: mutter\'s own strings for the screen tapped', () => {
   assert.ok(r.mappedAtAdd, `the mapping after Add: ${r.mappingAfterAdd}`);
+});
+check('a Remove whose save fails leaves the mapping as the pairing wrote it', () => {
+  assert.ok(r.mappedBeforeUnsaved && r.settingsThere, `mapped ${r.mappedBeforeUnsaved}, Settings there ${r.settingsThere}`);
+  assert.equal(r.unsavedOnDisk, true, 'the removal reached config.json after all');
+  assert.equal(r.mappingAfterUnsaved, "['GRA', 'HD Display', '0x00000001']");
 });
 check('…and Remove puts back the mapping that was there before the pairing', () => {
   assert.ok(r.mappingPutBack, `the mapping after Remove: ${r.mappingAfterRemove}`);
