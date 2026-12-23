@@ -214,6 +214,33 @@ is added, for every page made without a choice.
   was here and went. Tap again pairs it on the connector the deck is shown on
   now, which the daemon reports, and stores that connector with the new
   touchscreen; nothing else changes.
+- **A connector is named as the kernel names it** (`HDMI-A-1`), in the config,
+  the daemon and the socket. GNOME's mutter tells its clients other names for
+  three kinds of connector (`HDMI-1` for `HDMI-A-1`, and likewise for
+  `Unknown` and `Writeback`), so the helper looks its output up by the name it
+  is given and then by mutter's spelling of it, a name as given always winning.
+  Nothing above the helper learns a desktop's spelling, but the one thing that
+  asks mutter in its own words: the mapping below.
+- **On GNOME, pairing a touchscreen writes its mapping**: which screen its
+  touches go to while its deck is off, and the desktop has them again. GNOME
+  sends a touchscreen nobody has mapped to the built-in monitor, else another
+  screen, and has no settings page for it, so without this an off deck's
+  touchscreen works a screen it is not on. Removing the pairing puts back
+  whatever was there before — unset stays unset, since mutter treats any
+  value as set — and uninstalling does the same; a value someone has changed
+  since is left as it is. **Nothing is written or put back unless mutter's
+  `DisplayConfig` is on the session bus**, so no other desktop is touched,
+  whatever schemas it has installed. The value is mutter's own vendor, product
+  and serial for the screen, read from `DisplayConfig`, never made from
+  Deckhand's EDID key, which is not mutter's; with mutter's connector name too
+  only when another connected screen has the same three, which is the only
+  time mutter reads it. **GNOME keeps one mapping per touchscreen model**, so
+  two identical touchscreens go to one screen, whatever is written: the first
+  paired is mapped, and a second is paired as before, the log saying so. That
+  matters only while those decks are off: while on, each grabs its own. What
+  was written and what was there before are kept in the state directory
+  (`gnome-touch-map.json`), and a pairing removed while the daemon was not
+  running is settled when it starts. Nothing of it runs at rest.
 - **No touch runs an action while the session is locked or not the active
   one**, as logind's `LockedHint` and `Active` say, followed by their change
   signals; if they cannot be read, touches are refused. Reading the device
@@ -250,7 +277,7 @@ driver, session, pages and hit test; what differs is below them.
   desktop's to hand out, as they are for every program: nothing is read, grabbed or
   paired, so a touch beside the deck goes to whatever is there, and a
   touchscreen need not be Deckhand's. The desktop must know which screen the
-  touchscreen is; Deckhand changes no such setting. **A deck that fills a
+  touchscreen is; Deckhand changes no such setting, but for one it has paired on GNOME (below). **A deck that fills a
   touchscreen takes it whole**, as before, so while one is on, its screen is in
   use: the placed decks there are not shown and nothing can be put there. Off, it
   is an ordinary screen. The two never share a grabbed touchscreen.
@@ -898,6 +925,8 @@ is here so the test is not "fixed" instead.
 | `src/deck.ts`'s `relayoutFor` / `goToPage` / `goBack` / `reconfigure` | **a page change re-lays out a virtual deck only when the page's controls differ**: a new set is a canvas frame, which clears the screen, then every key; the same set draws only the keys that changed, as before. What was held is let go first, as on any way off a page. Held by `smoke-virtual` and `check:virtual` (the helper's frames) |
 | `editor/src/renderer/model.ts`'s `pageGeometry` | **the editor draws a virtual deck's page at that page's grid, from the config**, never the deck's live geometry, which is whatever page the deck shows — Copy to device, a link's key number and the canvas all name pages not shown. A Stream Deck's keys are the daemon's. Held by `virtual-panel.test.ts` |
 | `editor/src/renderer/Toolbar.tsx`'s `PageTab` / `AddPage`, `DeckPanel.tsx`'s header | **a Stream Deck's page menu, header and New page are as they were**: Change layout… — in the page tab's menu and as a button in the deck's header — and the grid picker are a virtual deck's only. Held by `check:one-deck` and `check:virtual` |
+| `panel/output-name.c`, `src/connector-names.ts` | **an output is found by the kernel's connector name as given first, then by mutter's spelling of it, and a name as given always wins**, so KDE, which gives the kernel's names, is unchanged; every lookup in `panel/wayland.c` goes through `output_pick`. The two tables are the same, read from mutter's and the kernel's own sources: only `HDMI-A`, `Unknown` and `Writeback` differ. Held by `panel-output-names.test.sh` |
+| `src/services/gnome-touch-map.ts`, the editor's `followTouchMapping` | **nothing is written or put back unless mutter's `DisplayConfig` is on the session bus** — never `dconf` run at all otherwise, which also keeps a test daemon, held off the desktop's buses, from acting on a real record. **What was there before is put back as it was: unset with `dconf reset`, never `['', '', '']`**, which mutter takes as set; a value changed since Deckhand wrote it is left alone. The mapping follows the pairing as the touchscreen's access does — written when a pairing is saved, put back when one is removed and at uninstall, settled at start — and one model's entry is shared by every deck of that model, the first one's screen written. Held by `smoke-gnome-touch-map`, `gnome-touch-map-dconf.test.sh` (the real dconf, on a scratch database), `check:virtual`, `check:repair` and `uninstaller.test.sh` |
 | `src/screens.ts` | **a screen's key never contains the EDID's numeric serial**: the Xeneon Edge and two identical HP monitors all report the same placeholder there; only the text serial, cleaned of unprintable bytes (one carries a NUL), tells screens apart |
 | `panel/wayland.c`, `src/drivers/virtual.ts`'s helper exit | **losing the output is not losing the screen**: the helper waits for its output to be announced again (no timer) and the daemon draws everything on its next `ready`; only the kernel's connector state ends a virtual deck. **A helper that stops unasked closes its deck's session** — listed again with its screen still connected, the session would stay open around a helper that is gone, showing nothing and reported connected. Held by `smoke-panel` (a headless KWin's output disabled and enabled) and `smoke-virtual` |
 | `panel/evdev.c` | **the paired touchscreen is grabbed, and a failed grab is an error**, never a silent read the desktop also sees; a path that is not an input device is refused unless `--touch-test-range` is given, which only tests pass |
@@ -929,7 +958,7 @@ pairing helper, installed root-owned so that nothing the user can write runs
 as root; touchscreens are granted only one at a time, as they are paired
 (above). Uninstalling always removes the rule, every paired touchscreen's
 rule and the helper, because they let any of the user's processes synthesise
-keystrokes and read those touchscreens.
+keystrokes and read those touchscreens. On GNOME it also puts back each touchscreen mapping pairing wrote, as it was before.
 
 **One install script, not a package per distribution.** `scripts/install.sh`
 checks what a machine needs and names everything missing at once, and rolls

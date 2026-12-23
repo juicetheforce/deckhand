@@ -167,7 +167,8 @@ Uninstall removes the service, the installed copy, the commands, the desktop
 entry and Deckhand's udev rule. The rule always goes, because it gives every
 program you run access to `/dev/uinput`; with it go every paired
 touchscreen's rule and the pairing helper in `/usr/local/libexec`, and the
-editor's AppArmor profile where one was added. It also removes
+editor's AppArmor profile where one was added. On GNOME it puts back each
+touchscreen mapping that pairing set, as it was before. It also removes
 `~/.local/state/deckhand/`, backups included — that is the app's state, not
 your config. A developer install is removed the same way; the checkout is
 yours to delete.
@@ -765,7 +766,8 @@ the desktop, as you tap any program: Deckhand neither pairs nor takes over that
 touchscreen, and a touch anywhere else on it goes to whatever is there. **Your
 desktop has to know which screen the touchscreen belongs to**, or the touches land
 on another one, whatever the program: on KDE Plasma, **System Settings ›
-Touchscreen › Target display**. A touchscreen you added as a deck of its own
+Touchscreen › Target display**. GNOME has no such page; there, a touchscreen
+you pair (below) is set for you. A touchscreen you added as a deck of its own
 (Add a virtual deck…) is another thing: that deck fills the screen and takes every
 touch on it. While it is on, the screen is **in use**: decks placed there are not
 shown, and none can be put there. Turn it off and they are back.
@@ -1522,7 +1524,15 @@ virtual decks need a Wayland session.
 **Touches land on the wrong screen** — on a touchscreen whose own deck is off,
 or on a deck placed there. They belong to the desktop then, which sends them
 where its own setting says: on KDE Plasma, **System Settings › Touchscreen ›
-Target display**. Unset, they may land on another screen.
+Target display**. Unset, they may land on another screen. **On GNOME**, which
+has no page for it, pairing a touchscreen (Add a virtual deck…, or Tap again)
+sets it to that deck's screen, and removing the deck, or uninstalling, puts back
+what was there before; the log says what it wrote (`[touch-map]`). GNOME keeps
+one such setting for every touchscreen of a model, so two identical
+touchscreens go to the same screen while their decks are off, whatever is set;
+the log says so when the second is paired. It is the `output` key under
+`/org/gnome/desktop/peripherals/touchscreens/<vendor>:<product>/`
+(`dconf read` it), as GNOME's own `[vendor, product, serial]` for the screen.
 
 **A deck covers the whole screen, and everything else with it.** Right-click it, then
 **Turn off**. From a terminal, `deckhand virtual off`.
@@ -1585,7 +1595,15 @@ can plug and unplug while the daemon runs. For virtual decks,
 (`DECKHAND_PANEL_BIN`), `fake-sysfs.mjs` builds a scratch `/sys/class/drm`,
 `/sys/class/input` and udev database of screens and touchscreens, and
 `fake-logind.mjs` puts a session that can be locked on a private bus
-standing in for the system bus. The fake panel logs a follow frame (`M`) by
+standing in for the system bus, and `fake-mutter.mjs` GNOME's `DisplayConfig`
+on one standing in for the session bus, naming screens as mutter does;
+`fake-dconf.mjs` stands in for `dconf` (`DECKHAND_DCONF`) on a scratch file,
+logging every call, so "nothing written" is "dconf never run"
+(`scripts/smoke-gnome-touch-map.mjs`, the touchscreen mapping on GNOME).
+`scripts/test/gnome-touch-map-dconf.test.sh` runs the same with the real
+`dconf` and GSettings on a scratch database, and skips where they are not
+installed. `scripts/test/panel-output-names.test.sh` builds the helper's
+output lookup alone and holds its table to the daemon's. The fake panel logs a follow frame (`M`) by
 its contact, and a test says the moves itself, as it says the touches; with
 `FAKE_PANEL_RGBA_MAX` it logs larger images whole. The fake panel logs a background frame by its
 colour, opacity, size and a few pixels, and with `FAKE_PANEL_SURFACE_FILE`
@@ -1811,6 +1829,13 @@ Each has been hit more than once.
   `grep` exits at its first match, the writer dies of SIGPIPE, and the
   pipeline fails. Capture the output first, then search it (the install
   script's libusb check was bitten by exactly this).
+- **A service a private bus starts takes the bus's environment, not its
+  caller's.** Start `dbus-daemon` after setting a scratch `XDG_CONFIG_HOME`
+  and `XDG_RUNTIME_DIR`, never before: set after, `dconf`'s service, started
+  by the test's own bus, wrote to the desktop's real database while the test
+  read the scratch one. Read the bus's `/proc/<pid>/environ` before the first
+  write, and compare the real file's time as well as its bytes: a write that
+  ends where it began leaves the same bytes.
 - **A headless KWin on your normal session bus, or under
   `dbus-run-session`, starts the desktop's portals, and they attach to the
   real display.** Run it on a `dbus-daemon` with no service directories, as
