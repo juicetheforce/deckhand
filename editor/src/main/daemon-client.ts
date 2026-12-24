@@ -537,6 +537,20 @@ export function turnOffVirtualDecks(socketPath: string): Promise<{ decks: string
 }
 
 /**
+ * On GNOME, a pairing's touchscreen mapping (`virtual.mapTouch`), once the
+ * pairing is saved: its touches go to its deck's screen while the deck is off.
+ * The daemon writes nothing away from GNOME.
+ */
+export function mapTouchscreen(socketPath: string, deck: string, output: string, touch: { vendor: string; product: string }, savedAt: number): Promise<{ mapped: boolean; says: string }> {
+  return byHand(socketPath, 'virtual.mapTouch', { deck, output, touch: { vendor: touch.vendor, product: touch.product }, savedAt }, AbortSignal.timeout(15_000), 'Mapping the touchscreen');
+}
+
+/** A pairing removed: on GNOME, its touchscreen's mapping put back as it was (`virtual.unmapTouch`). */
+export function unmapTouchscreen(socketPath: string, deck: string): Promise<Record<string, never>> {
+  return byHand(socketPath, 'virtual.unmapTouch', { deck }, AbortSignal.timeout(15_000), 'Putting back the touchscreen mapping');
+}
+
+/**
  * A request that waits for a person, however long they take, on a connection
  * of its own: closing it is how the daemon is told to give up.
  */

@@ -13,6 +13,7 @@ import * as discordService from '../services/discord.js';
 import * as twitchService from '../services/twitch.js';
 import * as vtsService from '../services/vts.js';
 import * as virtualPower from '../services/virtual-power.js';
+import * as touchMap from '../services/gnome-touch-map.js';
 import * as soundService from '../services/sounds.js';
 import { preview as previewSound } from '../actions/sound.js';
 import { pickableDevices, type AudioState } from '../services/audio.js';
@@ -263,6 +264,31 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
         if (err instanceof PairingError) throw new ControlError(err.code, err.message);
         throw err;
       }
+    },
+
+    /**
+     * On GNOME, send a paired touchscreen's touches to its deck's screen while
+     * the deck is off (services/gnome-touch-map.ts): the editor's, once a
+     * pairing is saved — `deck`, its kernel connector `output`, `touch`'s
+     * `vendor` and `product`, and `savedAt`, config.json's time once it had it. Writes nothing unless mutter is on the session
+     * bus. Replies `mapped` and what it did, in a few words.
+     */
+    async 'virtual.mapTouch'(args) {
+      const deck = requireString(args, 'deck');
+      const output = requireString(args, 'output');
+      const touch = args.touch as { vendor?: unknown; product?: unknown } | undefined;
+      if (typeof touch?.vendor !== 'string' || typeof touch.product !== 'string' || !touchMap.modelOf({ vendor: touch.vendor, product: touch.product })) {
+        throw new ControlError('bad_request', '"touch" needs "vendor" and "product", four hex digits each');
+      }
+      if (args.savedAt !== undefined && (typeof args.savedAt !== 'number' || !Number.isFinite(args.savedAt))) throw new ControlError('bad_request', '"savedAt" must be a time in ms');
+      // When config.json had the pairing; without it, now (before any queue).
+      return touchMap.mapPairing(deck, output, { vendor: touch.vendor, product: touch.product }, (args.savedAt as number | undefined) ?? Date.now());
+    },
+
+    /** The pairing of `deck` removed: on GNOME, what its touchscreen's mapping was before is put back. */
+    async 'virtual.unmapTouch'(args) {
+      await touchMap.releasePairing(requireString(args, 'deck'));
+      return {};
     },
 
     /**

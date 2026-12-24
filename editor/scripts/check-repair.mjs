@@ -24,6 +24,8 @@
 // - A restore on the same computer, its pairing fitting: touch works as
 //   before, with nothing asked — no password, no pairing.
 // - The touchscreen unplugged: "its touchscreen is not connected", as before.
+// - Away from GNOME (no mutter on the bus, as on KDE), Tap again writes no
+//   touchscreen mapping: dconf is never run at all. GNOME's way is check:virtual's.
 //
 // Usage: npm run check:repair   (builds first)
 
@@ -75,6 +77,10 @@ Object.assign(process.env, {
   FAKE_PANEL_LOG: panelLog,
   FAKE_PANEL_INPUT_DIR: socks,
   DECKHAND_PAIR_MS: '5000',
+  // A stand-in dconf that logs every call: on KDE, pairing must never run it.
+  DECKHAND_DCONF: path.join(repoRoot, 'scripts/test/fake-dconf.mjs'),
+  FAKE_DCONF_DB: path.join(scratch, 'dconf.json'),
+  FAKE_DCONF_LOG: path.join(scratch, 'dconf.log'),
   // logind is a fake on this run's private bus, so touch can be "ready".
   DBUS_SYSTEM_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
 });
@@ -241,6 +247,9 @@ if (r.tapPanelOn.includes(HERE)) {
   r.afterTouch = (await until(async () => (await touchNow()) === 'ready', 8000)) ? 'ready' : await touchNow();
   r.afterRow = (await until(async () => (await rowDetail()) === 'Touchscreen · 1920 × 720', 5000)) ? 'Touchscreen · 1920 × 720' : await rowDetail();
   r.layoutsKept = JSON.stringify(r.after.profiles) === JSON.stringify(layoutsBefore);
+  // The editor's call has been answered by now, or never will be: the daemon replies at once off GNOME.
+  await sleep(500);
+  r.dconfRuns = await fs.readFile(path.join(scratch, 'dconf.log'), 'utf8').catch(() => '');
 }
 
 // A RESTORE ON THE SAME COMPUTER: a config whose pairing fits — the one just
@@ -289,6 +298,7 @@ check('…and repairs the deck in place: the connector and touchscreen stored af
   assert.equal(r.layoutsKept, true, 'the layouts untouched');
   assert.match(r.tapNotice ?? '', /is paired with ILITEK Multi-Touch-V3000\./);
 });
+check('…and away from GNOME no touchscreen mapping is written: dconf is never run', () => assert.equal(r.dconfRuns, ''));
 check('…touch works, and its row says only what it is', () => {
   assert.equal(r.afterTouch, 'ready');
   assert.equal(r.afterRow, 'Touchscreen · 1920 × 720');

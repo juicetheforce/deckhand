@@ -1621,6 +1621,23 @@ end_discord_authorization() {
   return 0
 }
 
+# On GNOME, pairing a touchscreen wrote its mapping (which screen its touches
+# go to while its deck is off): each is put back as it was before, unless it
+# was changed since. With the service stopped, so nothing else writes, and
+# before the app directory (the code) and the state directory (the record) go.
+put_back_touch_mappings() {
+  local record="$STATE_DIR/gnome-touch-map.json"
+  [ -f "$record" ] || return 0
+  local node="$APP_DIR/runtime/node" code="$APP_DIR/dist/services/gnome-touch-map.js" said
+  if [ -x "$node" ] && [ -f "$code" ] && said="$(DECKHAND_STATE_DIR="$STATE_DIR" "$node" "$code" restore 2>&1)"; then
+    while IFS= read -r line; do [ -n "$line" ] && say "Touchscreen mapping: $line"; done <<<"$said"
+  else
+    warn "Could not put back GNOME's touchscreen mappings Deckhand wrote: ${said:-the app is missing}"
+    warn "What was there before each is in $record, removed with Deckhand's state."
+  fi
+  return 0
+}
+
 cmd_uninstall() {
   local purge=no
   for arg in "$@"; do
@@ -1641,6 +1658,8 @@ cmd_uninstall() {
 
   rm -f "$UNIT_FILE"
   systemctl --user daemon-reload
+
+  put_back_touch_mappings
 
   # Before the app directory goes: the ID is read from it.
   if [ -f "$APP_DIR/editor/package.json" ]; then remove_desktop_entry "$(desktop_id)"; fi

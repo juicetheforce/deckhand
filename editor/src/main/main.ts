@@ -26,7 +26,7 @@ import { BUILTIN_FOLDER, BUILTIN_PREFIX, iconUrl, isPairIconField, type PairIcon
 import { LAYERS, type LayerName } from '../../../src/value-controls.js';
 import { cleanSettingsPatch, deckOptions, DEFAULT_SETTINGS, readSettings, type AppSettings, type DeckOption } from '../shared/settings.js';
 import { ConfigStore } from './config-store.js';
-import { DaemonClient, DaemonError, pairScreen, placeDecks, placeNewDeck, turnOffVirtualDecks, type NewDeckAsk } from './daemon-client.js';
+import { DaemonClient, DaemonError, mapTouchscreen, pairScreen, placeDecks, placeNewDeck, turnOffVirtualDecks, unmapTouchscreen, type NewDeckAsk } from './daemon-client.js';
 import type { ScreenSize } from '../../../src/panel-presets.js';
 import type { Config, DeckDef, LayoutDef } from '../../../src/types.js';
 import { deckBox, frameOf } from '../../../src/deck-place.js';
@@ -229,6 +229,29 @@ function sendVirtualDecks(): void {
   if (text === sentVirtual) return;
   sentVirtual = text;
   settingsWindow.webContents.send('virtualDecks', view);
+}
+
+/**
+ * On GNOME, a touchscreen's mapping follows its pairing, as its access does
+ * (services/gnome-touch-map.ts in the daemon): written once a pairing is
+ * saved, put back once one is removed — only once config.json has the edit.
+ * The daemon also puts back a pairing gone from the file on every reload, so
+ * an import, a restore or a hand edit is followed too. The daemon writes nothing away from
+ * GNOME. Never waited for and never a reason to refuse the edit: the pairing
+ * stands either way, and the daemon's journal says what was done.
+ */
+function followTouchMapping(kind: string, edit: { key?: unknown; output?: unknown; touch?: unknown }, savedAt: number): void {
+  const path = socketPath();
+  if (typeof edit.key !== 'string' || path === null) return;
+  const deck = edit.key;
+  const touch = edit.touch as { vendor?: unknown; product?: unknown } | undefined;
+  let work: Promise<unknown> | null = null;
+  if ((kind === 'addVirtualDeck' || kind === 'repairVirtualDeck') && typeof edit.output === 'string' && typeof touch?.vendor === 'string' && typeof touch.product === 'string') {
+    work = mapTouchscreen(path, deck, edit.output, { vendor: touch.vendor, product: touch.product }, savedAt);
+  } else if (kind === 'removeVirtualDeck') {
+    work = unmapTouchscreen(path, deck);
+  }
+  work?.catch((err: Error) => console.error(`[touch-map] ${deck}: ${err.message}`));
 }
 
 /** The one pairing in progress, from Settings › Decks: aborting it closes its connection, which ends it in the daemon too. */
@@ -1078,7 +1101,18 @@ function registerIpc(): void {
       return { ok: false, error: `Not saved: ${(err as Error).message}` };
     }
     const result = store.apply(edit as Edit);
-    return result.ok ? { ok: true } : { ok: false, error: result.error };
+    if (!result.ok) return { ok: false, error: result.error };
+    // GNOME's touchscreen mapping changes only once the edit is in config.json (Codex, PR #27): a save that
+    // fails, or meets an outside edit, must not leave the mapping for a pairing the file does not have.
+    await store.flush();
+    const saved = store.state();
+    if (!saved.dirty && !saved.conflict && !saved.saveError) {
+      // When the file had it: a later config without the pairing removes it again, however late the mapping runs.
+      const savedAt = await fs.stat(CONFIG_PATH).then((st) => st.mtimeMs, () => Date.now());
+      followTouchMapping(kind, e as { key?: unknown; output?: unknown; touch?: unknown }, savedAt);
+    }
+    else console.error(`[touch-map] ${String(e.key)}: config.json does not have the edit yet, so its touchscreen mapping is left as it is`);
+    return { ok: true };
   });
   ipcMain.handle('settingsDecks', async (event): Promise<DeckOption[]> => {
     if (!fromSettingsWindow(event)) return [];

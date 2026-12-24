@@ -1,3 +1,4 @@
+import { promises as fs } from 'node:fs';
 import { CONFIG_VERSION } from './icon-fit.js';
 import { ConfigBackups } from './backups.js';
 import { CONFIG_PATH, configMissing, loadConfig, retryConfigWatch, watchConfig, writeNewConfig } from './config.js';
@@ -22,6 +23,7 @@ import * as notifications from './services/notifications.js';
 import * as sessionLock from './services/session-lock.js';
 import * as soundService from './services/sounds.js';
 import * as virtualPower from './services/virtual-power.js';
+import * as touchMap from './services/gnome-touch-map.js';
 import * as discordService from './services/discord.js';
 import * as obsService from './services/obs.js';
 import * as twitchService from './services/twitch.js';
@@ -422,8 +424,14 @@ async function requestScan(): Promise<void> {
   }
 }
 
+/** When config.json was last written, read before reading it (services/gnome-touch-map.ts's settle); now, if it cannot be read. */
+async function configWrittenAt(): Promise<number> {
+  return (await fs.stat(CONFIG_PATH).then((st) => st.mtimeMs, () => Date.now()));
+}
+
 async function reload(): Promise<void> {
   try {
+    const readAt = await configWrittenAt();
     const { config: next, text } = await loadConfig();
     // Not awaited: saving a backup must not delay the decks picking up the
     // new config. Backups queue among themselves and never throw.
@@ -435,6 +443,8 @@ async function reload(): Promise<void> {
     clearRenderCache();
     applySleepSettings(next);
     virtualPower.forgetMissing();
+    // On GNOME, a pairing gone from the config, however it went, has its touchscreen mapping put back.
+    void touchMap.settle(touchMap.pairedTouchscreens(next), readAt);
     // An edited key is not the key that failed: its mark goes before the decks
     // redraw with the new layout.
     if (keyFailures.prune(next)) notifyState();
@@ -502,7 +512,9 @@ async function main(): Promise<void> {
     }
   }
 
+  let configReadAt = Date.now();
   try {
+    configReadAt = await configWrittenAt();
     ({ config, text: configText } = await loadConfig());
     applySleepSettings(config);
     twitchService.setClientId(config.twitch?.clientId);
@@ -530,6 +542,8 @@ async function main(): Promise<void> {
   // Off stays off across a restart: read before the first scan opens anything.
   virtualPower.load();
   virtualPower.forgetMissing();
+  // On GNOME, a touchscreen mapping whose pairing went while the daemon was not running is put back (services/gnome-touch-map.ts).
+  void touchMap.settle(touchMap.pairedTouchscreens(config), configReadAt);
   const stopPower = virtualPower.subscribe((deck) => {
     console.log(virtualPower.isOff(deck) ? `[main] virtual deck ${deck} turned off: its screen and touchscreen go back to the desktop` : `[main] virtual deck ${deck} turned on`);
     void requestScan();

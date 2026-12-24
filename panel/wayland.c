@@ -84,6 +84,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "output-name.h"
 #include "platform.h"
 #include "protocol/cursor-shape-v1-client.h"
 #include "protocol/fractional-scale-v1-client.h"
@@ -489,7 +490,11 @@ static void xdg_output_name(void *data, struct zxdg_output_v1 *x, const char *na
   (void)x;
   struct output *o = data;
   snprintf(o->name, sizeof o->name, "%s", name);
-  if (waiting && !strcmp(o->name, target_name)) announced = o;
+  /* The name as given wins over mutter's spelling of it, should both be announced while waiting. */
+  if (waiting) {
+    int rank = output_name_rank(o->name, target_name);
+    if (rank && (!announced || rank > output_name_rank(announced->name, target_name))) announced = o;
+  }
 }
 static void xdg_output_description(void *data, struct zxdg_output_v1 *x, const char *d) { (void)data; (void)x; (void)d; }
 static const struct zxdg_output_v1_listener xdg_output_listener = {
@@ -727,6 +732,14 @@ static int fit_surface(struct panel_output *info, char *err, size_t errlen) {
   return make_buffers(info->width, info->height, err, errlen);
 }
 
+/* The output `name` names: as given, else as mutter spells it (output-name.h). */
+static struct output *find_output(const char *name) {
+  const char *names[MAX_OUTPUTS];
+  for (int i = 0; i < MAX_OUTPUTS; i++) names[i] = outputs[i].wl ? outputs[i].name : NULL;
+  int at = output_pick(names, MAX_OUTPUTS, name);
+  return at < 0 ? NULL : &outputs[at];
+}
+
 /* ---- platform.h ---- */
 
 static struct panel_output *current;
@@ -750,8 +763,7 @@ int platform_open(const char *name, const struct panel_place *at, struct panel_o
     zxdg_output_v1_add_listener(outputs[i].xdg, &xdg_output_listener, &outputs[i]);
   }
   wl_display_roundtrip(display);
-  for (int i = 0; i < MAX_OUTPUTS; i++)
-    if (outputs[i].wl && !strcmp(outputs[i].name, name)) target = &outputs[i];
+  target = find_output(name);
   if (!target) { snprintf(err, errlen, "no output named %s", name); return 2; }
 
   if (!layer_shell && !wm_base) { snprintf(err, errlen, "the compositor has neither layer-shell nor xdg-shell"); return 4; }
@@ -1165,8 +1177,7 @@ void platform_show(const char *output) {
   snprintf(current->name, sizeof current->name, "%s", output);
   target = NULL;
   announced = NULL;
-  for (int i = 0; i < MAX_OUTPUTS; i++)
-    if (outputs[i].wl && !strcmp(outputs[i].name, output)) target = &outputs[i];
+  target = find_output(output);
   waiting = !target;
   output_resized = 0;
   if (target) start_surface(current);
