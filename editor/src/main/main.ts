@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { promises as fs, appendFileSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import readline from 'node:readline';
@@ -84,45 +84,95 @@ if (!IS_PRIMARY) app.quit();
 Menu.setApplicationMenu(null);
 
 /**
- * Which build of the editor this process started from.
+ * Which install of the editor this process started from.
  * `scripts/install.sh update` swaps the app directory while an editor can sit
- * in the tray, so a page loaded later comes from the new build and talks to
- * this old main process, which may not know the edits the new page sends.
- * The renderer's index.html names its bundles by content hash, so its text
- * changes whenever the page does. Read once now, and again before any page is
- * loaded; if it differs, the editor restarts from what is on disk.
+ * in the tray, so a window made later would load the new page against this old
+ * main process — and the old main process would go on talking to the new
+ * daemon. So the editor restarts whenever **the installed version** has
+ * changed: the app directory's `VERSION` (about.ts's editorVersion), which
+ * every install writes — a release's tag, `git describe` for a developer
+ * install. Never a comparison of particular files: an install that changed
+ * only the main process left the page as it was, and an editor that compared
+ * the page kept its old main process through it. Read once now, and again
+ * before any new window; if it differs, the editor restarts from what is on
+ * disk. One commit installed twice is the same build, and restarts nothing.
  *
- * Checks may point this at a file of their own (DECKHAND_CHECK_INSTALL_STAMP),
- * to stand in for an install without touching the build.
+ * An editor run from a checkout has no `VERSION`, so there the build is the
+ * stamp: the page, the preload and the main bundle — everything the editor
+ * loads, since the page names its scripts and styles by their content hash —
+ * so any rebuild restarts it.
+ *
+ * Checks may name files of their own: DECKHAND_CHECK_VERSION_FILE stands in
+ * for `VERSION` (About and the update check read it too), and
+ * DECKHAND_CHECK_BUILD_FILES for the build.
  */
-const INSTALL_STAMP =
-  CHECK !== null && process.env.DECKHAND_CHECK_INSTALL_STAMP
-    ? process.env.DECKHAND_CHECK_INSTALL_STAMP
-    : path.join(import.meta.dirname, '../renderer/index.html');
+const VERSION_FILE = CHECK === null ? undefined : process.env.DECKHAND_CHECK_VERSION_FILE;
+const BUILD_FILES =
+  CHECK !== null && process.env.DECKHAND_CHECK_BUILD_FILES
+    ? [process.env.DECKHAND_CHECK_BUILD_FILES]
+    : [path.join(import.meta.dirname, 'main.js'), path.join(import.meta.dirname, '../preload/preload.cjs'), path.join(import.meta.dirname, '../renderer/index.html')];
 
-function readInstallStamp(): string | null {
+/** The build's files, hashed together; null if any cannot be read (mid-rebuild, say). */
+function buildStamp(): string | null {
   try {
-    return readFileSync(INSTALL_STAMP, 'utf8');
+    const hash = createHash('sha256');
+    for (const file of BUILD_FILES) hash.update(readFileSync(file)).update('\0');
+    return hash.digest('hex');
   } catch {
     return null;
   }
 }
 
-const startedFrom = readInstallStamp();
+/** The version this process started from: what About and the update check say. Null in a checkout. */
+const startedFrom = editorVersion(VERSION_FILE);
+/** With no version (a checkout), the build it started from. */
+const startedBuild = startedFrom === null ? buildStamp() : null;
 
 /**
- * Whether the editor on disk has changed since this process started. Unreadable
- * (mid-install, say) is not "changed": restarting then would start nothing.
+ * Whether the installed editor has changed since this process started.
+ * Unreadable (mid-install, the app directory moved aside) is not "changed":
+ * restarting then would start nothing.
  */
 function installChanged(): boolean {
-  if (startedFrom === null) return false;
-  const now = readInstallStamp();
-  return now !== null && now !== startedFrom;
+  if (startedFrom !== null) {
+    const now = editorVersion(VERSION_FILE);
+    return now !== null && now !== startedFrom;
+  }
+  if (startedBuild === null) return false;
+  const now = buildStamp();
+  return now !== null && now !== startedBuild;
+}
+
+/**
+ * Edits that quitting would not write: a conflict waiting for the person's
+ * choice, or unsaved edits held back by a file that cannot be used, a reformat
+ * not yet allowed, or a save that failed. A restart is a quit, so it waits
+ * while these exist; every other unsaved edit is written on the way out
+ * (before-quit).
+ */
+function editsWouldBeLost(): boolean {
+  const state = store?.state();
+  if (!state) return false;
+  return state.conflict !== null || (state.dirty && (state.fileError !== null || state.reformatPending || state.saveError !== null));
+}
+
+/**
+ * Whether to restart now, before a new window: the install changed, and
+ * nothing would be lost by quitting. Held, the next new window asks again.
+ */
+function restartDue(): boolean {
+  if (!installChanged()) return false;
+  if (editsWouldBeLost()) {
+    console.log('[editor] the installed editor changed since it started, but edits not yet written would be lost; restarting at a later window');
+    return false;
+  }
+  return true;
 }
 
 /** Quit, writing unsaved edits (before-quit), and start again from what is on disk. */
 function restartForNewInstall(): void {
-  console.log('[editor] the installed editor changed since it started; restarting');
+  const now = startedFrom === null ? 'a new build' : (editorVersion(VERSION_FILE) ?? 'unknown');
+  console.log(`[editor] the installed editor changed since it started (${startedFrom ?? 'a checkout build'} → ${now}); restarting`);
   app.relaunch();
   app.quit();
 }
@@ -531,11 +581,6 @@ async function appSettings(): Promise<AppSettings> {
   return readSettings(await preferences.read());
 }
 
-/** The installed version, or null in a checkout; a check may name a VERSION file of its own. */
-function installedVersion(): string | null {
-  return editorVersion(CHECK === null ? undefined : process.env.DECKHAND_CHECK_VERSION_FILE);
-}
-
 /**
  * The update check (updates.ts), for the Update pill and Settings › About: once each time the window
  * opens (createWindow), never on a timer. A check asks only a server it names
@@ -543,7 +588,8 @@ function installedVersion(): string | null {
  */
 const updates = new UpdateChecker({
   url: CHECK === null ? LATEST_RELEASE_URL : (process.env.DECKHAND_CHECK_UPDATE_URL ?? null),
-  version: installedVersion,
+  // What this process runs, not what is on disk since: an editor left open across an install says it is still the old one.
+  version: () => startedFrom,
   enabled: async () => (await preferences.read()).checkForUpdates !== false,
   dismissed: async () => {
     const version = (await preferences.read()).dismissedUpdate;
@@ -572,10 +618,11 @@ function openSettings(section?: SettingsSection): void {
     if (section) settingsWindow.webContents.send('settingsSection', section);
     return;
   }
-  // A new page, so the same rule as a new editor window (installChanged):
+  // A new page, so the same rule as a new editor window (restartDue):
   // an editor left open across an install restarts rather than load the new
-  // settings page against this main process.
-  if (installChanged()) {
+  // settings page against this main process — unless edits would be lost,
+  // and then Settings opens as it did before the install.
+  if (restartDue()) {
     restartForNewInstall();
     return;
   }
@@ -909,8 +956,8 @@ function registerIpc(): void {
       return null;
     }
   });
-  // ABOUT: the installed version, the releases page in the browser, and the update check (updates.ts).
-  ipcMain.handle('appVersion', (event) => (fromSettingsWindow(event) ? installedVersion() : null));
+  // ABOUT: the version this editor started from, the releases page in the browser, and the update check (updates.ts).
+  ipcMain.handle('appVersion', (event) => (fromSettingsWindow(event) ? startedFrom : null));
   ipcMain.handle('updateState', (event) => (fromOurWindow(event) || fromSettingsWindow(event) ? updates.state() : null));
   // The pill's panel. Only ever what the check found: a page sends nothing here.
   ipcMain.handle('copyUpdateLine', async (event) => {
@@ -1666,7 +1713,7 @@ const launcher = new Launcher({
   closeToTray: async () => (await appSettings()).closeToTray,
   trayAlive: () => tray.alive(),
   quit: () => app.quit(),
-  installChanged,
+  installChanged: restartDue,
   restart: restartForNewInstall,
 });
 
