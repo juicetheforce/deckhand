@@ -34,7 +34,9 @@ section covers the checks and their traps) before reviewing.
   this is dropped on every path, after 5 minutes at most.
 - No touch on a virtual deck acts while the session is locked or inactive;
   failing to read the lock state fails closed. This covers touch only:
-  Stream Deck keys are not gated on the lock state.
+  Stream Deck keys are not gated on the lock state. Nor does a touch that
+  begins while the deck's own screen is off, but failing to read that counts
+  as on: a lit deck must never ignore its user.
 - Credentials live in an owner-only (0600) file in the state directory
   (`~/.local/state/deckhand/credentials.json`), never in `config.json`, an
   export or a backup.

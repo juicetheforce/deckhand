@@ -139,6 +139,10 @@ touch panel.
   user's session is the active one. Anything held is let go when the lock
   comes on. If Deckhand can't tell whether the session is locked, it ignores
   touches.
+- **Touches do nothing while the deck's screen is off**, whether it blanked by
+  itself or you turned it off in your display settings, so you can't press a key you
+  can't see. A touch doesn't wake a blanked screen either: the mouse and the keyboard
+  do.
 - **A screen is known by its own identity**, not the port it's plugged into,
   and its touchscreen by its serial number. Two identical screens are told
   apart by their ports. A touchscreen with no serial number is remembered by

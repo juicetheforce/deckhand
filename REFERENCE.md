@@ -429,7 +429,14 @@ touchscreen on this computer**. **Remove** stops using the screen
 as a deck and takes away its touchscreen's access (your password again), and
 keeps its layouts, which come back if you set the same screen up again.
 **Tap again** asks for the password too. While the session is locked, or another user's is active, touches
-do nothing; `deckhand status` says why under the deck (`touch: …`).
+do nothing; `deckhand status` says why under the deck (`touch: …`). Nor do they
+while the deck's own screen is off, blanked by the desktop or turned off in its
+display settings: a touch there is nothing until it lifts, and doesn't wake the
+screen; `status` still says `ready`, and the log says once that touches are being
+ignored. A touch just after the screen comes back, before the monitor shows its
+picture, presses the key under it. NVIDIA's driver tells the kernel its screens are
+off from 580.82 (535.274 and 570.190 in those two series); before that, a touch on a
+dark one presses its key.
 
 **Profiles** switch every deck at once. A deck the active profile has no
 layout for keeps showing what it was showing, so a small deck can hold a
@@ -1599,7 +1606,8 @@ app key uses (`scripts/smoke-apps.mjs`). `scripts/test/no-decks.mjs` and
 can plug and unplug while the daemon runs. For virtual decks,
 `scripts/test/fake-panel.mjs` stands in for the display helper
 (`DECKHAND_PANEL_BIN`), `fake-sysfs.mjs` builds a scratch `/sys/class/drm`,
-`/sys/class/input` and udev database of screens and touchscreens, and
+`/sys/class/input` and udev database of screens and touchscreens (a connector
+gives no power state until a test gives it one, with `power()`), and
 `fake-logind.mjs` puts a session that can be locked on a private bus
 standing in for the system bus, and `fake-mutter.mjs` GNOME's `DisplayConfig`
 on one standing in for the session bus, naming screens as mutter does;
