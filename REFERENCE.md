@@ -911,16 +911,19 @@ times in seconds). The desktop does the counting, through the Wayland protocol
 `ext-idle-notify-v1`, and on KDE Deckhand also follows what Plasma's power management
 is holding, so whatever keeps KDE's screens on, such as a video in a browser, keeps
 the decks lit too, and the count starts again when it ends. A press on a dimmed deck runs its key as it wakes that deck; a press on
-a sleeping deck only wakes it. If the desktop is still idle, for example because the
-press typed nothing, the deck goes back after the shorter of those two times. KDE
+a sleeping deck only wakes it. From a deck such as the Original V2 the desktop may
+see the press too, as a key that types nothing, and count it as activity, which ends
+its idle and wakes every Stream Deck; if the desktop stays idle, the deck goes back
+after the shorter of those two times. KDE
 Plasma offers the protocol; where a desktop doesn't, those controls are greyed out,
 and decks still sleep when the screen locks. A virtual deck is left out, since its
 monitor has its own power saving.
 
 While the session is locked or not the active one, as logind says,
 every Stream Deck goes to brightness 0, and unlocking wakes it. The first press on
-a dark deck only wakes that deck, and its release does nothing either. If the lock
-state can't be read, the decks stay awake. Virtual decks don't sleep on a lock:
+a dark deck only wakes that deck, and its release does nothing either; from a deck
+such as the Original V2 the desktop sees the press too, so at GNOME's lock screen it
+brings up the password prompt, with nothing typed. If the lock state can't be read, the decks stay awake. Virtual decks don't sleep on a lock:
 the lock screen and the monitor's power saving already cover their screens.
 **Settings › General › Sleep when the screen locks** turns it off
 (`"defaults": { "sleep": { "onLock": false } }`).

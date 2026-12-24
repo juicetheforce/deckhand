@@ -90,7 +90,9 @@ brighter than before, closer to how a Stream Deck dims.
   Studio, Neo and Pedal haven't been tested on real hardware.
 - **They sleep when your screen locks.** Every Stream Deck goes dark until you
   unlock, or press a key on it; that press only wakes it. You can turn that off in
-  Settings. A **Sleep all decks** key dims them all, or turns them off, until
+  Settings. Your desktop may see a press on a deck as well: at GNOME's lock screen,
+  one on an Original V2 brings up the password prompt, with nothing typed.
+  A **Sleep all decks** key dims them all, or turns them off, until
   the next press. They can also dim, then sleep, after your desktop has been idle
   for a while, if you set that up in Settings; a playing video or a game keeps
   them lit. That part needs a desktop that offers it, which KDE Plasma does.
