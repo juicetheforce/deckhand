@@ -446,6 +446,10 @@ process.env.FAKE_IDLE_UNAVAILABLE = '1';
 await inPage(editor, 'settings', "window.location.reload(), true").catch(() => undefined);
 await sleep(1200);
 await nav(editor, 'general');
+// The page asks the daemon, which starts a helper to find out (a stand-in in Node here), and greys the controls out
+// until the answer comes: read before it, they were greyed out for that reason and the note was not there yet
+// (seen twice in five runs on a busy machine). So the note is waited for, and the controls read after it.
+await until(async () => (await inPage(editor, 'settings', "document.querySelector('[data-settings=idle-unavailable]') !== null").catch(() => false)) === true, 10_000);
 r.idleUnavailable = await inPage(editor, 'settings', idleView);
 delete process.env.FAKE_IDLE_UNAVAILABLE;
 await inPage(editor, 'settings', "window.location.reload(), true").catch(() => undefined);
