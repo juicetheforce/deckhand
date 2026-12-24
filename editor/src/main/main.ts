@@ -94,8 +94,11 @@ Menu.setApplicationMenu(null);
  * install. Never a comparison of particular files: an install that changed
  * only the main process left the page as it was, and an editor that compared
  * the page kept its old main process through it. Read once now, and again
- * before any new window; if it differs, the editor restarts from what is on
- * disk. One commit installed twice is the same build, and restarts nothing —
+ * before a new editor window, which the launcher makes only when none is open;
+ * if it differs, the editor restarts from what is on disk. **Never while its
+ * window is open**, Settings included (openSettings): a restart would take
+ * whatever the window's page holds unsaved with it. One commit installed twice
+ * is the same build, and restarts nothing —
  * except from a tree no commit describes: `install.sh update --dirty` names
  * every uncommitted state of a commit alike (`git describe --dirty`, which
  * does not count untracked files at all), and an install from outside git is
@@ -142,7 +145,8 @@ const startedBuild = startedFrom === null ? buildStamp() : null;
  * editor restarted in that time by an install the installer then rolls back
  * runs the new install's code until its next new window restarts it into the
  * old — or, restarted as the new directory was being deleted, is not running,
- * and is opened again. Nothing is lost either way: a restart writes first.
+ * and is opened again. Nothing is lost either way: it restarts only with no
+ * window open, after closing the window has written its edits.
  */
 function installChanged(): boolean {
   if (startedFrom !== null) {
@@ -155,58 +159,10 @@ function installChanged(): boolean {
 }
 
 /**
- * Edits the store holds that quitting would not write: a conflict waiting for
- * the person's choice, or unsaved edits held back by a reformat not yet
- * allowed, a file that cannot be used, or a save that failed. A restart is a
- * quit, so it waits while these exist. Asked once the store has tried to write
- * (settingsAfterInstall), so a failed save is one that failed again, and a
- * conflict or a failure only the write itself finds counts too. Before a new
- * editor window (the launcher) the store has already been released with the
- * last window — closing to the tray writes what it can and drops the rest
- * (release) — so there is nothing left to hold.
- */
-function editsWouldBeLost(): boolean {
-  const state = store?.state();
-  if (!state) return false;
-  return state.conflict !== null || (state.dirty && (state.fileError !== null || state.reformatPending || state.saveError !== null));
-}
-
-const HELD = '[editor] the installed editor changed since it started, but edits not yet written would be lost; restarting at a later window';
-
-/** Whether to restart now, before a new editor window (the launcher): the install changed, and nothing would be lost by quitting. */
-function restartDue(): boolean {
-  if (!installChanged()) return false;
-  if (editsWouldBeLost()) {
-    console.log(HELD);
-    return false;
-  }
-  return true;
-}
-
-/**
- * Settings asked for after an install: the editor restarts instead, rather than
- * load the new settings page against this main process — once the store has
- * written what it holds, since a save can fail, or find config.json changed by
- * another program, only as it is tried. Held when something is left that
- * quitting would lose (editsWouldBeLost): Settings opens, its page from the new
- * install against this main process — the one mismatch accepted rather than
- * lose the edits — and the next new window asks again. Nothing happens if the
- * window closed, or a quit began, while the store was writing: the person's
- * Quit, or the restart of a second request just before this one — so the
- * editor relaunches once however many ask, and no second quit is started,
- * which before-quit would not hold for the first's writing.
- */
-async function settingsAfterInstall(section?: SettingsSection): Promise<void> {
-  await store?.flush().catch(() => undefined);
-  if (!window || quitBegun) return;
-  if (!editsWouldBeLost()) return restartForNewInstall();
-  console.log(HELD);
-  createSettingsWindow(section);
-}
-
-/**
- * Quit, writing unsaved edits (before-quit), and start again from what is on disk.
- * Opened from the desktop while in the tray, the restart is started by a second
+ * Quit and start again from what is on disk: the launcher's, before a new editor
+ * window, so with none open — the store has been released with the last one,
+ * and there is nothing left to write. Opened from the desktop while in the
+ * tray, the restart is started by a second
  * launch, which then races the relaunched editor for the single-instance lock:
  * whichever takes it is the editor, and the other exits. Seen once, on GNOME:
  * the launch took it, and the relaunched copy was gone a second later; the
@@ -661,18 +617,12 @@ function openSettings(section?: SettingsSection): void {
     if (section) settingsWindow.webContents.send('settingsSection', section);
     return;
   }
-  // A new page, so the same rule as a new editor window: an editor left open
-  // across an install restarts rather than load it (settingsAfterInstall).
-  if (installChanged()) {
-    void settingsAfterInstall(section);
-    return;
-  }
-  createSettingsWindow(section);
-}
-
-function createSettingsWindow(section?: SettingsSection): void {
-  // After settingsAfterInstall's wait, the window may have gone, or a second click opened Settings first.
-  if (!window || (settingsWindow && !settingsWindow.isDestroyed())) return;
+  // Never a restart here, even after an install: the editor's window is open,
+  // and a restart would take what its page holds unsaved with it — a pick
+  // waiting for its second choice, a hotkey not yet saved, Edit layout's
+  // Discard, the key clipboard. So Settings opens the new install's page
+  // against this main process, the one mismatch accepted, and the editor
+  // restarts the next time it is opened with no window up (the launcher).
   settingsWindow = new BrowserWindow({
     // A child of the editor's window, but on Wayland that does not keep it
     // above: KWin puts it behind the editor like any other window (measured,
@@ -1709,10 +1659,7 @@ function createWindow(): void {
 // Write unsaved edits before quitting. Autosave waits 400 ms after the last
 // edit, so an edit made just before closing would otherwise be lost.
 let flushedBeforeQuit = false;
-/** Set as any quit begins, a restart's own included: a restart from Settings still writing then relaunches nothing (settingsAfterInstall). */
-let quitBegun = false;
 app.on('before-quit', (event) => {
-  quitBegun = true;
   if (flushedBeforeQuit || !store) return;
   event.preventDefault();
   flushedBeforeQuit = true;
@@ -1763,7 +1710,7 @@ const launcher = new Launcher({
   closeToTray: async () => (await appSettings()).closeToTray,
   trayAlive: () => tray.alive(),
   quit: () => app.quit(),
-  installChanged: restartDue,
+  installChanged,
   restart: restartForNewInstall,
 });
 
