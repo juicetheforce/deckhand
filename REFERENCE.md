@@ -1464,8 +1464,9 @@ waits on a client: one that stops reading is disconnected.
 **Which version is installed.** The editor's **Settings › About** shows the
 version the editor started from: a release's tag, or `git describe` for a
 developer install. That is the installed one unless the editor was left open
-across an update; it restarts into the new one the next time its window or
-Settings opens. It can be selected and copied into an issue. **Releases on GitHub** there opens the
+across an update: it restarts into the new one the next time it is opened with
+no window up, so close its window and open it again. It can be selected and
+copied into an issue. **Releases on GitHub** there opens the
 releases page, where every release and its installer are listed. Each time
 the editor opens it asks GitHub whether a newer release is out. If so, an
 **Update** pill appears left of the settings icon: its panel shows the start of the
