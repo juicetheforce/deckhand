@@ -22,7 +22,8 @@ export type { Conflict, StoreState };
  * - Every edit is validated with the daemon's own validateConfig before it is
  *   accepted, so the editor never writes a config the daemon would refuse.
  * - Autosave: accepted edits are written after `debounceMs` without another
- *   edit, and on flush() (the editor quitting).
+ *   edit, and on flush() (the editor quitting). An edit made while a write is
+ *   under way is written straight after it, before the write resolves.
  * - Written as a temporary file beside config.json, then renamed onto it. The
  *   daemon's config watcher filters on the name "config.json", so the
  *   temporary file never causes a reload, and the rename causes exactly one
@@ -272,10 +273,26 @@ export class ConfigStore {
     return fs.readFile(this.configPath, 'utf8');
   }
 
-  /** Resolves true if config.json was written. */
+  /**
+   * Write unsaved edits; resolves true if config.json was written. An edit applied once the text to write is
+   * made — while the file is written, synced and renamed — is not in it: apply() does not wait on the queue, and a
+   * person's next click can come in that time, which on an NVMe drive left idle 200 ms or more was about 44 ms
+   * (measured; most likely the drive waking for the fsync). So the store stays unsaved and writes again before this
+   * resolves: nothing is marked saved that was not written, and a caller that closes the store after a flush
+   * (quitting, closing to the tray) loses nothing. A write that fails, or finds config.json changed by another
+   * program, stops it there.
+   */
   private async writeNow(): Promise<boolean> {
-    if (!this.dirty || this.conflict || this.fileError || this.reformatPending) return false;
+    let wrote = false;
+    while (this.dirty && !this.conflict && !this.fileError && !this.reformatPending) {
+      if (!(await this.writeOnce())) break;
+      wrote = true;
+    }
+    return wrote;
+  }
 
+  /** One write of the config as it is now; resolves false if nothing was written. */
+  private async writeOnce(): Promise<boolean> {
     // Last check before overwriting: the file must still be what the editor
     // last saw. The watcher usually reports a change first, but a write can
     // land between its event and this save.
@@ -312,7 +329,8 @@ export class ConfigStore {
       return false;
     }
     this.baseText = text;
-    this.dirty = false;
+    // Saved only if what the store holds is what was written: an edit applied meanwhile is still to write.
+    this.dirty = serializeConfig(this.config) !== text;
     this.saveError = null;
     this.emit();
     return true;
