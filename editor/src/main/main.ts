@@ -95,28 +95,34 @@ Menu.setApplicationMenu(null);
  * only the main process left the page as it was, and an editor that compared
  * the page kept its old main process through it. Read once now, and again
  * before any new window; if it differs, the editor restarts from what is on
- * disk. One commit installed twice is the same build, and restarts nothing.
+ * disk. One commit installed twice is the same build, and restarts nothing —
+ * except from a tree no commit describes: `install.sh update --dirty` names
+ * every uncommitted state of a commit alike (`git describe --dirty`, which
+ * does not count untracked files at all), and an install from outside git is
+ * `unknown` each time, so two such installs look the same here.
  *
  * An editor run from a checkout has no `VERSION`, so there the build is the
  * stamp: the page, the preload and the main bundle — everything the editor
  * loads, since the page names its scripts and styles by their content hash —
  * so any rebuild restarts it.
  *
- * Checks may name files of their own: DECKHAND_CHECK_VERSION_FILE stands in
- * for `VERSION` (About and the update check read it too), and
- * DECKHAND_CHECK_BUILD_FILES for the build.
+ * Checks may stand in for both: DECKHAND_CHECK_VERSION_FILE for `VERSION`
+ * (About and the update check read it too), and DECKHAND_CHECK_BUILD_DIR for
+ * dist/, holding the built files under their own names.
  */
 const VERSION_FILE = CHECK === null ? undefined : process.env.DECKHAND_CHECK_VERSION_FILE;
-const BUILD_FILES =
-  CHECK !== null && process.env.DECKHAND_CHECK_BUILD_FILES
-    ? [process.env.DECKHAND_CHECK_BUILD_FILES]
-    : [path.join(import.meta.dirname, 'main.js'), path.join(import.meta.dirname, '../preload/preload.cjs'), path.join(import.meta.dirname, '../renderer/index.html')];
+/** dist/, and the files in it the editor loads: this main bundle, the preload and the page. The same names load them and stamp the build. */
+const DIST = path.join(import.meta.dirname, '..');
+const PRELOAD = 'preload/preload.cjs';
+const PAGE = 'renderer/index.html';
+const BUILT = [path.relative(DIST, import.meta.filename), PRELOAD, PAGE];
+const BUILD_DIR = (CHECK !== null && process.env.DECKHAND_CHECK_BUILD_DIR) || DIST;
 
 /** The build's files, hashed together; null if any cannot be read (mid-rebuild, say). */
 function buildStamp(): string | null {
   try {
     const hash = createHash('sha256');
-    for (const file of BUILD_FILES) hash.update(readFileSync(file)).update('\0');
+    for (const file of BUILT) hash.update(readFileSync(path.join(BUILD_DIR, file))).update('\0');
     return hash.digest('hex');
   } catch {
     return null;
@@ -131,7 +137,12 @@ const startedBuild = startedFrom === null ? buildStamp() : null;
 /**
  * Whether the installed editor has changed since this process started.
  * Unreadable (mid-install, the app directory moved aside) is not "changed":
- * restarting then would start nothing.
+ * restarting then would start nothing. A version that can be read counts at
+ * once, before the installer has seen the daemon stay up (its 8 s settle): an
+ * editor restarted in that time by an install the installer then rolls back
+ * runs the new install's code until its next new window restarts it into the
+ * old — or, restarted as the new directory was being deleted, is not running,
+ * and is opened again. Nothing is lost either way: a restart writes first.
  */
 function installChanged(): boolean {
   if (startedFrom !== null) {
@@ -144,11 +155,15 @@ function installChanged(): boolean {
 }
 
 /**
- * Edits that quitting would not write: a conflict waiting for the person's
- * choice, or unsaved edits held back by a file that cannot be used, a reformat
- * not yet allowed, or a save that failed. A restart is a quit, so it waits
- * while these exist; every other unsaved edit is written on the way out
- * (before-quit).
+ * Edits the store holds that quitting would not write: a conflict waiting for
+ * the person's choice, or unsaved edits held back by a reformat not yet
+ * allowed, a file that cannot be used, or a save that failed. A restart is a
+ * quit, so it waits while these exist. Asked once the store has tried to write
+ * (settingsAfterInstall), so a failed save is one that failed again, and a
+ * conflict or a failure only the write itself finds counts too. Before a new
+ * editor window (the launcher) the store has already been released with the
+ * last window — closing to the tray writes what it can and drops the rest
+ * (release) — so there is nothing left to hold.
  */
 function editsWouldBeLost(): boolean {
   const state = store?.state();
@@ -156,28 +171,51 @@ function editsWouldBeLost(): boolean {
   return state.conflict !== null || (state.dirty && (state.fileError !== null || state.reformatPending || state.saveError !== null));
 }
 
-/**
- * Whether to restart now, before a new window: the install changed, and
- * nothing would be lost by quitting. Held, the next new window asks again.
- */
+const HELD = '[editor] the installed editor changed since it started, but edits not yet written would be lost; restarting at a later window';
+
+/** Whether to restart now, before a new editor window (the launcher): the install changed, and nothing would be lost by quitting. */
 function restartDue(): boolean {
   if (!installChanged()) return false;
   if (editsWouldBeLost()) {
-    console.log('[editor] the installed editor changed since it started, but edits not yet written would be lost; restarting at a later window');
+    console.log(HELD);
     return false;
   }
   return true;
 }
 
 /**
+ * Settings asked for after an install: the editor restarts instead, rather than
+ * load the new settings page against this main process — once the store has
+ * written what it holds, since a save can fail, or find config.json changed by
+ * another program, only as it is tried. Held when something is left that
+ * quitting would lose (editsWouldBeLost): Settings opens, its page from the new
+ * install against this main process — the one mismatch accepted rather than
+ * lose the edits — and the next new window asks again. Nothing happens if the
+ * window closed, or a quit began, while the store was writing.
+ */
+async function settingsAfterInstall(section?: SettingsSection): Promise<void> {
+  await store?.flush().catch(() => undefined);
+  if (!window || flushedBeforeQuit) return;
+  if (!editsWouldBeLost()) return restartForNewInstall();
+  console.log(HELD);
+  createSettingsWindow(section);
+}
+
+/** Set by the first restart: one relaunch and one quit per editor, however many ask for it — a second quit would not wait for the first's writing (before-quit). */
+let relaunched = false;
+
+/**
  * Quit, writing unsaved edits (before-quit), and start again from what is on disk.
  * Opened from the desktop while in the tray, the restart is started by a second
  * launch, which then races the relaunched editor for the single-instance lock:
- * whichever takes it is the editor, and the other exits (seen on GNOME: the
- * launch took it, and the relaunched copy was gone a second later). Either way
- * one editor, from the new install. A tray click has no second launch.
+ * whichever takes it is the editor, and the other exits. Seen once, on GNOME:
+ * the launch took it, and the relaunched copy was gone a second later; the
+ * other order, the relaunched copy taking it, has not been seen. A tray click
+ * has no second launch.
  */
 function restartForNewInstall(): void {
+  if (relaunched) return;
+  relaunched = true;
   const now = startedFrom === null ? 'a new build' : (editorVersion(VERSION_FILE) ?? 'unknown');
   console.log(`[editor] the installed editor changed since it started (${startedFrom ?? 'a checkout build'} → ${now}); restarting`);
   app.relaunch();
@@ -625,14 +663,18 @@ function openSettings(section?: SettingsSection): void {
     if (section) settingsWindow.webContents.send('settingsSection', section);
     return;
   }
-  // A new page, so the same rule as a new editor window (restartDue):
-  // an editor left open across an install restarts rather than load the new
-  // settings page against this main process — unless edits would be lost,
-  // and then Settings opens as it did before the install.
-  if (restartDue()) {
-    restartForNewInstall();
+  // A new page, so the same rule as a new editor window: an editor left open
+  // across an install restarts rather than load it (settingsAfterInstall).
+  if (installChanged()) {
+    void settingsAfterInstall(section);
     return;
   }
+  createSettingsWindow(section);
+}
+
+function createSettingsWindow(section?: SettingsSection): void {
+  // After settingsAfterInstall's wait, the window may have gone, or a second click opened Settings first.
+  if (!window || (settingsWindow && !settingsWindow.isDestroyed())) return;
   settingsWindow = new BrowserWindow({
     // A child of the editor's window, but on Wayland that does not keep it
     // above: KWin puts it behind the editor like any other window (measured,
@@ -654,7 +696,7 @@ function openSettings(section?: SettingsSection): void {
     backgroundColor: '#0e1020',
     show: CHECK === null,
     webPreferences: {
-      preload: path.join(import.meta.dirname, '../preload/preload.cjs'),
+      preload: path.join(DIST, PRELOAD),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -682,7 +724,7 @@ function openSettings(section?: SettingsSection): void {
   sentVts = JSON.stringify(daemon.view().vts ?? null);
   sentTwitch = JSON.stringify(daemon.view().twitch ?? null);
   sentDiscord = JSON.stringify(daemon.view().discord ?? null);
-  void settingsWindow.loadFile(path.join(import.meta.dirname, '../renderer/index.html'), { query: { view: 'settings', ...(section ? { section } : {}) } });
+  void settingsWindow.loadFile(path.join(DIST, PAGE), { query: { view: 'settings', ...(section ? { section } : {}) } });
 }
 
 /**
@@ -1630,7 +1672,7 @@ function createWindow(): void {
     // Electron's white, which a frameless window would flash edge to edge.
     backgroundColor: '#0d0e18',
     webPreferences: {
-      preload: path.join(import.meta.dirname, '../preload/preload.cjs'),
+      preload: path.join(DIST, PRELOAD),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -1663,7 +1705,7 @@ function createWindow(): void {
     query.view = 'settings';
     settingsWindow = window; // so the settings calls answer it
   }
-  void window.loadFile(path.join(import.meta.dirname, '../renderer/index.html'), { query });
+  void window.loadFile(path.join(DIST, PAGE), { query });
 }
 
 // Write unsaved edits before quitting. Autosave waits 400 ms after the last
