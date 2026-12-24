@@ -1578,6 +1578,34 @@ await check('an edit made during the follow-up write is written too, and so on, 
   }
 });
 
+await check('an outside write landing between two writes of one flush is a conflict, and is not overwritten', async () => {
+  // The write after an edit made mid-write checks the file as the first did: another program's text is never written over.
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  const realRename = fs.rename;
+  let first = true;
+  fs.rename = (async (...args: Parameters<typeof realRename>) => {
+    const result = await realRename(...args);
+    if (first && String(args[1]) === file) {
+      first = false;
+      store.apply({ kind: 'setLabel', at: at(4), label: 'B, during the first write' });
+      await fs.writeFile(file, outside); // another program, before the second write looks
+    }
+    return result;
+  }) as typeof realRename;
+  try {
+    store.apply({ kind: 'setLabel', at: at(3), label: 'A' });
+    assert.equal(await store.flush(), true, 'the first write is still reported');
+    assert.notEqual(store.state().conflict, null, 'the outside write was not seen as a conflict');
+    assert.equal(store.state().dirty, true, 'the edit made during the first write is not shown as unsaved');
+    assert.equal(await fs.readFile(file, 'utf8'), outside, 'the outside write was written over');
+  } finally {
+    fs.rename = realRename;
+    store.close();
+  }
+});
+
 console.log('files the editor must not rewrite blindly');
 
 await check('a file in another format is not saved until the reformat is acknowledged', async () => {
