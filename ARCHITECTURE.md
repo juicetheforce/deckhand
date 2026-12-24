@@ -72,7 +72,10 @@ editor (Electron/React) — config producer only
   release, to show an Update pill when a newer one exists, with that release's own
   update line to copy; it downloads and installs nothing, and the
   daemon never asks. A hung or crashed editor cannot stall a key press, and
-  closing it changes nothing on the decks.
+  closing it changes nothing on the decks. **An editor left in the tray
+  across an update restarts itself when it is next opened**, whenever the
+  installed version has changed; one whose window stays open keeps its old
+  code until a new window is asked for.
 - **The `deckhand` command** is a thin client over the same socket. It is how
   a game's launch script or a desktop keyboard shortcut switches profiles.
 
@@ -859,6 +862,7 @@ is here so the test is not "fixed" instead.
 | --- | --- |
 | `helper/deckhand-input.c` | combo timing (`TAP_DELAY_US`, `COMBO_GAP_US`, …) is a tested floor, not a tuning knob |
 | `src/control/` | nothing may block or await a client; socket actions are serialised daemon-wide |
+| `editor/src/main/main.ts`'s `installChanged` / `restartDue`, `editor/src/main/launcher.ts` | **the editor restarts whenever the installed version — the app directory's `VERSION` — differs from the one it started from**, checked before each new window, never by comparing particular files: an install that changed only the main process left the page as it was, and an editor that compared the page kept its old main process, talking to the new daemon, until logout. One version installed twice restarts nothing, and an unreadable `VERSION` (mid-install) is not a change. A checkout has no `VERSION`, so there the build is compared: the page, the preload and the main bundle. **About and the update check answer with the version the editor started from**, never what is on disk since. **A restart is a quit, so it waits while edits quitting would not write exist** — a conflict, an unusable file, a reformat not allowed, a failed save — and the next new window asks again. Nothing restarts by itself: an open window stays as it is until a new one is asked for — opening Settings counts, and restarts the whole editor, its open window too. Held by `check:tray` and `check:settings` |
 | `editor/src/main/one-at-a-time.ts`, `main.ts`'s `deckAction` | **the editor's own deck actions — a page shown, a profile made active, a Test Run — run one at a time**, each whole. The daemon refuses a second socket action with `busy` rather than queue it, so two page tabs clicked quickly lost the second click, and the first's success hid the error |
 | `src/recovery.ts`, anything restarting a helper or a watch | **one quick retry, then the 60-second scan**, never a loop of its own: a dependency that stays gone must not add work at rest. Held by `smoke-recovery` |
 | `src/services/audio.ts`, any audio `describe()` | key faces read a cache; spawning `pactl` from a render feeds itself |

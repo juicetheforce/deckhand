@@ -392,7 +392,8 @@ decks and the small helper that pairs a touchscreen, and on Ubuntu once more
 for an AppArmor profile the editor needs. Then open **Deckhand** from your application menu.
 
 To update, run the same line again; an **Update** pill appears in the editor
-when a newer release is out, with the line to copy. To remove it: `deckhand-uninstall`.
+when a newer release is out, with the line to copy. An editor left open in the
+tray restarts itself the next time you open it. To remove it: `deckhand-uninstall`.
 
 I use it every day on Fedora 44 and 45 (KDE Plasma), and it has run on Ubuntu
 26.04 (GNOME). Each release is checked to load on AlmaLinux 8, Debian 11 and
