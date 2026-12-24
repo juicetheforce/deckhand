@@ -310,13 +310,16 @@ await sleep(3000);
 const held = await stateOf(unsaved);
 results.unsavedHeld = { exited: unsaved.exited !== null, settingsOpen: held?.settingsOpen ?? null, pids: (await pids()).length };
 // The person allows the reformat: the edit is written. Then the next new window restarts.
-await inPage(unsaved, 'editor', 'window.deckhand.acknowledgeReformat()');
-await until(async () => (await labelOnDisk()) === 'kept across the install', 5000);
-results.unsavedWritten = await labelOnDisk();
-await closeSettings(unsaved);
-await toTray(unsaved);
-unsaved.send('click');
-results.unsavedThenRestarts = await until(() => unsaved.exited !== null, 15_000);
+// Only if it is still running: restarted already, the verdict below says so by name instead of the run stopping here.
+if (unsaved.exited === null) {
+  await inPage(unsaved, 'editor', 'window.deckhand.acknowledgeReformat()');
+  await until(async () => (await labelOnDisk()) === 'kept across the install', 5000);
+  results.unsavedWritten = await labelOnDisk();
+  await closeSettings(unsaved);
+  await toTray(unsaved);
+  unsaved.send('click');
+  results.unsavedThenRestarts = await until(() => unsaved.exited !== null, 15_000);
+} else results.unsavedWritten = await labelOnDisk();
 results.unsavedRestarted = await restartedEditor();
 await stopRelaunched(unsaved);
 await fs.writeFile(path.join(configDir, 'config.json'), JSON.stringify(CONFIG, null, 2) + '\n');
