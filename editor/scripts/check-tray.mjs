@@ -20,7 +20,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { onPrivateBus, startEditor as startEditorAt, stateOf, until } from './lib/drive-editor.mjs';
+import { inPage, onPrivateBus, startEditor as startEditorAt, stateOf, until } from './lib/drive-editor.mjs';
 
 await onPrivateBus('DECKHAND_TRAY_PRIVATE_BUS');
 
@@ -193,12 +193,14 @@ for (const e of [editor, second, noTray]) if (e.exited === null) e.child.kill();
 //
 // scripts/install.sh update replaces the editor on disk; an editor in the tray
 // would then open the new page against its old main process. The check stands
-// in for the install by changing a stamp file the editor reads in place of its
-// renderer's index.html, and counts the editors that start from a pid file:
-// a restart is a new process this script never spawned.
+// in for the install by changing a VERSION file the editor reads in place of
+// the app directory's, and nothing else: the page and the main process on disk
+// stay the same, as an install changing only the main process leaves the page.
+// It counts the editors that start from a pid file: a restart is a new process
+// this script never spawned.
 
 await fs.rm(path.join(stateDir, 'editor', 'preferences.json'), { force: true }); // close to the tray again
-const stamp = path.join(scratch, 'install-stamp');
+const versionFile = path.join(scratch, 'VERSION');
 const pidFile = path.join(scratch, 'editor-pids');
 const pids = async () => (await fs.readFile(pidFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(Number);
 const alive = (pid) => {
@@ -209,50 +211,136 @@ const alive = (pid) => {
     return false;
   }
 };
-const installEnv = { ...env, DECKHAND_CHECK_INSTALL_STAMP: stamp, DECKHAND_CHECK_PID_FILE: pidFile };
+const installEnv = { ...env, DECKHAND_CHECK_VERSION_FILE: versionFile, DECKHAND_CHECK_PID_FILE: pidFile };
 const relaunched = [];
+/** Settings opened as the tray check does (openSettings in main), and its page loaded. */
+const settingsUp = async (e) =>
+  (await until(async () => (await stateOf(e))?.settingsOpen === true)) &&
+  until(async () => (await inPage(e, 'settings', "document.querySelector('.settings-footer') !== null").catch(() => false)) === true);
+/** Close Settings from its page; the click waits until the page has answered, or the answer is lost with the window. */
+const closeSettings = async (e) => {
+  await inPage(e, 'settings', '(setTimeout(() => window.deckhand.closeSettings(), 0), true)');
+  return until(async () => (await stateOf(e))?.settingsOpen === false);
+};
+const toTray = async (e) => {
+  e.send('close');
+  return until(async () => !(await stateOf(e))?.holding && connections() === 0);
+};
+/** A new editor in the pid file, and whether it connected and stayed up without restarting again. */
+const restartedEditor = async () => {
+  const pid = (await until(async () => (await pids()).length === 2, 30_000)) ? (await pids())[1] : null;
+  if (pid) relaunched.push(pid);
+  const connects = pid !== null && (await until(() => connections() === 1, 30_000));
+  await sleep(2000);
+  return { pid, connects, staysUp: pid !== null && alive(pid) && (await pids()).length === 2 };
+};
+/** Stop the scenario's editors: those it restarted into, and its own if it never exited. */
+const stopRelaunched = async (own) => {
+  const pidsStopped = relaunched.splice(0);
+  // SIGKILL: an editor with its window open does not quit on SIGTERM (seen here: still running 15 s later).
+  for (const pid of pidsStopped) if (alive(pid)) process.kill(pid, 'SIGKILL');
+  if (own.exited === null) own.child.kill('SIGKILL');
+  // Until every one has exited: one still running holds the single-instance lock, and the next would start as a second launch.
+  await until(() => own.exited !== null && pidsStopped.every((pid) => !alive(pid)) && connections() === 0, 15_000);
+};
 
 // 1. In the tray, then installed over, then clicked.
-await fs.writeFile(stamp, 'build 1');
+await fs.writeFile(versionFile, 'v1.0.0-check\n');
 const stale = startEditorAt(electronPath, editorRoot, installEnv);
 await until(() => stale.reports.some((r) => r.event === 'ready'), 30_000);
 await until(() => connections() === 1);
-stale.send('close');
-results.staleInTray = await until(async () => !(await stateOf(stale))?.holding && connections() === 0);
+results.staleInTray = await toTray(stale);
 // Nothing changed yet: a click just reopens.
 stale.send('click');
 results.unchangedReopens = await until(async () => (await stateOf(stale))?.windowOpen === true);
-stale.send('close');
-await until(async () => !(await stateOf(stale))?.holding && connections() === 0);
-await fs.writeFile(stamp, 'build 2'); // the install
+await toTray(stale);
+// The same version installed again (one commit installed twice): the same build, so no restart.
+await fs.writeFile(versionFile, 'v1.0.0-check\n');
+stale.send('click');
+results.sameVersionReopens = await until(async () => (await stateOf(stale))?.windowOpen === true);
+await toTray(stale);
+// Mid-install, VERSION is not there (the app directory moved aside): not "changed".
+await fs.rm(versionFile);
+stale.send('click');
+results.noVersionReopens = await until(async () => (await stateOf(stale))?.windowOpen === true);
+await toTray(stale);
+await fs.writeFile(versionFile, 'v1.0.1-check\n'); // the install
 stale.send('click');
 results.staleExited = await until(() => stale.exited !== null, 15_000);
 results.staleExitCode = stale.exited?.code ?? null;
-results.restartedAs = (await until(async () => (await pids()).length === 2, 30_000)) ? (await pids())[1] : null;
-if (results.restartedAs) relaunched.push(results.restartedAs);
-results.restartedConnects = await until(() => connections() === 1, 30_000);
-await sleep(2000);
-results.restartStaysUp = results.restartedAs !== null && alive(results.restartedAs) && (await pids()).length === 2;
-for (const pid of relaunched) if (alive(pid)) process.kill(pid);
-await until(() => connections() === 0);
+results.restarted = await restartedEditor();
+await stopRelaunched(stale);
 
-// 2. Open across the install, then Settings — also a new page.
+// 2. Open across the install, Settings open too: About answers with the version the editor started from; a new Settings window restarts it.
 await fs.rm(pidFile, { force: true });
-await fs.writeFile(stamp, 'build 3');
+await fs.writeFile(versionFile, 'v2.0.0-check\n');
 const openAcross = startEditorAt(electronPath, editorRoot, installEnv);
 await until(() => openAcross.reports.some((r) => r.event === 'ready'), 30_000);
 await until(() => connections() === 1);
-await fs.writeFile(stamp, 'build 4'); // the install
-openAcross.send('state');
-results.openAcrossStillOpen = (await stateOf(openAcross))?.windowOpen === true;
+openAcross.send('settings');
+await settingsUp(openAcross);
+results.aboutBefore = await inPage(openAcross, 'settings', 'window.deckhand.appVersion()');
+await fs.writeFile(versionFile, 'v2.0.1-check\n'); // the install
+results.aboutAcross = await inPage(openAcross, 'settings', 'window.deckhand.appVersion()');
+const across = await stateOf(openAcross);
+results.openAcrossStillOpen = across?.windowOpen === true && across?.settingsOpen === true && openAcross.exited === null;
+await closeSettings(openAcross);
 openAcross.send('settings');
 results.settingsRestarts = await until(() => openAcross.exited !== null, 15_000);
-results.settingsRestartedAs = (await until(async () => (await pids()).length === 2, 30_000)) ? (await pids())[1] : null;
-if (results.settingsRestartedAs) relaunched.push(results.settingsRestartedAs);
-await until(() => connections() === 1, 30_000);
-for (const pid of relaunched) if (alive(pid)) process.kill(pid);
-for (const e of [stale, openAcross]) if (e.exited === null) e.child.kill();
-await until(() => connections() === 0);
+results.settingsRestarted = await restartedEditor();
+await stopRelaunched(openAcross);
+
+// 3. Edits that cannot be written yet — config.json not in the editor's format, so nothing is saved until the
+// reformat is allowed — hold the restart: Settings opens as it did before the install, and the edits stay.
+await fs.rm(pidFile, { force: true });
+await fs.writeFile(path.join(configDir, 'config.json'), JSON.stringify(CONFIG) + '\n');
+await fs.writeFile(versionFile, 'v3.0.0-check\n');
+const unsaved = startEditorAt(electronPath, editorRoot, installEnv);
+await until(() => unsaved.reports.some((r) => r.event === 'ready'), 30_000);
+await until(() => connections() === 1);
+unsaved.send(`edit ${JSON.stringify({ kind: 'setLabel', at, label: 'kept across the install' })}`);
+await sleep(800); // past the autosave, which writes nothing while the reformat waits
+const labelOnDisk = async () => JSON.parse(await fs.readFile(path.join(configDir, 'config.json'), 'utf8')).profiles.default.layouts[SERIAL].pages.main.buttons?.['0']?.label ?? null;
+results.unsavedBefore = await labelOnDisk();
+await fs.writeFile(versionFile, 'v3.0.1-check\n'); // the install
+unsaved.send('settings');
+await sleep(3000);
+const held = await stateOf(unsaved);
+results.unsavedHeld = { exited: unsaved.exited !== null, settingsOpen: held?.settingsOpen ?? null, pids: (await pids()).length };
+// The person allows the reformat: the edit is written. Then the next new window restarts.
+await inPage(unsaved, 'editor', 'window.deckhand.acknowledgeReformat()');
+await until(async () => (await labelOnDisk()) === 'kept across the install', 5000);
+results.unsavedWritten = await labelOnDisk();
+await closeSettings(unsaved);
+await toTray(unsaved);
+unsaved.send('click');
+results.unsavedThenRestarts = await until(() => unsaved.exited !== null, 15_000);
+results.unsavedRestarted = await restartedEditor();
+await stopRelaunched(unsaved);
+await fs.writeFile(path.join(configDir, 'config.json'), JSON.stringify(CONFIG, null, 2) + '\n');
+
+// 4. Run from a checkout: no VERSION at all, so the build itself is the stamp — a rebuild restarts it.
+// A file stands in for the built files (the page, the preload and the main bundle).
+await fs.rm(pidFile, { force: true });
+const buildFile = path.join(scratch, 'build');
+await fs.writeFile(buildFile, 'build 1');
+const checkoutEnv = { ...installEnv, DECKHAND_CHECK_VERSION_FILE: path.join(scratch, 'no-such-VERSION'), DECKHAND_CHECK_BUILD_FILES: buildFile };
+const checkout = startEditorAt(electronPath, editorRoot, checkoutEnv);
+await until(() => checkout.reports.some((r) => r.event === 'ready'), 30_000);
+await until(() => connections() === 1);
+checkout.send('settings');
+await settingsUp(checkout);
+results.checkoutAbout = await inPage(checkout, 'settings', 'window.deckhand.appVersion()');
+await closeSettings(checkout);
+await toTray(checkout);
+checkout.send('click');
+results.checkoutUnchangedReopens = await until(async () => (await stateOf(checkout))?.windowOpen === true);
+await toTray(checkout);
+await fs.writeFile(buildFile, 'build 2'); // the rebuild
+checkout.send('click');
+results.checkoutRestarts = await until(() => checkout.exited !== null, 15_000);
+results.checkoutRestarted = await restartedEditor();
+await stopRelaunched(checkout);
 
 // --- Verdicts -----------------------------------------------------------------
 
@@ -306,17 +394,40 @@ check('in the tray with nothing installed, a click just reopens', () => {
   assert.equal(results.staleInTray, true);
   assert.equal(results.unchangedReopens, true);
 });
-check('installed over while in the tray, a click restarts it: the old process exits and a new one starts, connects and stays up', () => {
+check('the same version installed again, or VERSION missing mid-install: a click just reopens, no restart', () => {
+  assert.equal(results.sameVersionReopens, true, 'the same version restarted it');
+  assert.equal(results.noVersionReopens, true, 'a missing VERSION restarted it');
+});
+check('installed over while in the tray — only VERSION changed — a click restarts it: the old process exits and a new one starts, connects and stays up', () => {
   assert.equal(results.staleExited, true, 'the stale editor did not exit');
   assert.equal(results.staleExitCode, 0);
-  assert.ok(results.restartedAs, 'no new editor started');
-  assert.equal(results.restartedConnects, true, 'the restarted editor never opened (no connection)');
-  assert.equal(results.restartStaysUp, true, 'the restarted editor did not stay up, or restarted again');
+  assert.ok(results.restarted.pid, 'no new editor started');
+  assert.equal(results.restarted.connects, true, 'the restarted editor never opened (no connection)');
+  assert.equal(results.restarted.staysUp, true, 'the restarted editor did not stay up, or restarted again');
+});
+check('open across an install, About answers with the version the editor started from, and nothing restarts by itself', () => {
+  assert.equal(results.aboutBefore, 'v2.0.0-check');
+  assert.equal(results.aboutAcross, 'v2.0.0-check', 'About read the new VERSION from disk');
+  assert.equal(results.openAcrossStillOpen, true, 'the open windows were disturbed by the install alone');
 });
 check('open across an install, opening Settings restarts it rather than load the new page', () => {
-  assert.equal(results.openAcrossStillOpen, true, 'the open window was disturbed by the install alone');
   assert.equal(results.settingsRestarts, true, 'Settings opened against the old main process');
-  assert.ok(results.settingsRestartedAs, 'no new editor started');
+  assert.ok(results.settingsRestarted.pid, 'no new editor started');
+  assert.equal(results.settingsRestarted.staysUp, true, 'the restarted editor did not stay up, or restarted again');
+});
+check('edits that cannot be written yet hold the restart: Settings opens, the edits stay and are written when allowed, and the next window restarts', () => {
+  assert.equal(results.unsavedBefore, null, 'the edit was written before the reformat was allowed, so this proves nothing');
+  assert.deepEqual(results.unsavedHeld, { exited: false, settingsOpen: true, pids: 1 }, 'the editor restarted with unwritten edits');
+  assert.equal(results.unsavedWritten, 'kept across the install');
+  assert.equal(results.unsavedThenRestarts, true, 'the next window did not restart');
+  assert.ok(results.unsavedRestarted.pid, 'no new editor started');
+});
+check('run from a checkout (no VERSION): About has no version, and a rebuild restarts it at the next window', () => {
+  assert.equal(results.checkoutAbout, null);
+  assert.equal(results.checkoutUnchangedReopens, true);
+  assert.equal(results.checkoutRestarts, true, 'a rebuilt checkout did not restart');
+  assert.ok(results.checkoutRestarted.pid, 'no new editor started');
+  assert.equal(results.checkoutRestarted.staysUp, true, 'the restarted editor did not stay up, or restarted again');
 });
 
 console.log(`\nmemory (PSS, MB): open ${pssMb(results.openTree)} (${byType(results.openTree)}); in the tray ${pssMb(results.trayTree)} (${byType(results.trayTree)})`);
