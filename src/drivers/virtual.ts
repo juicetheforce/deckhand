@@ -281,10 +281,11 @@ class PanelDevice implements DeckDevice, PreviewDevice {
       this.touchChanged();
       if (state === 'open') {
         this.refusalSaid = null;
-        // "Touches work" only when they do: the touchscreen open, not just the session.
+        // "Touches work" only when they do: the touchscreen open, not just the session. Its screen is asked about only
+        // as a touch goes down, so the line says that much itself.
         console.log(
           this.touch === 'ready'
-            ? `[virtual] ${this.id}: the session is unlocked; ${this.placed ? 'clicks' : 'touches'} work`
+            ? `[virtual] ${this.id}: the session is unlocked; ${this.placed ? 'clicks' : 'touches'} work while its screen is on`
             : `[virtual] ${this.id}: the session is unlocked; ${this.touch === 'opening' ? 'its touchscreen is being opened' : `touch is not available: ${TOUCH_UNAVAILABLE[this.touch]}`}`,
         );
         return;
@@ -340,7 +341,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
       case 'touch-open':
         if (event.device === this.touchscreen) {
           this.setTouch('ready');
-          console.log(`[virtual] ${this.id}: reading touches from ${this.touchscreen}${sessionLock.lockState() === 'open' ? '; touches work' : ''}`);
+          console.log(`[virtual] ${this.id}: reading touches from ${this.touchscreen}${sessionLock.lockState() === 'open' ? '; touches work while its screen is on' : ''}`);
         }
         break;
       case 'touch-failed':

@@ -73,6 +73,7 @@ const { createVirtualDriver } = await import(path.join(REPO, 'dist/drivers/virtu
 const { validateConfig } = await import(path.join(REPO, 'dist/config.js'));
 const { DeckSession } = await import(path.join(REPO, 'dist/deck.js'));
 const { KeyFailures } = await import(path.join(REPO, 'dist/key-failures.js'));
+const { sleep: decksAsleep } = await import(path.join(REPO, 'dist/sleep.js'));
 const lock = await import(path.join(REPO, 'dist/services/session-lock.js'));
 const { startFakeLogind } = await import('./test/fake-logind.mjs');
 
@@ -407,6 +408,9 @@ await settle('dark', async () => {
   check('…nor does the next', (await tap(22, 'k5')) === '' && session.currentPage() === 'main', inputs.join());
   check('…said once, not on every touch', saidDark() === 1, String(saidDark()));
   check('…and the deck is still said to take touches: nothing is wrong with it', device.touchState() === 'ready', device.touchState());
+  decksAsleep.toggleAll({ mode: 'off' });
+  check('off, with every deck put to sleep: a touch wakes none', (await tap(31)) === '' && decksAsleep.allActive(), inputs.join());
+  decksAsleep.toggleAll({ mode: 'off' });
 
   inputs.length = 0;
   await helperSays('DP-4', down(23, 'k5'));
@@ -484,9 +488,11 @@ await settle('dark', async () => {
   await sysfs.power('DP-4', 'On');
   check('locked with the screen on, as at the password box: nothing', (await tap(36)) === '' && session.currentPage() === 'main', inputs.join());
   await sysfs.power('DP-4', 'Off');
+  const saidFrom = said.length;
   logind.current.lock(false);
   await until(() => device.touchState() === 'ready');
   check('unlocked with the screen still dark: nothing', (await tap(37)) === '' && session.currentPage() === 'main', inputs.join());
+  check('…and the log promised no more: touches work while its screen is on', said.slice(saidFrom).some((l) => /the session is unlocked; touches work while its screen is on$/.test(l)), JSON.stringify(said.slice(saidFrom)));
   await sysfs.power('DP-4', 'On');
   check('…and on: a touch works', (await tap(38)) === 'k1 down,k1 up', inputs.join());
   await session.goToPage('main');
@@ -506,6 +512,7 @@ await settle('touchscreen', async () => {
   await inputNode(ILITEK_NODES[0]);
   await driver.list();
   check('plugged back in: given to the helper again, and ready', await until(() => device.touchState() === 'ready') && (await frames()).filter((f) => f.type === 'T').at(-1)?.mode === 1);
+  check('…and said so, for while its screen is on', /reading touches from .*event15; touches work while its screen is on$/.test(said.filter((l) => /reading touches from/.test(l)).at(-1)), said.filter((l) => /reading touches from/.test(l)).at(-1));
   const sent = (await frames()).filter((f) => f.type === 'T').length;
   await driver.list();
   await sleep(50);
@@ -551,6 +558,30 @@ await settle('pairing', async () => {
   await helperSays('DP-4', { ev: 'tap', device: `${DEVI}/event15` });
   check('…and pairs', JSON.stringify((await pairDeck).touch) === JSON.stringify(ILITEK));
   check('…and asks for a scan after, which lists the deck again', asked.at(-1)?.includes('finished') && (await driver.list()).some((f) => f.id === 'GRA-6e4e'));
+});
+
+console.log('on another connector than the config names');
+await settle('moved', async () => {
+  // Set up on DP-3, plugged into DP-4 since: found there by its EDID, and DP-4's power is the one that counts.
+  config = validateConfig({ decks: { 'GRA-6e4e': { virtual: { output: 'DP-3', touch: ILITEK } } }, profiles: config.profiles });
+  await startDeck();
+  await until(() => device.touchState() === 'ready');
+  const tap = async (contact) => {
+    inputs.length = 0;
+    await session.goToPage('main');
+    await helperSays('DP-4', down(contact, 'k1'), up(contact));
+    return inputs.join();
+  };
+  await sysfs.power('DP-3', 'Off');
+  await sysfs.power('DP-4', 'On');
+  check('the one the config names off, its own on: a touch works', (await tap(50)) === 'k1 down,k1 up', inputs.join());
+  await sysfs.power('DP-3', 'On');
+  await sysfs.power('DP-4', 'Off');
+  check('its own off, the one the config names on: nothing', (await tap(51)) === '', inputs.join());
+  await sysfs.power('DP-4', null);
+  await sysfs.unplugConnector('DP-3');
+  await session.close();
+  session = null;
 });
 
 console.log('not paired, or not readable');
