@@ -169,7 +169,14 @@ function restartDue(): boolean {
   return true;
 }
 
-/** Quit, writing unsaved edits (before-quit), and start again from what is on disk. */
+/**
+ * Quit, writing unsaved edits (before-quit), and start again from what is on disk.
+ * Opened from the desktop while in the tray, the restart is started by a second
+ * launch, which then races the relaunched editor for the single-instance lock:
+ * whichever takes it is the editor, and the other exits (seen on GNOME: the
+ * launch took it, and the relaunched copy was gone a second later). Either way
+ * one editor, from the new install. A tray click has no second launch.
+ */
 function restartForNewInstall(): void {
   const now = startedFrom === null ? 'a new build' : (editorVersion(VERSION_FILE) ?? 'unknown');
   console.log(`[editor] the installed editor changed since it started (${startedFrom ?? 'a checkout build'} → ${now}); restarting`);
