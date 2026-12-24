@@ -20,9 +20,12 @@ import * as sessionLock from './services/session-lock.js';
  * and so does a press while the desktop is idle.
  *
  * **The one timer here is one-shot, never at rest.** A press that wakes a deck
- * while the desktop is still idle starts a deadline to put it back, because a
- * press that types nothing is not input to the compositor, which would otherwise
- * leave the deck lit until the next idle. It is cancelled when the desktop reports
+ * while the desktop is still idle starts a deadline to put it back: where the
+ * desktop does not see the press, the deck would stay lit until the next idle.
+ * It can see it: the kernel also presents some decks, the Original V2 among
+ * them, as a keyboard with one key that types nothing, and GNOME counts that
+ * key as activity (KDE Plasma's KWin is written to as well; not yet tried),
+ * which ends the idle. The deadline is cancelled when the desktop reports
  * resumed, restarted by another deck press, and overridden by a lock.
  */
 
