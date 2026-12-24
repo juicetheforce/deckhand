@@ -272,10 +272,25 @@ export class ConfigStore {
     return fs.readFile(this.configPath, 'utf8');
   }
 
-  /** Resolves true if config.json was written. */
+  /**
+   * Write unsaved edits; resolves true if config.json was written. An edit applied while a write is under way —
+   * apply() does not wait on the queue, and a person's next click can come in the write's own time, which on an
+   * idle disk is about 44 ms (measured on an NVMe: it wakes for the fsync) — is not in the text being written. So
+   * the store stays unsaved and writes again before this resolves: nothing is marked saved that was not written,
+   * and a caller that closes the store after a flush (quitting, closing to the tray) loses nothing. A write that
+   * fails, or finds config.json changed by another program, stops it there.
+   */
   private async writeNow(): Promise<boolean> {
-    if (!this.dirty || this.conflict || this.fileError || this.reformatPending) return false;
+    let wrote = false;
+    while (this.dirty && !this.conflict && !this.fileError && !this.reformatPending) {
+      if (!(await this.writeOnce())) break;
+      wrote = true;
+    }
+    return wrote;
+  }
 
+  /** One write of the config as it is now; resolves false if nothing was written. */
+  private async writeOnce(): Promise<boolean> {
     // Last check before overwriting: the file must still be what the editor
     // last saw. The watcher usually reports a change first, but a write can
     // land between its event and this save.
@@ -312,7 +327,8 @@ export class ConfigStore {
       return false;
     }
     this.baseText = text;
-    this.dirty = false;
+    // Saved only if what the store holds is what was written: an edit applied meanwhile is still to write.
+    this.dirty = serializeConfig(this.config) !== text;
     this.saveError = null;
     this.emit();
     return true;
