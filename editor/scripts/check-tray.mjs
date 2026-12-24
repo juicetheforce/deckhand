@@ -458,6 +458,7 @@ check('open across an install, Settings opens without restarting the editor, how
   assert.equal(results.aboutInNewSettings, 'v2.0.0-check', 'a Settings window opened after the install named the new version');
 });
 check('open across an install, a tray click brings the window forward and restarts nothing; closed, the next window restarts it', () => {
+  assert.notEqual(results.clickWhileOpenStayed, undefined, 'not tried: the editor had already restarted before the tray click');
   assert.equal(results.clickWhileOpenStayed, true, 'a tray click restarted an editor whose window was open');
   assert.equal(results.closedThenRestarts, true, 'the next window after closing did not restart');
   assert.ok(results.settingsRestarted.pid, 'no new editor started');
