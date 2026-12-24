@@ -54,12 +54,13 @@ export async function until(fn, ms = 10_000) {
   return false;
 }
 
-/** Start the editor at `editorRoot` with Electron at `electronPath`; its reports arrive in `reports`. */
+/** Start the editor at `editorRoot` with Electron at `electronPath`; its reports arrive in `reports`, the rest of its output in `lines`. */
 export function startEditor(electronPath, editorRoot, env) {
   const child = spawn(electronPath, [editorRoot], { env, stdio: ['pipe', 'pipe', 'pipe'] });
-  const editor = { child, reports: [], stderr: '', exited: null };
+  const editor = { child, reports: [], lines: [], stderr: '', exited: null };
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
     if (line.startsWith('DECKHAND_TRAY ')) editor.reports.push(JSON.parse(line.slice('DECKHAND_TRAY '.length)));
+    else editor.lines.push(line);
   });
   child.stderr.on('data', (d) => (editor.stderr += d));
   child.on('exit', (code) => (editor.exited = { code }));
