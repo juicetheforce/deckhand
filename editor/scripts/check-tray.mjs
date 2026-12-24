@@ -10,7 +10,9 @@
 // What is checked from outside the editor, not only from its own report: the
 // harness daemon sees the socket close and reopen; config.json holds an edit
 // made just before closing; a real second launch exits and brings the first
-// forward; the renderer process is gone while the editor sits in the tray.
+// forward; the renderer process is gone while the editor sits in the tray; and
+// an install — a VERSION file of the check's own changing under an editor in
+// the tray — restarts it, a new process that only the pid file can show.
 //
 // Usage: npm run check:tray   (builds first)
 
