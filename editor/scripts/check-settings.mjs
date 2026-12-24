@@ -272,10 +272,15 @@ await inPage(editor, 'settings', clickIn('#settings-check-updates'));
 r.updateOffStored = await until(async () => (await prefs()).checkForUpdates === false);
 await nav(editor, 'about');
 r.updateOff = { view: await inPage(editor, 'settings', updateView), pill: (await inPage(editor, 'editor', pillView)).pill, requests: githubRequests.length };
+// v9.9.0 installed while the editor stays open: it still runs v9.8.7-check, so About and the update check say so —
+// both answer with the version the editor started from, never what is on disk since.
+await fs.writeFile(versionFile, 'v9.9.0\n');
 await nav(editor, 'general');
 await inPage(editor, 'settings', clickIn('#settings-check-updates'));
 await nav(editor, 'about');
 r.updateOnAgain = { shown: await until(async () => (await inPage(editor, 'settings', updateView)).available), requests: githubRequests.length };
+r.aboutAfterInstall = await inPage(editor, 'settings', "window.deckhand.appVersion()");
+await fs.writeFile(versionFile, 'v9.8.7-check\n');
 await nav(editor, 'general');
 
 // The editor window cannot change settings, even through the bridge.
@@ -441,6 +446,10 @@ process.env.FAKE_IDLE_UNAVAILABLE = '1';
 await inPage(editor, 'settings', "window.location.reload(), true").catch(() => undefined);
 await sleep(1200);
 await nav(editor, 'general');
+// The page asks the daemon, which starts a helper to find out (a stand-in in Node here), and greys the controls out
+// until the answer comes: read before it, they were greyed out for that reason and the note was not there yet
+// (seen twice in five runs on a busy machine). So the note is waited for, and the controls read after it.
+await until(async () => (await inPage(editor, 'settings', "document.querySelector('[data-settings=idle-unavailable]') !== null").catch(() => false)) === true, 10_000);
 r.idleUnavailable = await inPage(editor, 'settings', idleView);
 delete process.env.FAKE_IDLE_UNAVAILABLE;
 await inPage(editor, 'settings', "window.location.reload(), true").catch(() => undefined);
@@ -637,8 +646,9 @@ check('switched off: nothing shown, nothing asked, kept in the preferences', () 
   assert.equal(r.updateOff.requests, 1);
 });
 check('switched on again: asked once more, at once, and shown', () => {
-  assert.equal(r.updateOnAgain.shown, true);
+  assert.equal(r.updateOnAgain.shown, true, 'asked again after an install of v9.9.0 while open, the update check took the version on disk, not the one running');
   assert.equal(r.updateOnAgain.requests, 2);
+  assert.equal(r.aboutAfterInstall, 'v9.8.7-check', 'About read the version on disk, not the one running');
 });
 check('Notifications starts ticked; unticking writes "notifications": false to config.json, not the preferences', () => {
   assert.deepEqual(r.notificationsShown, [true, false]);

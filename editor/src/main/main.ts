@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { promises as fs, appendFileSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import readline from 'node:readline';
@@ -84,45 +84,138 @@ if (!IS_PRIMARY) app.quit();
 Menu.setApplicationMenu(null);
 
 /**
- * Which build of the editor this process started from.
+ * Which install of the editor this process started from.
  * `scripts/install.sh update` swaps the app directory while an editor can sit
- * in the tray, so a page loaded later comes from the new build and talks to
- * this old main process, which may not know the edits the new page sends.
- * The renderer's index.html names its bundles by content hash, so its text
- * changes whenever the page does. Read once now, and again before any page is
- * loaded; if it differs, the editor restarts from what is on disk.
+ * in the tray, so a window made later would load the new page against this old
+ * main process — and the old main process would go on talking to the new
+ * daemon. So the editor restarts whenever **the installed version** has
+ * changed: the app directory's `VERSION` (about.ts's editorVersion), which
+ * every install writes — a release's tag, `git describe` for a developer
+ * install. Never a comparison of particular files: an install that changed
+ * only the main process left the page as it was, and an editor that compared
+ * the page kept its old main process through it. Read once now, and again
+ * before any new window; if it differs, the editor restarts from what is on
+ * disk. One commit installed twice is the same build, and restarts nothing —
+ * except from a tree no commit describes: `install.sh update --dirty` names
+ * every uncommitted state of a commit alike (`git describe --dirty`, which
+ * does not count untracked files at all), and an install from outside git is
+ * `unknown` each time, so two such installs look the same here.
  *
- * Checks may point this at a file of their own (DECKHAND_CHECK_INSTALL_STAMP),
- * to stand in for an install without touching the build.
+ * An editor run from a checkout has no `VERSION`, so there the build is the
+ * stamp: the page, the preload and the main bundle — everything the editor
+ * loads, since the page names its scripts and styles by their content hash —
+ * so any rebuild restarts it.
+ *
+ * Checks may stand in for both: DECKHAND_CHECK_VERSION_FILE for `VERSION`
+ * (About and the update check read it too), and DECKHAND_CHECK_BUILD_DIR for
+ * dist/, holding the built files under their own names.
  */
-const INSTALL_STAMP =
-  CHECK !== null && process.env.DECKHAND_CHECK_INSTALL_STAMP
-    ? process.env.DECKHAND_CHECK_INSTALL_STAMP
-    : path.join(import.meta.dirname, '../renderer/index.html');
+const VERSION_FILE = CHECK === null ? undefined : process.env.DECKHAND_CHECK_VERSION_FILE;
+/** dist/, and the files in it the editor loads: this main bundle, the preload and the page. The same names load them and stamp the build. */
+const DIST = path.join(import.meta.dirname, '..');
+const PRELOAD = 'preload/preload.cjs';
+const PAGE = 'renderer/index.html';
+const BUILT = [path.relative(DIST, import.meta.filename), PRELOAD, PAGE];
+const BUILD_DIR = (CHECK !== null && process.env.DECKHAND_CHECK_BUILD_DIR) || DIST;
 
-function readInstallStamp(): string | null {
+/** The build's files, hashed together; null if any cannot be read (mid-rebuild, say). */
+function buildStamp(): string | null {
   try {
-    return readFileSync(INSTALL_STAMP, 'utf8');
+    const hash = createHash('sha256');
+    for (const file of BUILT) hash.update(readFileSync(path.join(BUILD_DIR, file))).update('\0');
+    return hash.digest('hex');
   } catch {
     return null;
   }
 }
 
-const startedFrom = readInstallStamp();
+/** The version this process started from: what About and the update check say. Null in a checkout. */
+const startedFrom = editorVersion(VERSION_FILE);
+/** With no version (a checkout), the build it started from. */
+const startedBuild = startedFrom === null ? buildStamp() : null;
 
 /**
- * Whether the editor on disk has changed since this process started. Unreadable
- * (mid-install, say) is not "changed": restarting then would start nothing.
+ * Whether the installed editor has changed since this process started.
+ * Unreadable (mid-install, the app directory moved aside) is not "changed":
+ * restarting then would start nothing. A version that can be read counts at
+ * once, before the installer has seen the daemon stay up (its 8 s settle): an
+ * editor restarted in that time by an install the installer then rolls back
+ * runs the new install's code until its next new window restarts it into the
+ * old — or, restarted as the new directory was being deleted, is not running,
+ * and is opened again. Nothing is lost either way: a restart writes first.
  */
 function installChanged(): boolean {
-  if (startedFrom === null) return false;
-  const now = readInstallStamp();
-  return now !== null && now !== startedFrom;
+  if (startedFrom !== null) {
+    const now = editorVersion(VERSION_FILE);
+    return now !== null && now !== startedFrom;
+  }
+  if (startedBuild === null) return false;
+  const now = buildStamp();
+  return now !== null && now !== startedBuild;
 }
 
-/** Quit, writing unsaved edits (before-quit), and start again from what is on disk. */
+/**
+ * Edits the store holds that quitting would not write: a conflict waiting for
+ * the person's choice, or unsaved edits held back by a reformat not yet
+ * allowed, a file that cannot be used, or a save that failed. A restart is a
+ * quit, so it waits while these exist. Asked once the store has tried to write
+ * (settingsAfterInstall), so a failed save is one that failed again, and a
+ * conflict or a failure only the write itself finds counts too. Before a new
+ * editor window (the launcher) the store has already been released with the
+ * last window — closing to the tray writes what it can and drops the rest
+ * (release) — so there is nothing left to hold.
+ */
+function editsWouldBeLost(): boolean {
+  const state = store?.state();
+  if (!state) return false;
+  return state.conflict !== null || (state.dirty && (state.fileError !== null || state.reformatPending || state.saveError !== null));
+}
+
+const HELD = '[editor] the installed editor changed since it started, but edits not yet written would be lost; restarting at a later window';
+
+/** Whether to restart now, before a new editor window (the launcher): the install changed, and nothing would be lost by quitting. */
+function restartDue(): boolean {
+  if (!installChanged()) return false;
+  if (editsWouldBeLost()) {
+    console.log(HELD);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Settings asked for after an install: the editor restarts instead, rather than
+ * load the new settings page against this main process — once the store has
+ * written what it holds, since a save can fail, or find config.json changed by
+ * another program, only as it is tried. Held when something is left that
+ * quitting would lose (editsWouldBeLost): Settings opens, its page from the new
+ * install against this main process — the one mismatch accepted rather than
+ * lose the edits — and the next new window asks again. Nothing happens if the
+ * window closed, or a quit began, while the store was writing: the person's
+ * Quit, or the restart of a second request just before this one — so the
+ * editor relaunches once however many ask, and no second quit is started,
+ * which before-quit would not hold for the first's writing.
+ */
+async function settingsAfterInstall(section?: SettingsSection): Promise<void> {
+  await store?.flush().catch(() => undefined);
+  if (!window || quitBegun) return;
+  if (!editsWouldBeLost()) return restartForNewInstall();
+  console.log(HELD);
+  createSettingsWindow(section);
+}
+
+/**
+ * Quit, writing unsaved edits (before-quit), and start again from what is on disk.
+ * Opened from the desktop while in the tray, the restart is started by a second
+ * launch, which then races the relaunched editor for the single-instance lock:
+ * whichever takes it is the editor, and the other exits. Seen once, on GNOME:
+ * the launch took it, and the relaunched copy was gone a second later; the
+ * other order, the relaunched copy taking it, has not been seen. A tray click
+ * has no second launch.
+ */
 function restartForNewInstall(): void {
-  console.log('[editor] the installed editor changed since it started; restarting');
+  const now = startedFrom === null ? 'a new build' : (editorVersion(VERSION_FILE) ?? 'unknown');
+  console.log(`[editor] the installed editor changed since it started (${startedFrom ?? 'a checkout build'} → ${now}); restarting`);
   app.relaunch();
   app.quit();
 }
@@ -531,11 +624,6 @@ async function appSettings(): Promise<AppSettings> {
   return readSettings(await preferences.read());
 }
 
-/** The installed version, or null in a checkout; a check may name a VERSION file of its own. */
-function installedVersion(): string | null {
-  return editorVersion(CHECK === null ? undefined : process.env.DECKHAND_CHECK_VERSION_FILE);
-}
-
 /**
  * The update check (updates.ts), for the Update pill and Settings › About: once each time the window
  * opens (createWindow), never on a timer. A check asks only a server it names
@@ -543,7 +631,8 @@ function installedVersion(): string | null {
  */
 const updates = new UpdateChecker({
   url: CHECK === null ? LATEST_RELEASE_URL : (process.env.DECKHAND_CHECK_UPDATE_URL ?? null),
-  version: installedVersion,
+  // What this process runs, not what is on disk since: an editor left open across an install says it is still the old one.
+  version: () => startedFrom,
   enabled: async () => (await preferences.read()).checkForUpdates !== false,
   dismissed: async () => {
     const version = (await preferences.read()).dismissedUpdate;
@@ -572,13 +661,18 @@ function openSettings(section?: SettingsSection): void {
     if (section) settingsWindow.webContents.send('settingsSection', section);
     return;
   }
-  // A new page, so the same rule as a new editor window (installChanged):
-  // an editor left open across an install restarts rather than load the new
-  // settings page against this main process.
+  // A new page, so the same rule as a new editor window: an editor left open
+  // across an install restarts rather than load it (settingsAfterInstall).
   if (installChanged()) {
-    restartForNewInstall();
+    void settingsAfterInstall(section);
     return;
   }
+  createSettingsWindow(section);
+}
+
+function createSettingsWindow(section?: SettingsSection): void {
+  // After settingsAfterInstall's wait, the window may have gone, or a second click opened Settings first.
+  if (!window || (settingsWindow && !settingsWindow.isDestroyed())) return;
   settingsWindow = new BrowserWindow({
     // A child of the editor's window, but on Wayland that does not keep it
     // above: KWin puts it behind the editor like any other window (measured,
@@ -600,7 +694,7 @@ function openSettings(section?: SettingsSection): void {
     backgroundColor: '#0e1020',
     show: CHECK === null,
     webPreferences: {
-      preload: path.join(import.meta.dirname, '../preload/preload.cjs'),
+      preload: path.join(DIST, PRELOAD),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -628,7 +722,7 @@ function openSettings(section?: SettingsSection): void {
   sentVts = JSON.stringify(daemon.view().vts ?? null);
   sentTwitch = JSON.stringify(daemon.view().twitch ?? null);
   sentDiscord = JSON.stringify(daemon.view().discord ?? null);
-  void settingsWindow.loadFile(path.join(import.meta.dirname, '../renderer/index.html'), { query: { view: 'settings', ...(section ? { section } : {}) } });
+  void settingsWindow.loadFile(path.join(DIST, PAGE), { query: { view: 'settings', ...(section ? { section } : {}) } });
 }
 
 /**
@@ -909,8 +1003,8 @@ function registerIpc(): void {
       return null;
     }
   });
-  // ABOUT: the installed version, the releases page in the browser, and the update check (updates.ts).
-  ipcMain.handle('appVersion', (event) => (fromSettingsWindow(event) ? installedVersion() : null));
+  // ABOUT: the version this editor started from, the releases page in the browser, and the update check (updates.ts).
+  ipcMain.handle('appVersion', (event) => (fromSettingsWindow(event) ? startedFrom : null));
   ipcMain.handle('updateState', (event) => (fromOurWindow(event) || fromSettingsWindow(event) ? updates.state() : null));
   // The pill's panel. Only ever what the check found: a page sends nothing here.
   ipcMain.handle('copyUpdateLine', async (event) => {
@@ -1576,7 +1670,7 @@ function createWindow(): void {
     // Electron's white, which a frameless window would flash edge to edge.
     backgroundColor: '#0d0e18',
     webPreferences: {
-      preload: path.join(import.meta.dirname, '../preload/preload.cjs'),
+      preload: path.join(DIST, PRELOAD),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -1609,13 +1703,16 @@ function createWindow(): void {
     query.view = 'settings';
     settingsWindow = window; // so the settings calls answer it
   }
-  void window.loadFile(path.join(import.meta.dirname, '../renderer/index.html'), { query });
+  void window.loadFile(path.join(DIST, PAGE), { query });
 }
 
 // Write unsaved edits before quitting. Autosave waits 400 ms after the last
 // edit, so an edit made just before closing would otherwise be lost.
 let flushedBeforeQuit = false;
+/** Set as any quit begins, a restart's own included: a restart from Settings still writing then relaunches nothing (settingsAfterInstall). */
+let quitBegun = false;
 app.on('before-quit', (event) => {
+  quitBegun = true;
   if (flushedBeforeQuit || !store) return;
   event.preventDefault();
   flushedBeforeQuit = true;
@@ -1666,7 +1763,7 @@ const launcher = new Launcher({
   closeToTray: async () => (await appSettings()).closeToTray,
   trayAlive: () => tray.alive(),
   quit: () => app.quit(),
-  installChanged,
+  installChanged: restartDue,
   restart: restartForNewInstall,
 });
 

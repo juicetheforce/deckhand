@@ -39,9 +39,10 @@ export interface LauncherDeps {
   /** Quit the application (app.quit(), whose before-quit writes unsaved edits). */
   quit(): void;
   /**
-   * Whether the editor on disk is no longer the one this process started
-   * from — `scripts/install.sh update` replaced it while the editor sat in the
-   * tray. A window made now would load the new page against this old main
+   * Whether to restart instead of making a window: the installed version is no
+   * longer the one this process started from — `scripts/install.sh update`
+   * replaced it while the editor sat in the tray — and quitting would lose
+   * nothing. A window made now would load the new page against this old main
    * process.
    */
   installChanged(): boolean;
