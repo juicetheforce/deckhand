@@ -1521,6 +1521,34 @@ await check("an edit made while an import is being written is written too, and t
   }
 });
 
+await check('an import whose follow-up write fails still reports the import written, and keeps the edit unsaved', async () => {
+  // A flush that wrote and then failed to write an edit made meanwhile has still written: an import is on disk, and
+  // showPage must still wait for the daemon's reload of it. The edit stays unsaved, the failure said.
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  const imported = JSON.parse(EXAMPLE) as Config;
+  xlMain(imported)['3'] = { label: 'imported' };
+  const realRename = fs.rename;
+  let renames = 0;
+  fs.rename = (async (...args: Parameters<typeof realRename>) => {
+    if (String(args[1]) === file && ++renames === 1) store.apply({ kind: 'setLabel', at: at(4), label: 'B, mid-import' });
+    else if (String(args[1]) === file) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    return realRename(...args);
+  }) as typeof realRename;
+  try {
+    await store.replace(imported, async () => {});
+    const disk = await labelsOnDisk(file);
+    assert.equal(disk['3']?.label, 'imported');
+    assert.equal(disk['4']?.label, undefined, 'the follow-up write was not refused, so this proves nothing');
+    assert.equal(store.state().dirty, true, 'the edit made during the import is not shown as unsaved');
+    assert.match(store.state().saveError ?? '', /could not save config\.json/);
+  } finally {
+    fs.rename = realRename;
+    store.close();
+  }
+});
+
 console.log('files the editor must not rewrite blindly');
 
 await check('a file in another format is not saved until the reformat is acknowledged', async () => {
