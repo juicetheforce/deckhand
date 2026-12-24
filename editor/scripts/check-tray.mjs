@@ -284,12 +284,15 @@ await settingsUp(openAcross);
 results.aboutBefore = await inPage(openAcross, 'settings', 'window.deckhand.appVersion()');
 await fs.writeFile(versionFile, 'v2.0.1-check\n'); // the install
 await sleep(2000); // long enough for anything that would restart by itself to have done so
-results.aboutAcross = await inPage(openAcross, 'settings', 'window.deckhand.appVersion()');
-const across = await stateOf(openAcross);
+const across = openAcross.exited === null ? await stateOf(openAcross) : null;
 results.openAcrossStillOpen = across?.windowOpen === true && across?.settingsOpen === true && openAcross.exited === null;
-await closeSettings(openAcross);
-openAcross.send('settings');
-results.settingsRestarts = await until(() => openAcross.exited !== null, 15_000);
+// Only if it is still running: restarted by itself, the verdict below says so by name instead of the run stopping here.
+if (results.openAcrossStillOpen) {
+  results.aboutAcross = await inPage(openAcross, 'settings', 'window.deckhand.appVersion()');
+  await closeSettings(openAcross);
+  openAcross.send('settings');
+  results.settingsRestarts = await until(() => openAcross.exited !== null, 15_000);
+}
 results.settingsRestarted = await restartedEditor();
 await stopRelaunched(openAcross);
 
@@ -541,8 +544,8 @@ check('installed over while in the tray — only VERSION changed — a click res
 });
 check('open across an install, About answers with the version the editor started from, and nothing restarts by itself', () => {
   assert.equal(results.aboutBefore, 'v2.0.0-check');
-  assert.equal(results.aboutAcross, 'v2.0.0-check', 'About read the new VERSION from disk');
   assert.equal(results.openAcrossStillOpen, true, 'the open windows were disturbed by the install alone');
+  assert.equal(results.aboutAcross, 'v2.0.0-check', 'About read the new VERSION from disk');
 });
 check('open across an install, opening Settings restarts it rather than load the new page', () => {
   assert.equal(results.settingsRestarts, true, 'Settings opened against the old main process');

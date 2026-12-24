@@ -64,6 +64,9 @@ export function startEditor(electronPath, editorRoot, env) {
   });
   child.stderr.on('data', (d) => (editor.stderr += d));
   child.on('exit', (code) => (editor.exited = { code }));
+  // A command sent to an editor that has already exited (one that restarted when it should not have) is lost, not a crash
+  // of the check: the check's own verdict then says what went wrong.
+  child.stdin.on('error', () => undefined);
   editor.send = (line) => child.stdin.write(`${line}\n`);
   return editor;
 }
