@@ -191,18 +191,18 @@ function restartDue(): boolean {
  * quitting would lose (editsWouldBeLost): Settings opens, its page from the new
  * install against this main process — the one mismatch accepted rather than
  * lose the edits — and the next new window asks again. Nothing happens if the
- * window closed, or a quit began, while the store was writing.
+ * window closed, or a quit began, while the store was writing: the person's
+ * Quit, or the restart of a second request just before this one — so the
+ * editor relaunches once however many ask, and no second quit is started,
+ * which before-quit would not hold for the first's writing.
  */
 async function settingsAfterInstall(section?: SettingsSection): Promise<void> {
   await store?.flush().catch(() => undefined);
-  if (!window || flushedBeforeQuit) return;
+  if (!window || quitBegun) return;
   if (!editsWouldBeLost()) return restartForNewInstall();
   console.log(HELD);
   createSettingsWindow(section);
 }
-
-/** Set by the first restart: one relaunch and one quit per editor, however many ask for it — a second quit would not wait for the first's writing (before-quit). */
-let relaunched = false;
 
 /**
  * Quit, writing unsaved edits (before-quit), and start again from what is on disk.
@@ -214,8 +214,6 @@ let relaunched = false;
  * has no second launch.
  */
 function restartForNewInstall(): void {
-  if (relaunched) return;
-  relaunched = true;
   const now = startedFrom === null ? 'a new build' : (editorVersion(VERSION_FILE) ?? 'unknown');
   console.log(`[editor] the installed editor changed since it started (${startedFrom ?? 'a checkout build'} → ${now}); restarting`);
   app.relaunch();
@@ -1711,7 +1709,10 @@ function createWindow(): void {
 // Write unsaved edits before quitting. Autosave waits 400 ms after the last
 // edit, so an edit made just before closing would otherwise be lost.
 let flushedBeforeQuit = false;
+/** Set as any quit begins, a restart's own included: a restart from Settings still writing then relaunches nothing (settingsAfterInstall). */
+let quitBegun = false;
 app.on('before-quit', (event) => {
+  quitBegun = true;
   if (flushedBeforeQuit || !store) return;
   event.preventDefault();
   flushedBeforeQuit = true;
