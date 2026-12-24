@@ -12,7 +12,9 @@
 // made just before closing; a real second launch exits and brings the first
 // forward; the renderer process is gone while the editor sits in the tray; and
 // an install — a VERSION file of the check's own changing under an editor in
-// the tray — restarts it, a new process that only the pid file can show.
+// the tray — restarts it, a new process that only the pid file can show, while
+// an editor whose window is open across one is never restarted, Settings
+// opened however it may be.
 //
 // Usage: npm run check:tray   (builds first)
 
@@ -273,7 +275,9 @@ results.staleExitCode = stale.exited?.code ?? null;
 results.restarted = await restartedEditor();
 await stopRelaunched(stale);
 
-// 2. Open across the install, Settings open too: About answers with the version the editor started from; a new Settings window restarts it.
+// 2. Open across the install, Settings open too: About answers with the version the editor started from, and nothing
+// restarts the editor while its window is open — not by itself, and not by Settings, however it is asked for — so what
+// the page holds stays. A tray click brings the window forward. Closed, the next window restarts it.
 await fs.rm(pidFile, { force: true });
 await fs.writeFile(versionFile, 'v2.0.0-check\n');
 const openAcross = startEditorAt(electronPath, editorRoot, installEnv);
@@ -282,156 +286,52 @@ await until(() => connections() === 1);
 openAcross.send('settings');
 await settingsUp(openAcross);
 results.aboutBefore = await inPage(openAcross, 'settings', 'window.deckhand.appVersion()');
+// Something only this page holds, as a pick waiting for its second choice or Edit layout's Discard does: a restart would lose it.
+await inPage(openAcross, 'editor', "(window.__heldByThePage = 'still here', true)");
 await fs.writeFile(versionFile, 'v2.0.1-check\n'); // the install
 await sleep(2000); // long enough for anything that would restart by itself to have done so
 const across = openAcross.exited === null ? await stateOf(openAcross) : null;
 results.openAcrossStillOpen = across?.windowOpen === true && across?.settingsOpen === true && openAcross.exited === null;
-// Only if it is still running: restarted by itself, the verdict below says so by name instead of the run stopping here.
+/** The editor is the one that started, unrestarted, and its page still holds what it was given. */
+const stayed = async () =>
+  openAcross.exited === null &&
+  (await pids()).length === 1 &&
+  !openAcross.lines.some((line) => line.endsWith('; restarting')) &&
+  (await inPage(openAcross, 'editor', 'window.__heldByThePage').catch(() => null)) === 'still here';
+// Only if it is still running: restarted, the verdicts below say so by name instead of the run stopping here.
 if (results.openAcrossStillOpen) {
   results.aboutAcross = await inPage(openAcross, 'settings', 'window.deckhand.appVersion()');
   await closeSettings(openAcross);
-  openAcross.send('settings');
-  results.settingsRestarts = await until(() => openAcross.exited !== null, 15_000);
+  // Every way Settings is asked for: from the editor's window — the gear, a link to a section (an integration's, a
+  // key's failure, the library's "set it up"), main's own call — and twice at once. There is none from the tray.
+  results.settingsWays = {};
+  for (const [way, ask] of [
+    ['the gear', () => inPage(openAcross, 'editor', "(setTimeout(() => document.querySelector('.toolbar-settings').click(), 0), true)")],
+    ['a link to a section', () => inPage(openAcross, 'editor', "(setTimeout(() => window.deckhand.openSettings('discord'), 0), true)")],
+    ["main's own call", async () => openAcross.send('settings')],
+    ['twice at once', async () => openAcross.send('settings\nsettings')],
+  ]) {
+    if (openAcross.exited !== null) break;
+    await ask().catch(() => undefined);
+    const opened = await settingsUp(openAcross);
+    await sleep(1000);
+    results.settingsWays[way] = { opened, stayed: await stayed(), windows: (await stateOf(openAcross))?.windows ?? null };
+    if (opened && results.aboutInNewSettings === undefined) results.aboutInNewSettings = await inPage(openAcross, 'settings', 'window.deckhand.appVersion()');
+    if (openAcross.exited === null) await closeSettings(openAcross);
+  }
+  if (openAcross.exited === null) {
+    openAcross.send('click');
+    await sleep(1500);
+    results.clickWhileOpenStayed = await stayed();
+    await toTray(openAcross);
+    openAcross.send('click');
+    results.closedThenRestarts = await until(() => openAcross.exited !== null, 15_000);
+  }
 }
 results.settingsRestarted = await restartedEditor();
 await stopRelaunched(openAcross);
 
-// 3. Edits that cannot be written yet — config.json not in the editor's format, so nothing is saved until the
-// reformat is allowed — hold the restart: Settings opens (its page from the new install, against this main
-// process), and the edits stay.
-await fs.rm(pidFile, { force: true });
-await fs.writeFile(path.join(configDir, 'config.json'), JSON.stringify(CONFIG) + '\n');
-await fs.writeFile(versionFile, 'v3.0.0-check\n');
-const unsaved = startEditorAt(electronPath, editorRoot, installEnv);
-await until(() => unsaved.reports.some((r) => r.event === 'ready'), 30_000);
-await until(() => connections() === 1);
-unsaved.send(`edit ${JSON.stringify({ kind: 'setLabel', at, label: 'kept across the install' })}`);
-await sleep(800); // past the autosave, which writes nothing while the reformat waits
-const labelOnDisk = async () => JSON.parse(await fs.readFile(path.join(configDir, 'config.json'), 'utf8')).profiles.default.layouts[SERIAL].pages.main.buttons?.['0']?.label ?? null;
-results.unsavedBefore = await labelOnDisk();
-await fs.writeFile(versionFile, 'v3.0.1-check\n'); // the install
-unsaved.send('settings');
-await sleep(3000);
-const held = await stateOf(unsaved);
-results.unsavedHeld = { exited: unsaved.exited !== null, settingsOpen: held?.settingsOpen ?? null, pids: (await pids()).length };
-// The person allows the reformat: the edit is written. Then the next new window restarts.
-// Only if it is still running: restarted already, the verdict below says so by name instead of the run stopping here.
-if (unsaved.exited === null) {
-  await inPage(unsaved, 'editor', 'window.deckhand.acknowledgeReformat()');
-  await until(async () => (await labelOnDisk()) === 'kept across the install', 5000);
-  results.unsavedWritten = await labelOnDisk();
-  await closeSettings(unsaved);
-  await toTray(unsaved);
-  unsaved.send('click');
-  results.unsavedThenRestarts = await until(() => unsaved.exited !== null, 15_000);
-} else results.unsavedWritten = await labelOnDisk();
-results.unsavedRestarted = await restartedEditor();
-await stopRelaunched(unsaved);
-await fs.writeFile(path.join(configDir, 'config.json'), JSON.stringify(CONFIG, null, 2) + '\n');
-
-/** An editor from VERSION `version`, started afresh (its own pid file), with config.json written as `configText` first if given. */
-const startInstalled = async (version, configText) => {
-  await fs.rm(pidFile, { force: true });
-  if (configText !== undefined) await fs.writeFile(path.join(configDir, 'config.json'), configText);
-  await fs.writeFile(versionFile, `${version}\n`);
-  const e = startEditorAt(electronPath, editorRoot, installEnv);
-  await until(() => e.reports.some((r) => r.event === 'ready'), 30_000);
-  await until(() => connections() === 1);
-  await sleep(1000); // past the autosave of anything the store converted on opening
-  return e;
-};
-/** An edit, once main has applied it. */
-const edited = async (e, label) => {
-  const before = e.reports.length;
-  e.send(`edit ${JSON.stringify({ kind: 'setLabel', at, label })}`);
-  return until(() => e.reports.slice(before).some((r) => r.event === 'edited' && r.result?.ok === true), 5000);
-};
-const heldState = async (e) => {
-  const s = await stateOf(e);
-  return { exited: e.exited !== null, settingsOpen: s?.settingsOpen ?? null, pids: (await pids()).length };
-};
-const CONFIG_TEXT = JSON.stringify(CONFIG, null, 2) + '\n';
-
-// 3b. A conflict — config.json written by another program while an edit was unsaved — holds the restart until the
-// person chooses: Keep my edits writes them, and the next window restarts.
-const conflicted = await startInstalled('v4.0.0-check', CONFIG_TEXT);
-results.conflictEdited = await edited(conflicted, 'mine, through a conflict');
-await fs.writeFile(path.join(configDir, 'config.json'), JSON.stringify({ ...CONFIG, profiles: { default: { ...CONFIG.profiles.default, name: 'Changed elsewhere' } } }, null, 2) + '\n'); // inside the autosave's 400 ms
-await sleep(1000);
-const onDiskText = async () => fs.readFile(path.join(configDir, 'config.json'), 'utf8');
-results.conflictUnwritten = (await onDiskText()).includes('Changed elsewhere') && (await labelOnDisk()) === null;
-await fs.writeFile(versionFile, 'v4.0.1-check\n'); // the install
-conflicted.send('settings');
-await sleep(3000);
-results.conflictHeld = await heldState(conflicted);
-if (conflicted.exited === null) {
-  await inPage(conflicted, 'editor', "window.deckhand.resolveConflict('mine')");
-  await until(async () => (await labelOnDisk()) === 'mine, through a conflict', 5000);
-  results.conflictWritten = await labelOnDisk();
-  await closeSettings(conflicted);
-  await toTray(conflicted);
-  conflicted.send('click');
-  results.conflictThenRestarts = await until(() => conflicted.exited !== null, 15_000);
-} else results.conflictWritten = await labelOnDisk();
-results.conflictRestarted = await restartedEditor();
-await stopRelaunched(conflicted);
-
-// 3c. A save that fails only as the restart tries it — the config directory not writable, standing in for a full
-// disk — with Settings asked for in the same moment as the edit, before the autosave: the restart writes first,
-// sees the failure, and holds. Writable again, closing to the tray writes the edit, and the next window restarts.
-const failing = await startInstalled('v5.0.0-check', CONFIG_TEXT);
-await fs.writeFile(versionFile, 'v5.0.1-check\n'); // the install
-await fs.chmod(configDir, 0o555);
-failing.send(`edit ${JSON.stringify({ kind: 'setLabel', at, label: 'kept through a failed save' })}\nsettings`);
-await sleep(3000);
-results.failedSaveHeld = await heldState(failing);
-results.failedSaveBefore = await labelOnDisk();
-await fs.chmod(configDir, 0o755);
-if (failing.exited === null) {
-  await closeSettings(failing);
-  await toTray(failing);
-  results.failedSaveWritten = await labelOnDisk();
-  failing.send('click');
-  results.failedSaveThenRestarts = await until(() => failing.exited !== null, 15_000);
-} else results.failedSaveWritten = await labelOnDisk();
-results.failedSaveRestarted = await restartedEditor();
-await stopRelaunched(failing);
-
-// 3d. Settings asked for twice at once after an install — a second click on the gear while the first is writing:
-// one restart (one relaunch, one quit), and the edit it was writing is on disk.
-const twice = await startInstalled('v6.0.0-check', CONFIG_TEXT);
-results.twiceEdited = await edited(twice, 'written by the one restart');
-await fs.writeFile(versionFile, 'v6.0.1-check\n'); // the install
-twice.send('settings\nsettings');
-results.twiceExited = await until(() => twice.exited !== null, 15_000);
-results.twiceRestarts = twice.lines.filter((line) => line.endsWith('; restarting')).length;
-results.twiceLabel = await labelOnDisk();
-results.twiceRestarted = await restartedEditor();
-await stopRelaunched(twice);
-
-// 3e. The tray's Quit in the same moment as Settings after an install, while the restart is writing: the person's
-// Quit wins — the editor quits with the edit written, and nothing starts again.
-const quitting = await startInstalled('v8.0.0-check', CONFIG_TEXT);
-results.quitEdited = await edited(quitting, 'written by the quit');
-await fs.writeFile(versionFile, 'v8.0.1-check\n'); // the install
-quitting.send('settings\nmenu Quit Deckhand');
-results.quitDuringRestartExited = await until(() => quitting.exited !== null, 15_000);
-await sleep(3000); // a relaunched editor would have started by now
-results.quitDuringRestartPids = (await pids()).length;
-results.quitDuringRestartLabel = await labelOnDisk();
-relaunched.push(...(await pids()).slice(1)); // stopped below, if any started
-await stopRelaunched(quitting);
-
-// 3f. config.json not in the editor's format, but nothing unsaved: quitting loses nothing, so Settings restarts.
-const unformatted = await startInstalled('v7.0.0-check', JSON.stringify({ version: 2, ...CONFIG }) + '\n');
-await fs.writeFile(versionFile, 'v7.0.1-check\n'); // the install
-unformatted.send('settings');
-results.unformattedRestarts = await until(() => unformatted.exited !== null, 15_000);
-results.unformattedRestarted = await restartedEditor();
-await stopRelaunched(unformatted);
-await fs.writeFile(path.join(configDir, 'config.json'), CONFIG_TEXT);
-
-// 4. Run from a checkout: no VERSION at all, so the build itself is the stamp — any of the built files rebuilt
+// 3. Run from a checkout: no VERSION at all, so the build itself is the stamp — any of the built files rebuilt
 // restarts it, and one missing mid-rebuild is not a change. A directory stands in for dist/, with a file of its own
 // under each name the editor loads from: the main bundle, the preload and the page.
 const buildDir = path.join(scratch, 'dist');
@@ -547,50 +447,22 @@ check('open across an install, About answers with the version the editor started
   assert.equal(results.openAcrossStillOpen, true, 'the open windows were disturbed by the install alone');
   assert.equal(results.aboutAcross, 'v2.0.0-check', 'About read the new VERSION from disk');
 });
-check('open across an install, opening Settings restarts it rather than load the new page', () => {
-  assert.equal(results.settingsRestarts, true, 'Settings opened against the old main process');
+check('open across an install, Settings opens without restarting the editor, however it is asked for, and what the page holds stays', () => {
+  for (const way of ['the gear', 'a link to a section', "main's own call", 'twice at once']) {
+    const got = results.settingsWays?.[way];
+    assert.ok(got, `${way}: not tried (the editor had gone)`);
+    assert.equal(got.opened, true, `${way}: Settings did not open`);
+    assert.equal(got.stayed, true, `${way}: the editor restarted, or its page lost what it held`);
+    assert.equal(got.windows, 2, `${way}: ${got.windows} windows, not the editor's and one Settings`);
+  }
+  assert.equal(results.aboutInNewSettings, 'v2.0.0-check', 'a Settings window opened after the install named the new version');
+});
+check('open across an install, a tray click brings the window forward and restarts nothing; closed, the next window restarts it', () => {
+  assert.notEqual(results.clickWhileOpenStayed, undefined, 'not tried: the editor had already restarted before the tray click');
+  assert.equal(results.clickWhileOpenStayed, true, 'a tray click restarted an editor whose window was open');
+  assert.equal(results.closedThenRestarts, true, 'the next window after closing did not restart');
   assert.ok(results.settingsRestarted.pid, 'no new editor started');
   assert.equal(results.settingsRestarted.staysUp, true, 'the restarted editor did not stay up, or restarted again');
-});
-check('edits that cannot be written yet hold the restart: Settings opens, the edits stay and are written when allowed, and the next window restarts', () => {
-  assert.equal(results.unsavedBefore, null, 'the edit was written before the reformat was allowed, so this proves nothing');
-  assert.deepEqual(results.unsavedHeld, { exited: false, settingsOpen: true, pids: 1 }, 'the editor restarted with unwritten edits');
-  assert.equal(results.unsavedWritten, 'kept across the install');
-  assert.equal(results.unsavedThenRestarts, true, 'the next window did not restart');
-  assert.ok(results.unsavedRestarted.pid, 'no new editor started');
-});
-check('a conflict holds the restart: Settings opens, Keep my edits writes them, and the next window restarts', () => {
-  assert.equal(results.conflictEdited, true, 'the edit was not applied');
-  assert.equal(results.conflictUnwritten, true, 'no conflict: the editor wrote over the other program, so this proves nothing');
-  assert.deepEqual(results.conflictHeld, { exited: false, settingsOpen: true, pids: 1 }, 'the editor restarted with a conflict waiting');
-  assert.equal(results.conflictWritten, 'mine, through a conflict');
-  assert.equal(results.conflictThenRestarts, true, 'the next window did not restart');
-  assert.ok(results.conflictRestarted.pid, 'no new editor started');
-});
-check('a save that fails only as the restart writes holds it: Settings opens, the edit is written once it can be, and the next window restarts', () => {
-  assert.deepEqual(results.failedSaveHeld, { exited: false, settingsOpen: true, pids: 1 }, 'the editor restarted though its save had failed');
-  assert.equal(results.failedSaveBefore, null, 'the edit was written, so this proves nothing');
-  assert.equal(results.failedSaveWritten, 'kept through a failed save');
-  assert.equal(results.failedSaveThenRestarts, true, 'the next window did not restart');
-  assert.ok(results.failedSaveRestarted.pid, 'no new editor started');
-});
-check('Settings asked for twice at once after an install: one restart, and the edit it was writing is on disk', () => {
-  assert.equal(results.twiceEdited, true, 'the edit was not applied');
-  assert.equal(results.twiceExited, true, 'the editor did not restart');
-  assert.equal(results.twiceRestarts, 1, `restarted ${results.twiceRestarts} times`);
-  assert.equal(results.twiceLabel, 'written by the one restart');
-  assert.ok(results.twiceRestarted.pid, 'no new editor started');
-  assert.equal(results.twiceRestarted.staysUp, true, 'the restarted editor did not stay up, or restarted again');
-});
-check("the tray's Quit while a restart from Settings is writing: it quits, with the edit written, and nothing starts again", () => {
-  assert.equal(results.quitEdited, true, 'the edit was not applied');
-  assert.equal(results.quitDuringRestartExited, true, 'the editor did not quit');
-  assert.equal(results.quitDuringRestartPids, 1, 'an editor started again after the person quit');
-  assert.equal(results.quitDuringRestartLabel, 'written by the quit');
-});
-check('config.json not in the editor\'s format with nothing unsaved: Settings restarts, since quitting loses nothing', () => {
-  assert.equal(results.unformattedRestarts, true, 'held with nothing to lose');
-  assert.ok(results.unformattedRestarted.pid, 'no new editor started');
 });
 check('run from a checkout (no VERSION): About has no version; any built file rebuilt restarts it at the next window, and one missing mid-rebuild does not', () => {
   assert.equal(results.checkoutAbout, null);
