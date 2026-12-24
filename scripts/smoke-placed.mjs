@@ -12,6 +12,9 @@
  * - a click between keys does nothing, and wakes a deck asleep, as a click on a
  *   key does without pressing it; asleep it is a dark shape with nothing drawn
  *   on it; a locked session refuses clicks and lets go of what was held;
+ * - its monitor off: a click, the wheel, a right-click and Turn off already shown
+ *   do nothing, and wake nothing; another monitor's power never counts, and after a
+ *   move it is the new one's that does;
  * - the wheel over a slider or dial: its own step a notch, 5 unless set, held to
  *   the range; not on a key, nor while it is dragged, locked or asleep; and a
  *   drag never goes by the step;
@@ -462,6 +465,50 @@ console.log('the wheel');
   await sleep(200);
 }
 
+console.log('its screen dark');
+{
+  // The power of the monitor it stands on, and no other's.
+  const pressed = async (at = point(0, 0)) => {
+    const from = (await typed()).length;
+    await click(at);
+    return (await typed()).slice(from).join();
+  };
+  await sysfs.power('Virtual-0', 'On');
+  await sysfs.power('Virtual-1', 'Off');
+  check('the other monitor off: a click on a key presses it', (await pressed()) === 'TAP 30');
+  await sysfs.power('Virtual-0', 'Off');
+  await sysfs.power('Virtual-1', 'On');
+  check('its own off: a click does nothing', (await pressed()) === '');
+  check('…said as a click', logged.some((l) => /a click while its screen is off: ignored/.test(l)));
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(200);
+  await click(point(0, 0));
+  await click({ x: 29 + 12 + 77, y: point(0, 0).y });
+  check('…nor wakes a deck asleep, on a key or between two', decksAsleep.allActive());
+  decksAsleep.toggleAll({ mode: 'off' });
+  await sleep(200);
+  const at = (await frames()).length;
+  await says('Virtual-0', { ev: 'menu', x: 29 + 12 + 77, y: point(0, 0).y });
+  await sleep(120);
+  check('a right-click there shows no Turn off', device.offer === null && !(await frames()).slice(at).some((f) => f.type === 'I'));
+  await session.goToPage('turn');
+  await session.setBrightness(50);
+  await sleep(200);
+  const wheel = () => says('Virtual-0', { ev: 'wheel', x: 41 + 30, y: 29 + 80, notches: 1 });
+  await wheel();
+  await sleep(100);
+  check('the wheel over a slider turns nothing', session.currentBrightness() === 50, session.currentBrightness());
+  await sysfs.power('Virtual-0', 'On');
+  await wheel();
+  check('…and on again, it does', await until(() => session.currentBrightness() === 55), session.currentBrightness());
+  await session.setBrightness(100);
+  await session.goToPage('one');
+  await sleep(200);
+  check('…and a click presses', (await pressed()) === 'TAP 30');
+  await sysfs.power('Virtual-0', null);
+  await sysfs.power('Virtual-1', null);
+}
+
 const edit = async (virtual) => {
   config = validateConfig(configOf(virtual));
   await session.reconfigure(config.decks[KEY], config.profiles.p.layouts[KEY], {}, true);
@@ -732,6 +779,14 @@ console.log('a right-click');
   at = (await frames()).length;
   await menu(middle);
   await shownAt(at);
+  await sysfs.power('Virtual-0', 'Off');
+  const stillShown = device.offer !== null;
+  await click({ x: middle.x + 20, y: middle.y + 20 });
+  check('its screen dark with it shown: a click on it does nothing', stillShown && !power.isOff(KEY), [stillShown, power.isOff(KEY)]);
+  await sysfs.power('Virtual-0', null);
+  at = (await frames()).length;
+  await menu(middle);
+  await shownAt(at);
   logged.length = 0;
   await click({ x: middle.x + 20, y: middle.y + 20 });
   check('pressed: the deck is off, and left out of the next scan', power.isOff(KEY) && (await driver.list()).length === 0 && logged.some((l) => /turned off by its own button/.test(l)), logged);
@@ -844,6 +899,24 @@ console.log('its screen');
   all = (await frames()).slice(from1);
   check('on another screen in the config: the same helper makes its surface there, and draws it whole', listed.length === 1 && (await starts()) === before && all.some((f) => f.type === 'W' && f.output === 'Virtual-1') && /H1 B K G I H0$/.test(shape(all)), shape(all));
   check('…still on its page, and said to be there', session.currentPage() === page && device.output() === 'Virtual-1', device.output());
+  {
+    // The same helper, still heard where it started: what counts is the screen the deck is on now.
+    await session.goToPage('one');
+    await sleep(200);
+    const pressed = async () => {
+      const from = (await typed()).length;
+      await click(point(0, 0));
+      return (await typed()).slice(from).join();
+    };
+    await sysfs.power('Virtual-0', 'Off');
+    await sysfs.power('Virtual-1', 'On');
+    check('…the screen it left dark: a click presses', (await pressed()) === 'TAP 30');
+    await sysfs.power('Virtual-0', 'On');
+    await sysfs.power('Virtual-1', 'Off');
+    check('…the one it is on dark: nothing', (await pressed()) === '');
+    await sysfs.power('Virtual-0', null);
+    await sysfs.power('Virtual-1', null);
+  }
   await sysfs.plug('Virtual-1', 'disconnected');
   check('its screen unplugged: not listed, like an unplugged deck', (await driver.list()).length === 0);
   await session.close();
