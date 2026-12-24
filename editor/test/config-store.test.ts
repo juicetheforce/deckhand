@@ -1522,8 +1522,9 @@ await check("an edit made while an import is being written is written too, and t
 });
 
 await check('an import whose follow-up write fails still reports the import written, and keeps the edit unsaved', async () => {
-  // A flush that wrote and then failed to write an edit made meanwhile has still written: an import is on disk, and
-  // showPage must still wait for the daemon's reload of it. The edit stays unsaved, the failure said.
+  // A write that succeeded, then failed to write an edit made meanwhile, has still written: the import is on disk, so
+  // replace() must not report it failed (the import's confirmation would say it failed), and a flush in the same case
+  // resolves true, so showing a page still waits for the daemon's reload. The edit stays unsaved, the failure said.
   const file = await configFile(EXAMPLE);
   const store = await openStore(file, 60_000);
   await store.flush();
@@ -1543,6 +1544,34 @@ await check('an import whose follow-up write fails still reports the import writ
     assert.equal(disk['4']?.label, undefined, 'the follow-up write was not refused, so this proves nothing');
     assert.equal(store.state().dirty, true, 'the edit made during the import is not shown as unsaved');
     assert.match(store.state().saveError ?? '', /could not save config\.json/);
+  } finally {
+    fs.rename = realRename;
+    store.close();
+  }
+});
+
+await check('an edit made during the follow-up write is written too, and so on, before flush() resolves', async () => {
+  // Not one retry: each write that saw an edit arrive writes again, until one sees none.
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  const realRename = fs.rename;
+  let renames = 0;
+  fs.rename = (async (...args: Parameters<typeof realRename>) => {
+    if (String(args[1]) === file) {
+      renames++;
+      if (renames === 1) store.apply({ kind: 'setLabel', at: at(4), label: 'B, during the first write' });
+      if (renames === 2) store.apply({ kind: 'setLabel', at: at(5), label: 'C, during the second' });
+    }
+    return realRename(...args);
+  }) as typeof realRename;
+  try {
+    store.apply({ kind: 'setLabel', at: at(3), label: 'A' });
+    assert.equal(await store.flush(), true);
+    store.close();
+    const disk = await labelsOnDisk(file);
+    assert.deepEqual([disk['3']?.label, disk['4']?.label, disk['5']?.label], ['A', 'B, during the first write', 'C, during the second']);
+    assert.equal(renames, 3, `${renames} writes, not one for A and one each for the edits made during the writes before`);
   } finally {
     fs.rename = realRename;
     store.close();
