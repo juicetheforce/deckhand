@@ -55,7 +55,8 @@ changed:
    device and image libraries load, and the editor's Electron finds its
    libraries.
 5. **Installs it**, starts the service, and puts back the previous version
-   if the new one does not stay up.
+   if the new one does not stay up. An update ends by reminding you to close and
+   reopen the editor if it is open.
 
 `curl -fsSL …/install.sh | bash -s -- check` runs only step 1 and changes
 nothing. Running the line again on the version already installed says so and
@@ -1472,8 +1473,11 @@ waits on a client: one that stops reading is disconnected.
 **Which version is installed.** The editor's **Settings › About** shows the
 version the editor started from: a release's tag, or `git describe` for a
 developer install. That is the installed one unless the editor was left open
-across an update: it restarts into the new one the next time it is opened with
-no window up, so close its window and open it again. It can be selected and
+across an update: then **Relaunch** stands where the Update pill does, and
+clicking it saves your edits and restarts the editor into the new version; the
+decks keep running. If something cannot be saved, it does not restart and says
+why. Closing the window and opening it again does the same. An editor from
+before v0.14.0 has no Relaunch: close it and open it again. The version can be selected and
 copied into an issue. **Releases on GitHub** there opens the
 releases page, where every release and its installer are listed. Each time
 the editor opens it asks GitHub whether a newer release is out. If so, an
@@ -1674,7 +1678,7 @@ The checks:
 - `editor/`: `npm test`, and `npm run check:shared`, `check:bridge`,
   `check:live`, `check:hotkey`, `check:icons`, `check:panes`,
   `check:structure`, `check:navigate`, `check:bulk`, `check:forms`,
-  `check:tray`, `check:settings`, `check:virtual`, `check:repair`, `check:placing`, `check:add-deck`, `check:frame`, `check:layout`, `check:background`, `check:appearance`, `check:values`, `check:value-art`, `check:titlebar`, `check:failures`,
+  `check:tray`, `check:relaunch`, `check:settings`, `check:virtual`, `check:repair`, `check:placing`, `check:add-deck`, `check:frame`, `check:layout`, `check:background`, `check:appearance`, `check:values`, `check:value-art`, `check:titlebar`, `check:failures`,
   `check:backup`, `check:empty`, `check:one-deck`, `check:multi-deck`,
   `check:obs`, `check:vts`, `check:twitch`, `check:discord` — real
   Electron against a test harness for the control socket.
@@ -1697,7 +1701,9 @@ The checks:
   `release-install.test.sh` (a release's download, checksum and unpack, every
   way it can be wrong), `release-glibc.test.sh` (the release build's glibc
   check), `release-notes.test.sh` (a release's notes always end with the
-  install-or-update line), `udev-trigger.test.sh` (re-applying the rule,
+  install-or-update line), `install-finish.test.sh` (the last line an install
+  prints: about an open editor after an update, not after a first install),
+  `udev-trigger.test.sh` (re-applying the rule,
   with uinput loaded and not) and `touch-access.test.sh` (the root pairing
   helper in its test mode: the temporary access granted and dropped on every
   path, the rule it writes, the entries it refuses), and `pre-commit.test.sh`
