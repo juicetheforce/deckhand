@@ -434,7 +434,8 @@ while the deck's own screen is off, blanked by the desktop or turned off in its
 display settings: a touch there is nothing until it lifts, and doesn't wake the
 screen; `status` still says `ready`, and the log says once that touches are being
 ignored. A touch just after the screen comes back, before the monitor shows its
-picture, presses the key under it. NVIDIA's driver tells the kernel its screens are
+picture, presses the key under it. So can one on a monitor turned off by its own
+button, which the computer may still count as on. NVIDIA's driver tells the kernel its screens are
 off from 580.82 (535.274 and 570.190 in those two series); before that, a touch on a
 dark one presses its key.
 
@@ -816,7 +817,7 @@ seconds, and does nothing else; a click never takes the keyboard from the window
 goes no further, **except where the page's background is at `"opacity": 0`**:
 there, and on the clear corners and the shadow, it reaches what is behind.
 Brightness dims the deck and nothing around it. Asleep, it stays as a dark
-shape, and any click on it wakes it without pressing a key. **The wheel** over a
+shape, and any click on it wakes it without pressing a key, unless its monitor is off. **The wheel** over a
 slider or dial moves it by its step, up for more; over a key it does nothing. Where
 decks overlap, the one shown last is on top: they are shown in the order of
 `decks` when Deckhand starts, and one turned back on, or whose screen comes
@@ -1425,7 +1426,7 @@ answered with the code `busy`.
 
 | cmd | args | does |
 | --- | --- | --- |
-| `status` | | active profile, every deck, the config's last reload, backups; a virtual deck's `touch`: `ready`, or why not (`not-paired`, `missing`, `opening`, `failed`, `locked`, `inactive`, `unknown`), and the connector it is shown on (`output`); `off: true` on a virtual deck turned off, `inUse: true` on a placed one whose screen another virtual deck fills; `nameLook` on a placed one whose name is shown, light or dark letters (`tone`) and whether they have an edge; `previewingSound`, the clip `sound.preview` is playing |
+| `status` | | active profile, every deck, the config's last reload, backups; a virtual deck's `touch`: `ready` (its screen may still be off), or why not (`not-paired`, `missing`, `opening`, `failed`, `locked`, `inactive`, `unknown`), and the connector it is shown on (`output`); `off: true` on a virtual deck turned off, `inUse: true` on a placed one whose screen another virtual deck fills; `nameLook` on a placed one whose name is shown, light or dark letters (`tone`) and whether they have an edge; `previewingSound`, the clip `sound.preview` is playing |
 | `decks` | | connected decks: serial, model, geometry (each key's ID, place and size: grid cells on a Stream Deck, pixels of the canvas on a virtual deck), unsupported controls |
 | `screens` | | connected screens, each with its key, EDID details, native resolution, whether it is built in (`eDP`, `LVDS`, `DSI`) and the virtual deck on it if any; the touchscreens; and `canPlace`, whether this desktop can place a deck on a screen (null when it could not be asked) |
 | `virtual.place` | | Reposition…: lets the person put the placed decks that are on somewhere, on the screens themselves. Replies when Done is clicked, with `decks`: for each one moved or resized, in the order they were put down, its key (`deck`), its `output` and `place` as the config keeps them, and `onTop: true` when it now lies over a deck listed after it. The caller saves them, and the decks stay there for 10 seconds without. One left alone is not named. `cancelled` on Esc, a lock or a change of screens, and, with no reply to give, when the connection closes: they all go back. `not_found` when none is on, `busy` while they are being placed or a screen is paired, `unplaceable` where the desktop cannot |
@@ -1521,7 +1522,9 @@ in Settings › Decks. `failed`: Deckhand could not
 open it; the journal says why, usually access: **Tap again** writes its
 touchscreen's rule afresh. The install line reports, per touchscreen,
 whether it is readable; only paired ones should be. `unknown`: Deckhand can't read whether the
-session is locked from logind, so it ignores touches.
+session is locked from logind, so it ignores touches. `ready`, with `a touch while its
+screen is off: ignored` in the journal: the deck's screen is off, or, if you can see it
+lit, its graphics driver is telling the kernel that it is.
 
 **A deck placed on a screen does not appear.** `deckhand status` says whether
 its screen is connected. On a desktop without layer-shell, such as GNOME, it
