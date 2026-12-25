@@ -112,7 +112,8 @@ export interface LiveFace {
 }
 
 /**
- * A virtual deck's touch: `ready`; `not-paired` (it needs pairing on this
+ * A virtual deck's touch: `ready` (while its own screen is on: that is asked
+ * as each touch begins, and not said here); `not-paired` (it needs pairing on this
  * computer: no touchscreen in its config, or the one its config names is not
  * here while another of that model is — its USB cable moved to another port,
  * or the config came from another computer); `missing` (its touchscreen is

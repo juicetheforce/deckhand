@@ -18,6 +18,10 @@
  *   system bus: locked → a touch does nothing; unlocked → it works; locked
  *   mid-hold → let go (its release runs, once); not the active session →
  *   nothing; logind gone → nothing (fails closed); back → works;
+ * - **a dark screen**, from the scratch /sys/class/drm: blanked, or turned off in
+ *   the display settings with the panel's window gone → a touch does nothing, for
+ *   as long as it lasts; on → it works at once; **a power state that is not there
+ *   or not known → works, as before there was one to read**; the lock first;
  * - the touchscreen unplugged and back; one that cannot be opened; none paired;
  * - **pairing**: "Tap this screen" on the whole screen, every touchscreen read
  *   without a grab, the one tapped named as the config keeps it; a deck on that
@@ -62,13 +66,14 @@ Object.assign(process.env, {
   DBUS_SYSTEM_BUS_ADDRESS: busAddress,
 });
 
-const { parseEdid, screenKey, listScreens, findScreen } = await import(path.join(REPO, 'dist/screens.js'));
+const { parseEdid, screenKey, listScreens, findScreen, isScreenOff } = await import(path.join(REPO, 'dist/screens.js'));
 const { listInputNodes, touchIdentity, findTouch, pairedElsewhere } = await import(path.join(REPO, 'dist/touchscreens.js'));
 const { controlAt } = await import(path.join(REPO, 'dist/hit-test.js'));
 const { createVirtualDriver } = await import(path.join(REPO, 'dist/drivers/virtual.js'));
 const { validateConfig } = await import(path.join(REPO, 'dist/config.js'));
 const { DeckSession } = await import(path.join(REPO, 'dist/deck.js'));
 const { KeyFailures } = await import(path.join(REPO, 'dist/key-failures.js'));
+const { sleep: decksAsleep } = await import(path.join(REPO, 'dist/sleep.js'));
 const lock = await import(path.join(REPO, 'dist/services/session-lock.js'));
 const { startFakeLogind } = await import('./test/fake-logind.mjs');
 
@@ -354,6 +359,17 @@ await settle('lock', async () => {
   logind.current.lock(false);
   await until(() => device.touchState() === 'ready');
 
+  const refused = () => said.filter((l) => /a touch while the session is locked: ignored/.test(l)).length;
+  const refusedBefore = refused();
+  for (const lock of [1, 2]) {
+    logind.current.lock(true);
+    await until(() => device.touchState() === 'locked');
+    await helperSays('DP-4', down(0, 'k1'), up(0), down(0, 'k1'), up(0));
+    check(lock === 1 ? 'two touches in one lock: said once' : '…and once more in the next, though nothing was touched between them', refused() === refusedBefore + lock, String(refused() - refusedBefore));
+    logind.current.lock(false);
+    await until(() => device.touchState() === 'ready');
+  }
+
   inputs.length = 0;
   logind.current.activate(false);
   check('another user\'s session active: the touch state says inactive', await until(() => device.touchState() === 'inactive'), device.touchState());
@@ -373,6 +389,122 @@ await settle('lock', async () => {
   await session.goToPage('main');
 });
 
+console.log('a dark screen');
+await settle('dark', async () => {
+  // Everything above ran with no power state to read, as on a machine that gives none.
+  const dark = /a touch while its screen is off: ignored/;
+  const saidDark = () => said.filter((l) => dark.test(l)).length;
+  const tap = async (contact, key = 'k1') => {
+    inputs.length = 0;
+    await session.goToPage('main');
+    await helperSays('DP-4', down(contact, key), up(contact));
+    return inputs.join();
+  };
+  await sysfs.power('DP-4', 'On');
+  check('the screen on: a touch works', (await tap(20)) === 'k1 down,k1 up' && session.currentPage() === 'two', inputs.join());
+
+  await sysfs.power('DP-4', 'Off');
+  check('off: a touch on a key does nothing, and nothing when it lifts', (await tap(21)) === '' && session.currentPage() === 'main', `${inputs} / ${session.currentPage()}`);
+  check('…nor does the next', (await tap(22, 'k5')) === '' && session.currentPage() === 'main', inputs.join());
+  check('…said once, not on every touch', saidDark() === 1, String(saidDark()));
+  check('…and the deck is still said to take touches: nothing is wrong with it', device.touchState() === 'ready', device.touchState());
+  decksAsleep.toggleAll({ mode: 'off' });
+  check('off, with every deck put to sleep: a touch wakes none', (await tap(31)) === '' && decksAsleep.allActive(), inputs.join());
+  decksAsleep.toggleAll({ mode: 'off' });
+
+  inputs.length = 0;
+  await helperSays('DP-4', down(23, 'k5'));
+  await sysfs.power('DP-4', 'On');
+  await helperSays('DP-4', up(23));
+  check('a touch begun in the dark and lifted with the screen back on is still nothing', inputs.length === 0 && session.currentPage() === 'main', `${inputs} / ${session.currentPage()}`);
+  check('…and the next touch works at once', (await tap(24)) === 'k1 down,k1 up' && session.currentPage() === 'two', inputs.join());
+
+  await sysfs.power('DP-4', 'Off');
+  await session.goToPage('main');
+  inputs.length = 0;
+  await helperSays('DP-4', down(25, 'k5'));
+  await sysfs.power('DP-4', 'On');
+  await helperSays('DP-4', down(26, 'k5'), up(26));
+  check('another finger, put down with the screen on while the first is still there, is a touch of its own', inputs.join() === 'k5 down,k5 up' && session.currentPage() === 'two', `${inputs} / ${session.currentPage()}`);
+  await session.goToPage('main');
+  await helperSays('DP-4', up(25));
+  check('…and the first, lifting last, is still nothing', inputs.join() === 'k5 down,k5 up' && session.currentPage() === 'main', `${inputs} / ${session.currentPage()}`);
+  check('…said again, a touch having counted since it was last said', saidDark() === 2, String(saidDark()));
+
+  inputs.length = 0;
+  await helperSays('DP-4', down(27, 'k5'));
+  await sysfs.power('DP-4', 'Off');
+  await helperSays('DP-4', down(30, 'k1'), up(30));
+  check('a finger down since before the screen went off keeps its key, whatever another does in the dark', inputs.join() === 'k5 down' && session.currentPage() === 'main', `${inputs} / ${session.currentPage()}`);
+  await helperSays('DP-4', up(27));
+  check('…and lifts as it always did', inputs.join() === 'k5 down,k5 up' && session.currentPage() === 'two', `${inputs} / ${session.currentPage()}`);
+
+  // The kernel's other two words for a screen with no picture, which an older graphics driver can give.
+  for (const word of ['Standby', 'Suspend']) {
+    await sysfs.power('DP-4', word);
+    check(`"${word}": nothing`, (await tap(39)) === '' && session.currentPage() === 'main', inputs.join());
+  }
+
+  // No power state, or one not known: as before there was one to read.
+  check('no connectors at all: not off', isScreenOff('DP-4', path.join(TMP, 'nowhere')) === false);
+  for (const like of ['eDP-9', 'DP-91']) await sysfs.power(like, 'Off');
+  check('none of that name: not off, whatever one named much like it says', isScreenOff('DP-9') === false && isScreenOff('eDP-9') === true && isScreenOff('DP-91') === true);
+  for (const like of ['eDP-9', 'DP-91']) await sysfs.unplugConnector(like);
+  // Names of every shape, on any graphics card: the fake's are all on card1.
+  for (const dir of ['card0-HDMI-A-9', 'card12-DP-1-9']) {
+    await fs.mkdir(path.join(DRM, dir));
+    await fs.writeFile(path.join(DRM, dir, 'dpms'), 'Off\n');
+  }
+  check('a name of three parts, a second graphics card, a card of two digits: found', isScreenOff('HDMI-A-9') === true && isScreenOff('DP-1-9') === true && isScreenOff('A-9') === false && isScreenOff('1-9') === false);
+  for (const dir of ['card0-HDMI-A-9', 'card12-DP-1-9']) await fs.rm(path.join(DRM, dir), { recursive: true });
+  for (const [what, word] of [['no power state at all', null], ['an empty one', ''], ['a word not known', 'Dimmed']]) {
+    await sysfs.power('DP-4', word);
+    check(`${what}: a touch works`, (await tap(28)) === 'k1 down,k1 up' && session.currentPage() === 'two', inputs.join());
+  }
+  await sysfs.power('DP-4', 'Off');
+  const file = path.join(DRM, 'card1-DP-4/dpms');
+  await fs.chmod(file, 0o000);
+  check('one that cannot be read: a touch works', (await tap(29)) === 'k1 down,k1 up' && session.currentPage() === 'two', inputs.join());
+  await fs.chmod(file, 0o600);
+
+  // Turned off in the display settings, still plugged in: the desktop takes the panel's window away, and the helper waits.
+  const helper = (await frames()).filter((f) => f.type === 'start' && f.output === 'DP-4').at(-1).pid;
+  process.kill(helper, 'SIGUSR2');
+  const gone = await until(() => said.some((l) => /its output went away, the screen still plugged in/.test(l)));
+  check('turned off in the display settings: a touch does nothing', gone && (await tap(33)) === '' && session.currentPage() === 'main', `${gone} ${inputs}`);
+  await sysfs.power('DP-4', 'On');
+  // KWin takes the window away for a moment as it wakes a screen, too: no reason of its own to refuse.
+  check('on, its window not back yet: it works, as before', (await tap(40)) === 'k1 down,k1 up', inputs.join());
+  await sysfs.power('DP-4', null);
+  check('…and with no power state to read, too', (await tap(41)) === 'k1 down,k1 up', inputs.join());
+  await sysfs.power('DP-4', 'On');
+  process.kill(helper, 'SIGHUP');
+  const back = await until(() => said.some((l) => /its output is back/.test(l)));
+  check('…and turned on again: it works', back && (await tap(34)) === 'k1 down,k1 up', `${back} ${inputs}`);
+
+  // The lock comes first: what it refuses, it refuses with the screen on or off, and says so, after a touch the dark refused too.
+  await sysfs.power('DP-4', 'Off');
+  await tap(42);
+  const locked = () => said.filter((l) => /a touch while the session is locked: ignored/.test(l)).length;
+  const [lockedBefore, darkBefore] = [locked(), saidDark()];
+  logind.current.lock(true);
+  await until(() => device.touchState() === 'locked');
+  check('locked and dark: nothing', (await tap(35)) === '' && session.currentPage() === 'main', inputs.join());
+  check('…refused by the lock, which is asked first', locked() === lockedBefore + 1 && saidDark() === darkBefore, [locked() - lockedBefore, saidDark() - darkBefore].join());
+  await sysfs.power('DP-4', 'On');
+  check('locked with the screen on, as at the password box: nothing', (await tap(36)) === '' && session.currentPage() === 'main', inputs.join());
+  await sysfs.power('DP-4', 'Off');
+  const saidFrom = said.length;
+  logind.current.lock(false);
+  await until(() => device.touchState() === 'ready');
+  check('unlocked with the screen still dark: nothing', (await tap(37)) === '' && session.currentPage() === 'main', inputs.join());
+  check('…and the log promised no more: touches work while its screen is on', said.slice(saidFrom).some((l) => /the session is unlocked; touches work while its screen is on$/.test(l)), JSON.stringify(said.slice(saidFrom)));
+  await sysfs.power('DP-4', 'On');
+  check('…and on: a touch works', (await tap(38)) === 'k1 down,k1 up', inputs.join());
+  await session.goToPage('main');
+  await sysfs.power('DP-4', null);
+});
+
 console.log('the touchscreen coming and going');
 await settle('touchscreen', async () => {
   await helperSays('DP-4', { ev: 'touch-gone', device: `${DEVI}/event15` });
@@ -386,6 +518,7 @@ await settle('touchscreen', async () => {
   await inputNode(ILITEK_NODES[0]);
   await driver.list();
   check('plugged back in: given to the helper again, and ready', await until(() => device.touchState() === 'ready') && (await frames()).filter((f) => f.type === 'T').at(-1)?.mode === 1);
+  check('…and said so, for while its screen is on', /reading touches from .*event15; touches work while its screen is on$/.test(said.filter((l) => /reading touches from/.test(l)).at(-1)), said.filter((l) => /reading touches from/.test(l)).at(-1));
   const sent = (await frames()).filter((f) => f.type === 'T').length;
   await driver.list();
   await sleep(50);
@@ -431,6 +564,30 @@ await settle('pairing', async () => {
   await helperSays('DP-4', { ev: 'tap', device: `${DEVI}/event15` });
   check('…and pairs', JSON.stringify((await pairDeck).touch) === JSON.stringify(ILITEK));
   check('…and asks for a scan after, which lists the deck again', asked.at(-1)?.includes('finished') && (await driver.list()).some((f) => f.id === 'GRA-6e4e'));
+});
+
+console.log('on another connector than the config names');
+await settle('moved', async () => {
+  // Set up on DP-3, plugged into DP-4 since: found there by its EDID, and DP-4's power is the one that counts.
+  config = validateConfig({ decks: { 'GRA-6e4e': { virtual: { output: 'DP-3', touch: ILITEK } } }, profiles: config.profiles });
+  await startDeck();
+  await until(() => device.touchState() === 'ready');
+  const tap = async (contact) => {
+    inputs.length = 0;
+    await session.goToPage('main');
+    await helperSays('DP-4', down(contact, 'k1'), up(contact));
+    return inputs.join();
+  };
+  await sysfs.power('DP-3', 'Off');
+  await sysfs.power('DP-4', 'On');
+  check('the one the config names off, its own on: a touch works', (await tap(50)) === 'k1 down,k1 up', inputs.join());
+  await sysfs.power('DP-3', 'On');
+  await sysfs.power('DP-4', 'Off');
+  check('its own off, the one the config names on: nothing', (await tap(51)) === '', inputs.join());
+  await sysfs.power('DP-4', null);
+  await sysfs.unplugConnector('DP-3');
+  await session.close();
+  session = null;
 });
 
 console.log('not paired, or not readable');

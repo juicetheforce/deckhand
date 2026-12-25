@@ -6,7 +6,7 @@ import type { ControlInput, DeckDevice, DeckDriver, FoundDevice, TouchState } fr
 import { geometryOfPanel, type DeckGeometry } from '../geometry.js';
 import { controlAt, type HitControl } from '../hit-test.js';
 import { renderMessage } from '../render.js';
-import { findScreen, listScreens, type Screen } from '../screens.js';
+import { findScreen, isScreenOff, listScreens, type Screen } from '../screens.js';
 import * as sessionLock from '../services/session-lock.js';
 import * as power from '../services/virtual-power.js';
 import { watchScreensAndTouch } from '../services/hotplug.js';
@@ -61,6 +61,9 @@ import { brightnessFrame, canvasFrame, clearFrame, followFrame, groundFrame, ima
  * **No touch runs an action unless the session is unlocked and active**
  * (services/session-lock.ts, failing closed); when that stops being so,
  * every touch in progress is let go, and the session lets go of every key.
+ * **Nor while the deck's own screen is off** (refusal()), asked as each touch,
+ * click, turn of the wheel or right-click begins and never otherwise: one already
+ * down lifts as usual, and a power state that cannot be read counts as on.
  */
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -178,7 +181,8 @@ class PanelDevice implements DeckDevice, PreviewDevice {
   private elsewhereSaid: string | null = null;
   private touch: Exclude<TouchState, 'locked' | 'inactive' | 'unknown'> = 'not-paired';
   private stopLock: () => void;
-  private refusedLogged = false;
+  /** The refusal() last said, so not on every touch: once, until a touch counts again or the session unlocks. */
+  private refusalSaid: string | null = null;
   /** What the helper was last told (panel/panel.c's 'B'); it starts at 100. */
   private brightness = 100;
   /**
@@ -276,11 +280,12 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     this.stopLock = sessionLock.onLockChange((state) => {
       this.touchChanged();
       if (state === 'open') {
-        this.refusedLogged = false;
-        // "Touches work" only when they do: the touchscreen open, not just the session.
+        this.refusalSaid = null;
+        // "Touches work" only when they do: the touchscreen open, not just the session. Its screen is asked about only
+        // when it is touched, so the line says that much itself.
         console.log(
           this.touch === 'ready'
-            ? `[virtual] ${this.id}: the session is unlocked; ${this.placed ? 'clicks' : 'touches'} work`
+            ? `[virtual] ${this.id}: the session is unlocked; ${this.placed ? 'clicks' : 'touches'} work while its screen is on`
             : `[virtual] ${this.id}: the session is unlocked; ${this.touch === 'opening' ? 'its touchscreen is being opened' : `touch is not available: ${TOUCH_UNAVAILABLE[this.touch]}`}`,
         );
         return;
@@ -325,9 +330,9 @@ class PanelDevice implements DeckDevice, PreviewDevice {
         this.onTouch(event);
         break;
       case 'wheel': {
-        // Over a slider or dial, and while a click would be taken: not locked.
+        // Over a slider or dial, and while a click would be taken.
         const control = this.controlUnder(event);
-        if (control !== null && this.valueControls.has(control) && sessionLock.lockState() === 'open') this.emit({ control, edge: 'wheel', notches: Number(event.notches) });
+        if (control !== null && this.valueControls.has(control) && this.refusal() === null) this.emit({ control, edge: 'wheel', notches: Number(event.notches) });
         break;
       }
       case 'menu':
@@ -336,7 +341,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
       case 'touch-open':
         if (event.device === this.touchscreen) {
           this.setTouch('ready');
-          console.log(`[virtual] ${this.id}: reading touches from ${this.touchscreen}${sessionLock.lockState() === 'open' ? '; touches work' : ''}`);
+          console.log(`[virtual] ${this.id}: reading touches from ${this.touchscreen}${sessionLock.lockState() === 'open' ? '; touches work while its screen is on' : ''}`);
         }
         break;
       case 'touch-failed':
@@ -407,13 +412,14 @@ class PanelDevice implements DeckDevice, PreviewDevice {
       return;
     }
     if (event.edge !== 'down' || this.contacts.has(contact)) return;
-    const state = sessionLock.lockState();
-    if (state !== 'open') {
-      // Dropped, not queued. Said once per lock, not once per touch.
-      if (!this.refusedLogged) console.log(`[virtual] ${this.id}: a ${this.placed ? 'click' : 'touch'} while the session is ${state}: ignored`);
-      this.refusedLogged = true;
+    const refusal = this.refusal();
+    if (refusal !== null) {
+      // Dropped, not queued: not in `contacts`, it is nothing until it lifts, whatever changes meanwhile.
+      if (this.refusalSaid !== refusal) console.log(`[virtual] ${this.id}: a ${this.placed ? 'click' : 'touch'} while ${refusal}: ignored`);
+      this.refusalSaid = refusal;
       return;
     }
+    this.refusalSaid = null;
     if (this.offer) {
       // As a menu is: pressed, or put away by a click anywhere else, which does nothing more.
       this.contacts.set(contact, null);
@@ -445,6 +451,18 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     this.emit({ control, edge: 'down', at: { x: Number(event.x) - rect.x, y: Number(event.y) - rect.y } });
   }
 
+  /**
+   * Why nothing begun on the deck now counts, if anything. The session first:
+   * what the lock refuses is the lock's, dark or not. Then its own screen
+   * being off, asked of the kernel at that moment: a key nobody can see is
+   * not pressed, and nothing here wakes the screen.
+   */
+  private refusal(): string | null {
+    const lock = sessionLock.lockState();
+    if (lock !== 'open') return `the session is ${lock}`;
+    return isScreenOff(this.connector) ? 'its screen is off' : null;
+  }
+
   /** The control a point is on: the one seen there, so never an empty one that is hidden. */
   private controlUnder(event: Record<string, unknown>): string | null {
     const seen = this.placed?.frame.hideEmpty && this.empties.size > 0 ? this.controls.filter((c) => !this.empties.has(c.id)) : this.controls;
@@ -458,7 +476,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
 
   /** A right-click: Turn off, beside it and whole on the deck. Wakes a deck asleep, as any click does, and presses nothing. */
   private async offerOff(x: number, y: number): Promise<void> {
-    if (!this.placed || this.sink || sessionLock.lockState() !== 'open') return;
+    if (!this.placed || this.sink || this.refusal() !== null) return;
     const token = ++this.offerToken;
     for (const listener of this.elsewhereListeners) listener();
     const { scale } = this.ready;
