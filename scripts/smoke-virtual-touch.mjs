@@ -482,8 +482,9 @@ await settle('dark', async () => {
   const back = await until(() => said.some((l) => /its output is back/.test(l)));
   check('…and turned on again: it works', back && (await tap(34)) === 'k1 down,k1 up', `${back} ${inputs}`);
 
-  // The lock comes first: what it refuses, it refuses with the screen on or off, and says so.
+  // The lock comes first: what it refuses, it refuses with the screen on or off, and says so, after a touch the dark refused too.
   await sysfs.power('DP-4', 'Off');
+  await tap(42);
   const locked = () => said.filter((l) => /a touch while the session is locked: ignored/.test(l)).length;
   const [lockedBefore, darkBefore] = [locked(), saidDark()];
   logind.current.lock(true);

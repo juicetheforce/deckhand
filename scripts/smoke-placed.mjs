@@ -49,7 +49,7 @@
  *   make -C panel && npm run build:ts && node scripts/smoke-placed.mjs
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import nodeFs, { existsSync, readFileSync } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -468,6 +468,12 @@ console.log('the wheel');
 
 console.log('its screen dark');
 {
+  // The driver reads through this same module, so each time it asks the kernel whether a screen is off is counted.
+  let powerReads = 0;
+  nodeFs.readFileSync = (file, ...rest) => {
+    if (String(file).endsWith('/dpms')) powerReads++;
+    return readFileSync(file, ...rest);
+  };
   // The power of the monitor it stands on, and no other's.
   const pressed = async (at = point(0, 0)) => {
     const from = (await typed()).length;
@@ -507,6 +513,8 @@ console.log('its screen dark');
   await session.goToPage('one');
   await sleep(200);
   check('…and a click presses', (await pressed()) === 'TAP 30');
+  check('its screen asked about once at each of five clicks, two turns of the wheel and a right-click, and at no other time', powerReads === 8, powerReads);
+  nodeFs.readFileSync = readFileSync;
   await sysfs.power('Virtual-0', null);
   await sysfs.power('Virtual-1', null);
 }
