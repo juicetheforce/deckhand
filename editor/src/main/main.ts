@@ -98,7 +98,7 @@ Menu.setApplicationMenu(null);
  * before a new editor window, which the launcher makes only when none is open;
  * if it differs, the editor restarts from what is on disk. **Never by itself
  * while its window is open**, Settings included (openSettings): a restart would
- * take whatever the window's page holds unsaved with it. There the title bar
+ * take whatever the window's page holds unsaved with it. There the toolbar
  * offers Relaunch instead (lookForInstall), and only its click restarts. One commit installed twice
  * is the same build, and restarts nothing —
  * except from a tree no commit describes: `install.sh update --dirty` names
@@ -147,8 +147,9 @@ const startedBuild = startedFrom === null ? buildStamp() : null;
  * editor restarted in that time by an install the installer then rolls back
  * runs the new install's code until Relaunch, shown again as the old daemon
  * comes back, or its next new window restarts it into the old — or, restarted
- * as the new directory was being deleted, is not running, and is opened again. Nothing is lost either way: closing the window, or
- * Relaunch, has written its edits first.
+ * as the new directory was being deleted, is not running, and is opened again.
+ * Edits are written first either way; what cannot be, Relaunch waits for, and
+ * closing the window drops.
  */
 function installChanged(): boolean {
   if (startedFrom !== null) {
@@ -184,7 +185,7 @@ let installedOver: InstalledOver = null;
 
 /**
  * Look whether another version has been installed over this editor, and tell
- * both windows when the answer changed: the title bar's Relaunch, in the Update
+ * both windows when the answer changed: the toolbar's Relaunch, in the Update
  * pill's place. Asked when the editor's window gains focus, as the person comes
  * back from the terminal, and when the daemon comes back, which every install
  * causes — an update can finish with this window in front, and then no focus

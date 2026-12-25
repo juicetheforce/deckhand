@@ -20,7 +20,7 @@ export function useInstalledOver(): InstalledOver {
   return state;
 }
 
-/** Why it did not relaunch. What to do about each is in the notice already on screen (Notices.tsx). */
+/** Why it did not relaunch. The notice on screen says more (Notices.tsx): what to do about a conflict or a reformat, the error of a failed save. */
 const WHY: Record<RelaunchHeld, string> = {
   conflict: 'Not saved: config.json conflict',
   reformat: 'Not saved: allow reformatting first',

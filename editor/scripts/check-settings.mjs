@@ -267,6 +267,10 @@ await fs.writeFile(versionFile, 'v9.9.0\n');
 editor.send('focus-editor');
 await until(async () => (await inPage(editor, 'editor', relaunchView)).relaunch !== null, 3000);
 r.installedOver = { ...(await inPage(editor, 'editor', relaunchView)), about: (await inPage(editor, 'settings', updateView)).available };
+await nav(editor, 'general');
+await nav(editor, 'about'); // opened after the install: the page asks, where before it was told
+await sleep(300);
+r.installedOver.aboutOpenedAfter = (await inPage(editor, 'settings', updateView)).available;
 await fs.writeFile(versionFile, 'v9.8.7-check\n'); // and rolled back
 editor.send('focus-editor');
 await until(async () => (await inPage(editor, 'editor', relaunchView)).relaunch === null, 3000);
@@ -645,7 +649,7 @@ check('Esc, a click outside and the pill again each close it, and the pill stays
   assert.equal(r.pillClickedAgain, null);
 });
 check('the update installed while its panel is open: Relaunch, a button of its own, in the pill\'s place, the panel closed, About\'s row gone', () => {
-  assert.deepEqual(r.installedOver, { relaunch: 'Relaunch', before: true, same: false, pill: false, panel: false, about: false });
+  assert.deepEqual(r.installedOver, { relaunch: 'Relaunch', before: true, same: false, pill: false, panel: false, about: false, aboutOpenedAfter: false });
 });
 check('and rolled back: the pill again, its panel closed, About\'s row back', () => {
   assert.deepEqual({ relaunch: r.rolledBack.relaunch, pill: r.rolledBack.pill, panel: r.rolledBack.panel, about: r.rolledBack.about }, { relaunch: null, pill: true, panel: false, about: true });

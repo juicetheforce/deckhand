@@ -104,11 +104,11 @@ const CONFIG_TEXT = JSON.stringify(CONFIG, null, 2) + '\n';
 const labelOnDisk = async () => JSON.parse(await fs.readFile(configPath, 'utf8')).profiles.default.layouts[SERIAL].pages.main.buttons?.['0']?.label ?? null;
 const install = (version) => fs.writeFile(versionFile, `${version}\n`);
 /** An editor from VERSION `version`, started afresh (its own pid file), with config.json written as `configText` first. */
-const startInstalled = async (version, configText = CONFIG_TEXT) => {
+const startInstalled = async (version, configText = CONFIG_TEXT, withEnv = installEnv) => {
   await fs.rm(pidFile, { force: true });
   await fs.writeFile(configPath, configText);
   await install(version);
-  const e = startEditorAt(electronPath, editorRoot, installEnv);
+  const e = startEditorAt(electronPath, editorRoot, withEnv);
   await until(() => e.reports.some((r) => r.event === 'ready'), 30_000);
   await until(() => connections() === 1);
   await until(async () => (await inPage(e, 'editor', "document.querySelector('.toolbar .pill-connected') !== null").catch(() => false)) === true);
@@ -120,7 +120,7 @@ const edited = async (e, label) => {
   e.send(`edit ${JSON.stringify({ kind: 'setLabel', at, label })}`);
   return until(() => e.reports.slice(before).some((r) => r.event === 'edited' && r.result?.ok === true), 5000);
 };
-/** What the title bar shows of it: the button's word and tooltip, and why it was held. Null if the editor has gone. */
+/** What the toolbar shows of it: the button's word and tooltip, and why it was held. Null if the editor has gone. */
 const prompt = (e) =>
   e.exited !== null
     ? Promise.resolve(null)
@@ -188,6 +188,22 @@ if (wanted('when')) {
   await sleep(1000);
   got.untouched = await untouched(e);
   await stopRelaunched(e);
+
+  // Run from a checkout: no VERSION, so a rebuild of what the editor loads is what it sees. A directory stands in for dist/.
+  const buildDir = path.join(scratch, 'dist');
+  for (const file of ['main/main.js', 'preload/preload.cjs', 'renderer/index.html']) {
+    await fs.mkdir(path.dirname(path.join(buildDir, file)), { recursive: true });
+    await fs.writeFile(path.join(buildDir, file), `${file} 1`);
+  }
+  const checkout = await startInstalled('v3.0.0-check', CONFIG_TEXT, { ...installEnv, DECKHAND_CHECK_VERSION_FILE: path.join(scratch, 'no-such-VERSION'), DECKHAND_CHECK_BUILD_DIR: buildDir });
+  await focusEditor(checkout);
+  await sleep(300);
+  got.checkoutBefore = await prompt(checkout);
+  await fs.writeFile(path.join(buildDir, 'main/main.js'), 'main/main.js 2'); // rebuilt
+  await focusEditor(checkout);
+  await promptIs(checkout, true);
+  got.checkoutRebuilt = await prompt(checkout);
+  await stopRelaunched(checkout);
 }
 
 // 2. Which clicks count. Never one that brings the window forward or was on its way as the button appeared; always one of
@@ -233,6 +249,7 @@ if (wanted('click')) {
   results.focusTaken['by the press before the focus'] = await tookFocus(e);
   await accident('the press just after the focus', inFocusForAWhile, () => mouseRelaunch(e, `${BLUR}; ${FOCUS}`));
   results.focusTaken['by the press just after the focus'] = await tookFocus(e);
+  await accident('the press 300 ms after the focus', async () => (await inFocusForAWhile()) && page(`${BLUR}, ${FOCUS}`).then(() => sleep(300)).then(() => true), () => mouseRelaunch(e));
   await accident('the press as the button appears', async () => {
     const down = await hide();
     await page(FOCUS);
@@ -309,6 +326,10 @@ for (const [cause, configText, spoil, settle] of [
     await clickRelaunch(e);
     await until(async () => ((await prompt(e))?.why ?? null) !== null, 3000);
     got.prompt = await prompt(e);
+    if (cause === 'failed save' && got.prompt !== null) {
+      await inPage(e, 'editor', "(document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), true)"); // a press anywhere else
+      got.reasonGone = await until(async () => (await prompt(e))?.why === null, 3000);
+    }
     if (cause === 'conflict' && got.prompt !== null) {
       // The toolbar wrapped, and the button first on its second line: the reason is still whole on the screen.
       await inPage(e, 'editor', "(document.querySelector('[data-relaunch]').parentElement.style.cssText = 'position: fixed; left: 25px; top: 90px', true)");
@@ -387,6 +408,10 @@ if (wanted('when')) {
     assert.equal(got.onDaemon, true, 'not shown when the daemon came back');
     assert.equal(got.goneOnDaemon, true, 'still there when the daemon came back after a rollback');
   });
+  check('Relaunch, run from a checkout: shown once what the editor loads has been rebuilt, naming no version', () => {
+    assert.deepEqual(got.checkoutBefore, { text: null, title: null, why: null }, 'shown with nothing rebuilt');
+    assert.deepEqual(got.checkoutRebuilt, { text: 'Relaunch', title: 'A new build is installed. Relaunch the editor to use it; your decks keep running.', why: null });
+  });
   check('Relaunch clicked after a rollback nobody has seen yet: it goes, and nothing restarts', () =>
     assert.deepEqual({ shown: got.upAgain, gone: got.clickedAfterRollback, untouched: got.untouched }, { shown: true, gone: true, untouched: true }));
 }
@@ -395,6 +420,7 @@ if (wanted('click')) {
     assert.deepEqual(results.accidents, {
       'the press before the focus': true,
       'the press just after the focus': true,
+      'the press 300 ms after the focus': true,
       'the press as the button appears': true,
       'the first, in a window the page thinks has no focus': true,
     }));
@@ -426,7 +452,7 @@ if (wanted('held')) {
       assert.equal(got.prompt?.text, 'Relaunch', 'the button went');
       assert.equal(got.untouched, true, 'it restarted');
       assert.equal(got.unwritten, true, 'the edit was written, so nothing was held');
-      if (cause !== 'failed save') assert.equal(got.reasonGone, true, 'settled from the keyboard, the reason stayed');
+      assert.equal(got.reasonGone, true, cause === 'failed save' ? 'a press elsewhere, and the reason stayed' : 'settled from the keyboard, the reason stayed');
       if (cause === 'conflict') assert.deepEqual({ escaped: got.escaped, onScreen: got.onScreen }, { escaped: true, onScreen: true }, 'Esc, and the reason whole on the screen');
       assert.equal(got.exited, true, 'settled, it did not relaunch');
       assert.equal(got.label, `kept through a ${cause}`);
