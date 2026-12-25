@@ -169,8 +169,8 @@ export function findScreen(screens: Screen[], key: string, connector: string | u
  * **"On" is not a picture that can be seen.** The kernel says it from just
  * before the screen is given one, and a monitor waking up can take a second or
  * more to show it, which nothing marks. A monitor turned off by its own button
- * stays "On", and so does every dark one to NVIDIA's driver before 580.82
- * (535.274 and 570.190 in those two series). A touch then presses its key.
+ * can stay "On", and with NVIDIA's driver before 580.82 (535.274 and 570.190 in
+ * those two series) every dark one does. A touch then presses its key.
  */
 export function isScreenOff(connector: string, drmDir = DRM_DIR): boolean {
   try {
