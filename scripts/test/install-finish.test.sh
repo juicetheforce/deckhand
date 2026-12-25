@@ -18,7 +18,10 @@ LINE="If Deckhand's editor is open, close and reopen it."
 # run <release version, or empty> <setup> — cmd_install against $S/data, its output and "rc=N"
 run() {
   (
+    # A step added to cmd_install later is not stubbed below: it must not reach the machine this runs on.
+    export HOME="$S/home"; mkdir -p "$HOME"
     source "$S/fns.sh"
+    sudo() { echo "a step this test does not stub ran: sudo $*"; exit 99; }
     RELEASE_VERSION="$1"
     START_SETTLE_SECONDS=0
     preflight() { :; }
