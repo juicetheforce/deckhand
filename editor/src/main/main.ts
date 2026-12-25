@@ -1708,7 +1708,7 @@ function createWindow(): void {
 // Write unsaved edits before quitting. Autosave waits 400 ms after the last
 // edit, so an edit made just before closing would otherwise be lost.
 let flushedBeforeQuit = false;
-/** Set as any quit begins, so a Relaunch still writing then starts nothing (Launcher.relaunch). */
+/** Set as any quit begins, and never cleared, since every quit begun is finished (below): a Relaunch still writing then starts nothing (Launcher.relaunch). */
 let quitBegun = false;
 app.on('before-quit', (event) => {
   quitBegun = true;
@@ -1719,7 +1719,11 @@ app.on('before-quit', (event) => {
   void Promise.allSettled([current.flush(), preferences.flush()]).finally(() => {
     current.close();
     daemon.stop();
-    app.quit();
+    // In a turn of its own. With nothing to write, this comes while Electron is
+    // still inside the quit held above when that one came from a signal, and a
+    // quit asked for then is dropped with it: the window closed and the editor
+    // went to the tray instead (every time), a quit begun and never finished.
+    setImmediate(() => app.quit());
   });
 });
 
@@ -1830,7 +1834,7 @@ function startTrayCheck(): void {
     else if (command === 'menu') handlers.menu.find((item) => item.label === rest.join(' '))?.click();
     else if (command === 'edit') trayCheckReport('edited', { result: store?.apply(JSON.parse(rest.join(' ')) as Edit) ?? null });
     else if (command === 'settings') openSettings();
-    // A quit that does not come from the tray's menu: a signal, the session ending.
+    // A quit that does not come from the tray's menu.
     else if (command === 'app-quit') app.quit();
     // Relaunch, and another command while it is still writing (`dirty` says whether it was).
     else if (command === 'relaunch-then') {
