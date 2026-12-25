@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { InstalledOver, RelaunchHeld } from '../shared/updates.js';
+import type { InstalledOver } from '../shared/updates.js';
 
 /** Whether another version was installed over the running editor (main.ts lookForInstall): asked on mounting, then told each change. */
 export function useInstalledOver(): InstalledOver {
@@ -20,13 +20,6 @@ export function useInstalledOver(): InstalledOver {
   return state;
 }
 
-/** Why it did not relaunch. The notice on screen says more (Notices.tsx): what to do about a conflict or a reformat, the error of a failed save. */
-const WHY: Record<RelaunchHeld, string> = {
-  conflict: 'Not saved: config.json conflict',
-  reformat: 'Not saved: allow reformatting first',
-  save: 'Not saved: writing failed',
-};
-
 /** How long the window must have had focus, and the button been there, for a press on it to be taken as meant for it. */
 const SETTLE_MS = 500;
 
@@ -44,14 +37,6 @@ window.addEventListener('focus', (e) => (focusedAt = e.timeStamp));
 window.addEventListener('blur', () => (focusedAt = null));
 
 /**
- * What opens under the pill's place — this reason, the Update panel — hangs from the button's right edge; where that would
- * run off the window (the toolbar wrapped, the button first on its second line), from its left. Given as its `ref`.
- */
-export function keepOnScreen(opened: HTMLElement | null): void {
-  if (opened && opened.getBoundingClientRect().left < 0) Object.assign(opened.style, { right: 'auto', left: '0' });
-}
-
-/**
  * Relaunch, in the Update pill's place and look, once another version is
  * installed over the running editor. A button of its own, never the pill
  * changing under the pointer — but that alone is not enough: the click that
@@ -66,16 +51,16 @@ export function keepOnScreen(opened: HTMLElement | null): void {
  * keyboard focus on the button either: the next Space would relaunch.
  */
 export function RelaunchPill({ version }: { version: string | null }) {
-  const [why, setWhy] = useState<RelaunchHeld | null>(null);
+  const [held, setHeld] = useState(false);
   const holder = useRef<HTMLDivElement>(null);
   const shownAt = useRef(performance.now());
   const meant = useRef(false);
 
-  // A press anywhere else puts the reason away — one from the keyboard too, a click with no pointer: it may be on the notice's button that settles it. So does Esc.
+  // A press anywhere else puts "Not saved" away — one from the keyboard too, a click with no pointer: it may be on the notice's button that settles it. So does Esc.
   useEffect(() => {
-    if (why === null) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setWhy(null);
-    const onPress = (e: Event) => !holder.current?.contains(e.target as Node) && setWhy(null);
+    if (!held) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setHeld(false);
+    const onPress = (e: Event) => !holder.current?.contains(e.target as Node) && setHeld(false);
     document.addEventListener('keydown', onKey);
     document.addEventListener('pointerdown', onPress);
     document.addEventListener('click', onPress);
@@ -84,7 +69,7 @@ export function RelaunchPill({ version }: { version: string | null }) {
       document.removeEventListener('pointerdown', onPress);
       document.removeEventListener('click', onPress);
     };
-  }, [why]);
+  }, [held]);
 
   return (
     <div className="update-holder" ref={holder}>
@@ -101,15 +86,16 @@ export function RelaunchPill({ version }: { version: string | null }) {
         }}
         onClick={(e) => {
           if (e.detail > 0 && !meant.current) return;
-          void window.deckhand.relaunch().then(setWhy);
+          void window.deckhand.relaunch().then(setHeld);
         }}
       >
         <span className="update-pill-dot" aria-hidden="true" />
         Relaunch
       </button>
-      {why && (
-        <span key={why} className="relaunch-why" role="alert" data-relaunch-why ref={keepOnScreen}>
-          {WHY[why]}
+      {/* No more than that: the notice on screen says why, and what to do about it (Notices.tsx). */}
+      {held && (
+        <span className="relaunch-why" role="alert" data-relaunch-why>
+          Not saved
         </span>
       )}
     </div>

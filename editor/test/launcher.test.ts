@@ -50,7 +50,7 @@ function harness({ tray = true, closeToTray = true } = {}) {
   let failAcquire = false;
   let changed = false;
   let holdSave: Promise<void> | null = null;
-  let held: 'conflict' | null = null;
+  let unwritable = false;
   let quitBegun = false;
   const deps: LauncherDeps = {
     acquire: async () => {
@@ -80,7 +80,7 @@ function harness({ tray = true, closeToTray = true } = {}) {
     save: async () => {
       log.push('save');
       if (holdSave) await holdSave;
-      return held;
+      return !unwritable;
     },
     quitBegun: () => quitBegun,
   };
@@ -117,8 +117,8 @@ function harness({ tray = true, closeToTray = true } = {}) {
       };
     },
     /** Edits that cannot be written, or can again. */
-    cannotSave(why: 'conflict' | null) {
-      held = why;
+    cannotSave(cannot: boolean) {
+      unwritable = cannot;
     },
     /** A quit begun without the launcher: a signal, the session ending. */
     quitElsewhere() {
@@ -250,19 +250,19 @@ await check('Relaunch writes first, then restarts; a second click while it write
   await settle();
   assert.deepEqual(h.log, ['acquire', 'window', 'save'], 'it restarted before the edits were written');
   letGo();
-  assert.deepEqual(await Promise.all(clicks), [null, null]);
+  assert.deepEqual(await Promise.all(clicks), [false, false]);
   assert.deepEqual(h.log, ['acquire', 'window', 'save', 'restart']);
 });
 
-await check('Relaunch with edits that cannot be written: says why, restarts nothing, and works once they can be', async () => {
+await check('Relaunch with edits that cannot be written: says so, restarts nothing, and works once they can be', async () => {
   const h = harness();
   await h.launcher.open();
   h.install();
-  h.cannotSave('conflict');
-  assert.equal(await h.launcher.relaunch(), 'conflict');
+  h.cannotSave(true);
+  assert.equal(await h.launcher.relaunch(), true);
   assert.deepEqual(h.log, ['acquire', 'window', 'save']);
-  h.cannotSave(null);
-  assert.equal(await h.launcher.relaunch(), null);
+  h.cannotSave(false);
+  assert.equal(await h.launcher.relaunch(), false);
   assert.deepEqual(h.log, ['acquire', 'window', 'save', 'save', 'restart']);
 });
 
@@ -275,7 +275,7 @@ await check('an install rolled back while Relaunch writes: nothing restarts, and
   await settle();
   h.rollBack();
   letGo();
-  assert.equal(await click, null);
+  assert.equal(await click, false);
   h.windows[0].close();
   await settle();
   assert.deepEqual(h.log, ['acquire', 'window', 'save', 'release started', 'release done']);
@@ -287,17 +287,17 @@ for (const [what, act, then] of [
   ['the window closed', (h: ReturnType<typeof harness>) => h.windows[0].close(), ['release started', 'release done']],
 ] as const) {
   await check(`${what} while Relaunch writes wins: nothing restarts, even with edits that could not be written`, async () => {
-    for (const held of [null, 'conflict'] as const) {
+    for (const cannot of [false, true]) {
       const h = harness();
       await h.launcher.open();
       h.install();
-      h.cannotSave(held);
+      h.cannotSave(cannot);
       const letGo = h.holdSave();
       const click = h.launcher.relaunch();
       await settle();
       act(h);
       letGo();
-      assert.equal(await click, null);
+      assert.equal(await click, false);
       await settle();
       assert.deepEqual(h.log, ['acquire', 'window', 'save', ...then]);
     }
@@ -307,7 +307,7 @@ for (const [what, act, then] of [
 await check('Relaunch with no window open does nothing', async () => {
   const h = harness();
   h.install();
-  assert.equal(await h.launcher.relaunch(), null);
+  assert.equal(await h.launcher.relaunch(), false);
   assert.deepEqual(h.log, []);
 });
 

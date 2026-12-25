@@ -331,13 +331,10 @@ for (const [cause, configText, spoil, settle] of [
       got.reasonGone = await until(async () => (await prompt(e))?.why === null, 3000);
     }
     if (cause === 'conflict' && got.prompt !== null) {
-      // The toolbar wrapped, and the button first on its second line: the reason is still whole on the screen.
-      await inPage(e, 'editor', "(document.querySelector('[data-relaunch]').parentElement.style.cssText = 'position: fixed; left: 25px; top: 90px', true)");
       await inPage(e, 'editor', "(document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true)");
       got.escaped = await until(async () => (await prompt(e))?.why === null, 3000);
-      await clickRelaunch(e);
+      await clickRelaunch(e); // back, for the notice's button to put away
       await until(async () => ((await prompt(e))?.why ?? null) !== null, 3000);
-      got.onScreen = await inPage(e, 'editor', "(() => { const b = document.querySelector('[data-relaunch-why]')?.getBoundingClientRect(); return b ? b.left >= 0 && b.right <= window.innerWidth : null; })()").catch(() => null);
     }
     await sleep(1000);
     got.untouched = await untouched(e);
@@ -444,16 +441,16 @@ if (wanted('click')) {
   });
 }
 if (wanted('held')) {
-  for (const [cause, why] of [['reformat', 'Not saved: allow reformatting first'], ['conflict', 'Not saved: config.json conflict'], ['failed save', 'Not saved: writing failed']]) {
-    check(`Relaunch held by a ${cause}: it says so and restarts nothing; settled, it relaunches with the edit written`, () => {
+  for (const cause of ['reformat', 'conflict', 'failed save']) {
+    check(`Relaunch held by a ${cause}: it says "Not saved", no more, and restarts nothing; settled, it relaunches with the edit written`, () => {
       const got = results.held[cause];
       assert.deepEqual({ shown: got.shown, edited: got.edited }, { shown: true, edited: true });
-      assert.equal(got.prompt?.why, why);
+      assert.equal(got.prompt?.why, 'Not saved');
       assert.equal(got.prompt?.text, 'Relaunch', 'the button went');
       assert.equal(got.untouched, true, 'it restarted');
       assert.equal(got.unwritten, true, 'the edit was written, so nothing was held');
       assert.equal(got.reasonGone, true, cause === 'failed save' ? 'a press elsewhere, and the reason stayed' : 'settled from the keyboard, the reason stayed');
-      if (cause === 'conflict') assert.deepEqual({ escaped: got.escaped, onScreen: got.onScreen }, { escaped: true, onScreen: true }, 'Esc, and the reason whole on the screen');
+      if (cause === 'conflict') assert.equal(got.escaped, true, 'Esc, and it stayed');
       assert.equal(got.exited, true, 'settled, it did not relaunch');
       assert.equal(got.label, `kept through a ${cause}`);
       assert.equal(got.restarted.staysUp, true);

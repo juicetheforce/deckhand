@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import logoUrl from '../../../assets/logo/deckhand-small.svg';
 import { NO_UPDATE_STATE, type UpdateState } from '../shared/updates.js';
-import { keepOnScreen, RelaunchPill, useInstalledOver } from './RelaunchPill.js';
+import { RelaunchPill, useInstalledOver } from './RelaunchPill.js';
+
+/**
+ * The panel hangs from the pill's right edge; where that would run off the window (the toolbar wrapped, the pill first on its
+ * second line), from its left. Given as its `ref`.
+ */
+function keepOnScreen(panel: HTMLElement | null): void {
+  if (panel && panel.getBoundingClientRect().left < 0) Object.assign(panel.style, { right: 'auto', left: '0' });
+}
 
 /**
  * The Update pill, left of the settings icon, and its panel (Claude Design's 18).

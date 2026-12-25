@@ -41,7 +41,7 @@ import { builtinTexture } from '../../../src/textures.js';
 import { oneAtATime } from './one-at-a-time.js';
 import { editorVersion, openInBrowser, openReleases } from './about.js';
 import { LATEST_RELEASE_URL, UpdateChecker } from './updates.js';
-import type { InstalledOver, RelaunchHeld } from '../shared/updates.js';
+import type { InstalledOver } from '../shared/updates.js';
 import { Launcher } from './launcher.js';
 import { createTray, deadTray, type LauncherTray } from './tray.js';
 import { Bookmarks, Preferences } from './preferences.js';
@@ -200,16 +200,14 @@ function lookForInstall(): void {
 }
 
 /**
- * Relaunch's save: write what is unsaved, then say what a quit would still
- * lose. Written first, because a save can fail, or meet another program's
- * write, only as it is tried.
+ * Relaunch's save: write what is unsaved, then say whether a quit would lose
+ * nothing. Written first, because a save can fail, or meet another program's
+ * write, only as it is tried. A conflict, a reformat not yet allowed and a
+ * failed save all leave the edits unsaved.
  */
-async function saveForRelaunch(): Promise<RelaunchHeld | null> {
+async function saveForRelaunch(): Promise<boolean> {
   await store?.flush().catch(() => undefined);
-  const state = store?.state();
-  if (state?.conflict) return 'conflict';
-  if (!state?.dirty) return null;
-  return state.reformatPending ? 'reformat' : 'save';
+  return !store?.state().dirty;
 }
 
 let window: BrowserWindow | null = null;
@@ -1000,7 +998,7 @@ function registerIpc(): void {
   ipcMain.handle('updateState', (event) => (fromOurWindow(event) || fromSettingsWindow(event) ? updates.state() : null));
   ipcMain.handle('installedOver', (event) => (fromOurWindow(event) || fromSettingsWindow(event) ? installedOver : null));
   ipcMain.handle('relaunch', async (event) => {
-    if (!fromOurWindow(event)) return null;
+    if (!fromOurWindow(event)) return false;
     const held = await launcher.relaunch();
     lookForInstall(); // rolled back since the prompt appeared: it goes
     return held;

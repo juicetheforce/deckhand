@@ -11,8 +11,6 @@
  * Electron by scripts/check-tray.mjs.
  */
 
-import type { RelaunchHeld } from '../shared/updates.js';
-
 /** What the launcher needs of a window. */
 export interface LauncherWindow {
   isDestroyed(): boolean;
@@ -51,8 +49,8 @@ export interface LauncherDeps {
   installChanged(): boolean;
   /** Start the editor again from what is on disk: quit and relaunch. */
   restart(): void;
-  /** Write unsaved edits now; resolves with why some could not be, or null when nothing is left unsaved. */
-  save(): Promise<RelaunchHeld | null>;
+  /** Write unsaved edits now; resolves with whether nothing is left unsaved. */
+  save(): Promise<boolean>;
   /** Whether a quit has begun, however it was asked for: not every one goes through quit() below (a signal, the session ending). */
   quitBegun(): boolean;
 }
@@ -106,20 +104,20 @@ export class Launcher {
    * back once asked for. While it writes the person may quit, or close the
    * window; either is what they asked for last, so nothing starts again. In
    * turn, like the rest, so a second click finds the first's restart under way
-   * and does nothing. Resolves with why it did not restart, if edits would have
-   * been lost.
+   * and does nothing. Resolves with whether it was held: edits it could not
+   * write, which a restart would lose.
    */
-  relaunch(): Promise<RelaunchHeld | null> {
+  relaunch(): Promise<boolean> {
     const stopped = () => this.quitting || this.deps.quitBegun() || this.window === null || this.window.isDestroyed();
     return this.inTurn(async () => {
-      if (stopped()) return null;
-      const held = await this.deps.save();
-      if (stopped()) return null;
-      if (held !== null) return held;
-      if (!this.deps.installChanged()) return null; // rolled back since the prompt
+      if (stopped()) return false;
+      const saved = await this.deps.save();
+      if (stopped()) return false;
+      if (!saved) return true;
+      if (!this.deps.installChanged()) return false; // rolled back since the prompt
       this.quitting = true;
       this.deps.restart();
-      return null;
+      return false;
     });
   }
 
