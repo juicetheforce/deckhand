@@ -266,7 +266,7 @@ is added, for every page made without a choice.
   lock is asked first. **A state that is missing or cannot be read counts as
   on**, the opposite of the lock's: better a key pressed in the dark than a lit
   deck that ignores its user. The kernel says on just before the screen is given
-  a picture, and a monitor waking up can take a second or more to show it: a
+  a picture, and a monitor waking up can take several seconds to show it: a
   touch in between presses its key, since nothing marks the moment it can be seen.
   A monitor turned off by its own button can still count as on, too.
 - **Discovery costs nothing at rest**: screens from `/sys/class/drm`,
