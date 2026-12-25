@@ -143,9 +143,14 @@ const daemonBack = async () => {
 };
 /** A click from the keyboard or an assistive tool: no pointer, so nothing to mistake for the click that brought the window forward. */
 const clickRelaunch = (e) => inPage(e, 'editor', "(setTimeout(() => document.querySelector('[data-relaunch]')?.click(), 0), true)").catch(() => false);
-/** A mouse click on it, as the page is given one: the press, then the click with its count. `before` runs in the page in the same moment. */
+/**
+ * A mouse click on it, as the page is given one: the press, then the click with its count. `before` runs in the page in the
+ * same moment. window.__tookFocus says whether the press would have moved the keyboard focus onto the button, as a press does
+ * unless its mousedown is prevented.
+ */
 const mouseRelaunch = (e, before = '') =>
-  inPage(e, 'editor', `(setTimeout(() => { const b = document.querySelector('[data-relaunch]'); ${before}; b?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); b?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); }, 0), true)`).catch(() => false);
+  inPage(e, 'editor', `(setTimeout(() => { const b = document.querySelector('[data-relaunch]'); ${before}; b?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); window.__tookFocus = b?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); b?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); }, 0), true)`).catch(() => false);
+const tookFocus = (e) => inPage(e, 'editor', 'window.__tookFocus').catch(() => null);
 const restartLines = (e) => e.lines.filter((line) => line.endsWith('; restarting')).length;
 const untouched = async (e) => e.exited === null && (await pids()).length === 1 && restartLines(e) === 0;
 
@@ -223,8 +228,11 @@ if (wanted('click')) {
     await sleep(800);
     return up;
   };
+  results.focusTaken = {};
   await accident('the press before the focus', inFocusForAWhile, () => mouseRelaunch(e, BLUR));
+  results.focusTaken['by the press before the focus'] = await tookFocus(e);
   await accident('the press just after the focus', inFocusForAWhile, () => mouseRelaunch(e, `${BLUR}; ${FOCUS}`));
+  results.focusTaken['by the press just after the focus'] = await tookFocus(e);
   await accident('the press as the button appears', async () => {
     const down = await hide();
     await page(FOCUS);
@@ -242,6 +250,7 @@ if (wanted('click')) {
   };
   if (e.exited === null) {
     results.counted['the window in focus for a while'] = (await inFocusForAWhile()) && (await counts(() => mouseRelaunch(e)));
+    results.focusTaken['by one of its own'] = await tookFocus(e);
     // The page hears of its focus in the moment the button appears: both follow from the click that brought the window forward.
     await hide();
     await page(BLUR);
@@ -279,10 +288,12 @@ if (wanted('click')) {
 
 // 3. Edits that cannot be written hold it, and it says which; settled, it relaunches with the edit written.
 const CHANGED_ELSEWHERE = JSON.stringify({ ...CONFIG, profiles: { default: { ...CONFIG.profiles.default, name: 'Changed elsewhere' } } }, null, 2) + '\n';
+/** A button of the notice on screen, pressed from the keyboard: a click with no pointer. */
+const pressInNotice = (e, text) => inPage(e, 'editor', `([...document.querySelectorAll('.notice button')].find((b) => b.textContent === ${JSON.stringify(text)}).click(), true)`);
 results.held = {};
 for (const [cause, configText, spoil, settle] of [
-  ['reformat', JSON.stringify(CONFIG) + '\n', () => sleep(800), (e) => inPage(e, 'editor', 'window.deckhand.acknowledgeReformat()')],
-  ['conflict', CONFIG_TEXT, () => fs.writeFile(configPath, CHANGED_ELSEWHERE).then(() => sleep(800)), (e) => inPage(e, 'editor', "window.deckhand.resolveConflict('mine')")],
+  ['reformat', JSON.stringify(CONFIG) + '\n', () => sleep(800), (e) => pressInNotice(e, 'Allow reformatting')],
+  ['conflict', CONFIG_TEXT, () => fs.writeFile(configPath, CHANGED_ELSEWHERE).then(() => sleep(800)), (e) => pressInNotice(e, 'Keep my edits')],
   ['failed save', CONFIG_TEXT, () => fs.chmod(configDir, 0o555), () => fs.chmod(configDir, 0o755)],
 ]) {
   if (!wanted('held')) break;
@@ -298,10 +309,20 @@ for (const [cause, configText, spoil, settle] of [
     await clickRelaunch(e);
     await until(async () => ((await prompt(e))?.why ?? null) !== null, 3000);
     got.prompt = await prompt(e);
+    if (cause === 'conflict') {
+      // The toolbar wrapped, and the button first on its second line: the reason is still whole on the screen.
+      await inPage(e, 'editor', "(document.querySelector('[data-relaunch]').parentElement.style.cssText = 'position: fixed; left: 25px; top: 90px', true)");
+      await inPage(e, 'editor', "(document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true)");
+      got.escaped = await until(async () => (await prompt(e))?.why === null, 3000);
+      await clickRelaunch(e);
+      await until(async () => ((await prompt(e))?.why ?? null) !== null, 3000);
+      got.onScreen = await inPage(e, 'editor', "(() => { const b = document.querySelector('[data-relaunch-why]')?.getBoundingClientRect(); return b ? b.left >= 0 && b.right <= window.innerWidth : null; })()").catch(() => null);
+    }
     await sleep(1000);
     got.untouched = await untouched(e);
     got.unwritten = (await labelOnDisk()) !== label;
     await settle(e).catch(() => undefined); // no page to answer, if it restarted: the verdict says so by name
+    if (cause !== 'failed save') got.reasonGone = await until(async () => (await prompt(e))?.why === null, 3000);
     if (got.untouched) {
       await clickRelaunch(e);
       got.exited = await until(() => e.exited !== null, 10_000);
@@ -377,6 +398,8 @@ if (wanted('click')) {
       'the press as the button appears': true,
       'the first, in a window the page thinks has no focus': true,
     }));
+  check('a press that does not count leaves the keyboard focus where it was, so a Space later is not a click on it; one that counts takes it, as any press', () =>
+    assert.deepEqual(results.focusTaken, { 'by the press before the focus': false, 'by the press just after the focus': false, 'by one of its own': true }));
   check('a click of its own counts, however the page came to hear of its focus, and one from the keyboard always', () => {
     assert.deepEqual(results.counted, {
       'the window in focus for a while': true,
@@ -403,6 +426,8 @@ if (wanted('held')) {
       assert.equal(got.prompt?.text, 'Relaunch', 'the button went');
       assert.equal(got.untouched, true, 'it restarted');
       assert.equal(got.unwritten, true, 'the edit was written, so nothing was held');
+      if (cause !== 'failed save') assert.equal(got.reasonGone, true, 'settled from the keyboard, the reason stayed');
+      if (cause === 'conflict') assert.deepEqual({ escaped: got.escaped, onScreen: got.onScreen }, { escaped: true, onScreen: true }, 'Esc, and the reason whole on the screen');
       assert.equal(got.exited, true, 'settled, it did not relaunch');
       assert.equal(got.label, `kept through a ${cause}`);
       assert.equal(got.restarted.staysUp, true);

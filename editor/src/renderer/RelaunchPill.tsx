@@ -43,6 +43,11 @@ let focusedAt: number | null = document.hasFocus() ? performance.now() : null;
 window.addEventListener('focus', (e) => (focusedAt = e.timeStamp));
 window.addEventListener('blur', () => (focusedAt = null));
 
+/** The reason hangs from the button's right edge, as the Update panel does; where that would run off the window — the toolbar wrapped, the button first on its second line — from its left. */
+function keepOnScreen(reason: HTMLElement | null): void {
+  if (reason && reason.getBoundingClientRect().left < 0) Object.assign(reason.style, { right: 'auto', left: '0' });
+}
+
 /**
  * Relaunch, in the Update pill's place and look, once another version is
  * installed over the running editor. A button of its own, never the pill
@@ -54,7 +59,8 @@ window.addEventListener('blur', () => (focusedAt = null));
  * touch press counts only if the window had focus, and the button had been
  * there, for a moment before it: timestamps compared, no timer. At most one is
  * lost to a focus the page never heard of. The keyboard's click has no pointer
- * (`detail` 0) and always counts.
+ * (`detail` 0) and always counts, so a press that does not must not leave the
+ * keyboard focus on the button either: the next Space would relaunch.
  */
 export function RelaunchPill({ version }: { version: string | null }) {
   const [why, setWhy] = useState<RelaunchHeld | null>(null);
@@ -62,16 +68,18 @@ export function RelaunchPill({ version }: { version: string | null }) {
   const shownAt = useRef(performance.now());
   const meant = useRef(false);
 
-  // A click anywhere else, or Esc, puts the reason away.
+  // A press anywhere else puts the reason away — one from the keyboard too, a click with no pointer: it may be on the notice's button that settles it. So does Esc.
   useEffect(() => {
     if (why === null) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setWhy(null);
-    const onPointer = (e: PointerEvent) => !holder.current?.contains(e.target as Node) && setWhy(null);
+    const onPress = (e: Event) => !holder.current?.contains(e.target as Node) && setWhy(null);
     document.addEventListener('keydown', onKey);
-    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('pointerdown', onPress);
+    document.addEventListener('click', onPress);
     return () => {
       document.removeEventListener('keydown', onKey);
-      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('pointerdown', onPress);
+      document.removeEventListener('click', onPress);
     };
   }, [why]);
 
@@ -85,6 +93,9 @@ export function RelaunchPill({ version }: { version: string | null }) {
           meant.current = focusedAt !== null && e.timeStamp - Math.max(focusedAt, shownAt.current) >= SETTLE_MS;
           focusedAt ??= e.timeStamp; // This press gives the window its focus, whether or not the page is told.
         }}
+        onMouseDown={(e) => {
+          if (!meant.current) e.preventDefault(); // The keyboard focus stays where it was.
+        }}
         onClick={(e) => {
           if (e.detail > 0 && !meant.current) return;
           void window.deckhand.relaunch().then(setWhy);
@@ -94,7 +105,7 @@ export function RelaunchPill({ version }: { version: string | null }) {
         Relaunch
       </button>
       {why && (
-        <span className="relaunch-why" role="alert" data-relaunch-why>
+        <span key={why} className="relaunch-why" role="alert" data-relaunch-why ref={keepOnScreen}>
           {WHY[why]}
         </span>
       )}
