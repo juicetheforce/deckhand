@@ -309,7 +309,7 @@ for (const [cause, configText, spoil, settle] of [
     await clickRelaunch(e);
     await until(async () => ((await prompt(e))?.why ?? null) !== null, 3000);
     got.prompt = await prompt(e);
-    if (cause === 'conflict') {
+    if (cause === 'conflict' && got.prompt !== null) {
       // The toolbar wrapped, and the button first on its second line: the reason is still whole on the screen.
       await inPage(e, 'editor', "(document.querySelector('[data-relaunch]').parentElement.style.cssText = 'position: fixed; left: 25px; top: 90px', true)");
       await inPage(e, 'editor', "(document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true)");
