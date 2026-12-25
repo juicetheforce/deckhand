@@ -475,6 +475,9 @@ await settle('dark', async () => {
   await sysfs.power('DP-4', 'On');
   // KWin takes the window away for a moment as it wakes a screen, too: no reason of its own to refuse.
   check('on, its window not back yet: it works, as before', (await tap(40)) === 'k1 down,k1 up', inputs.join());
+  await sysfs.power('DP-4', null);
+  check('…and with no power state to read, too', (await tap(41)) === 'k1 down,k1 up', inputs.join());
+  await sysfs.power('DP-4', 'On');
   process.kill(helper, 'SIGHUP');
   await until(() => said.some((l) => /its output is back/.test(l)));
   check('…and turned on again: it works', (await tap(34)) === 'k1 down,k1 up', inputs.join());

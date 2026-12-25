@@ -423,6 +423,8 @@ await settle('the session', async () => {
     onActionNeeded: (f) => notified.push(f),
   });
   await session.start();
+  // Every write landed, its pactl gone. Until then the stand-in may be about to save, over what a check writes into its state file.
+  const landed = () => until(() => session.writes.size === 0);
   check('touch ready', await until(() => device.touchState() === 'ready'), device.touchState());
   check('the cache has the devices\' volumes: the headset at 40%', await until(() => audio.cachedVolume({ node: HEADSET }) === 40), String(audio.cachedVolume({ node: HEADSET })));
 
@@ -488,7 +490,8 @@ await settle('the session', async () => {
   await helperSays(move(16, 's1', 30, 120 - travel * 0.1));
   check('a drag begun with the screen on goes on with it off: 30% to 40%', await until(async () => (await sets()).slice(darkFrom).at(-1) === `set-sink-volume ${HEADSET} 40%`), (await sets()).slice(darkFrom).join(' | '));
   await helperSays(move(16, 's1', 30, 120), up(16));
-  await until(() => audio.cachedVolume({ node: HEADSET }) === 30);
+  await until(async () => (await sets()).at(-1) === `set-sink-volume ${HEADSET} 30%`);
+  await landed();
   check('…and asks about it no more than that once', powerReads === 1, String(powerReads));
   await sysfs.power('DP-4', null);
 
@@ -507,6 +510,7 @@ await settle('the session', async () => {
     const a = ((i * 10) * Math.PI) / 180;
     turn.push(move(7, 'd1', 60 + 50 * Math.sin(a), 60 - 50 * Math.cos(a)));
   }
+  await landed();
   const was = JSON.parse(await fs.readFile(PACTL_STATE, 'utf8'));
   await fs.writeFile(PACTL_STATE, JSON.stringify({ ...was, volumes: { ...was.volumes, [MIC]: 20 } }));
   await until(() => audio.cachedVolume({ node: MIC, input: true }) === 20);
@@ -516,6 +520,7 @@ await settle('the session', async () => {
   check(`a dial turned a quarter clockwise: the mic from ${micWas}% to ${want}%`, await until(async () => (await sets('set-source-volume')).at(-1) === `set-source-volume ${MIC} ${want}%`), (await sets('set-source-volume')).join(' | '));
 
   // Outside Deckhand: the desktop's volume control sets the headset to 15%.
+  await landed();
   const state = JSON.parse(await fs.readFile(PACTL_STATE, 'utf8'));
   await fs.writeFile(PACTL_STATE, JSON.stringify({ ...state, volumes: { ...state.volumes, [HEADSET]: 15 } }));
   check('a change made outside Deckhand moves the fill: pactl subscribe\'s event, the cache, the face', await until(async () => Math.abs((await levelOf('s1')) - 0.15) < 0.02, 4000), String(await levelOf('s1')));
