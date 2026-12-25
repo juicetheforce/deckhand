@@ -260,6 +260,19 @@ await sleep(100);
 r.pillClickedAgain = (await inPage(editor, 'editor', pillView)).panelTitle;
 await inPage(editor, 'editor', clickIn('[data-update-pill]'));
 await sleep(100);
+// The pill's own path: the line copied from the open panel, v9.9.0 installed in a terminal, and back to the editor.
+const relaunchView = "({ relaunch: document.querySelector('[data-relaunch]')?.textContent ?? null, before: document.querySelector('.toolbar-settings')?.previousElementSibling?.contains(document.querySelector('[data-relaunch]') ?? document) ?? false, same: window.__pill === document.querySelector('[data-relaunch]'), pill: document.querySelector('[data-update-pill]') !== null, panel: document.querySelector('[data-update-panel]') !== null })";
+await inPage(editor, 'editor', "(window.__pill = document.querySelector('[data-update-pill]'), true)");
+await fs.writeFile(versionFile, 'v9.9.0\n');
+editor.send('focus-editor');
+await until(async () => (await inPage(editor, 'editor', relaunchView)).relaunch !== null, 3000);
+r.installedOver = { ...(await inPage(editor, 'editor', relaunchView)), about: (await inPage(editor, 'settings', updateView)).available };
+await fs.writeFile(versionFile, 'v9.8.7-check\n'); // and rolled back
+editor.send('focus-editor');
+await until(async () => (await inPage(editor, 'editor', relaunchView)).relaunch === null, 3000);
+r.rolledBack = { ...(await inPage(editor, 'editor', relaunchView)), about: (await inPage(editor, 'settings', updateView)).available };
+if (!r.rolledBack.panel) await inPage(editor, 'editor', clickIn('[data-update-pill]'));
+await sleep(100);
 await inPage(editor, 'editor', clickIn('[data-update-later]'));
 r.notNowStored = await until(async () => (await prefs()).dismissedUpdate === 'v9.9.0');
 await sleep(100);
@@ -616,7 +629,7 @@ check('the panel: the version, what you have, three lines of What\'s new in plai
   assert.deepEqual(r.pillOpen.lines, ['First line', 'Second line', 'Third line']);
   assert.equal(r.pillOpen.command, `$${UPDATE_LINE}`);
   assert.equal(r.pillOpen.copy, 'Copy');
-  assert.equal(r.pillOpen.hint, 'Deckhand restarts itself when it’s done.');
+  assert.equal(r.pillOpen.hint, 'When it’s done, relaunch here.');
   assert.equal(r.pillOpen.onTop, true, 'the panel is whole, inside the window, and on top');
 });
 check('Copy: copies the line, says Copied, and is back after 2 s; nothing runs', () => {
@@ -630,6 +643,12 @@ check('Esc, a click outside and the pill again each close it, and the pill stays
   assert.equal(r.pillEscaped.pill, 'Update');
   assert.equal(r.pillClickedOutside, null);
   assert.equal(r.pillClickedAgain, null);
+});
+check('the update installed while its panel is open: Relaunch, a button of its own, in the pill\'s place, the panel closed, About\'s row gone', () => {
+  assert.deepEqual(r.installedOver, { relaunch: 'Relaunch', before: true, same: false, pill: false, panel: false, about: false });
+});
+check('and rolled back: the pill again, its panel closed, About\'s row back', () => {
+  assert.deepEqual({ relaunch: r.rolledBack.relaunch, pill: r.rolledBack.pill, panel: r.rolledBack.panel, about: r.rolledBack.about }, { relaunch: null, pill: true, panel: false, about: true });
 });
 check('Not now: no pill, stored for that version, and About still says', () => {
   assert.equal(r.notNowStored, true);

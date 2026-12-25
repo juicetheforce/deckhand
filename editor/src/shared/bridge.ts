@@ -12,7 +12,7 @@ import type { AppSettings, DeckOption } from './settings.js';
 import type { SleepSettingsPatch } from './edits.js';
 import type { Defaults } from '../../../src/types.js';
 import type { ImageRefusal } from '../../../src/image-limits.js';
-import type { UpdateState } from './updates.js';
+import type { InstalledOver, RelaunchHeld, UpdateState } from './updates.js';
 import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, PlaceNewReply, ScreensReply, StatusResult, TouchState, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
 import type { ActionDef, ButtonDef, Config, PanelDef, TemplateDef } from '../../../src/types.js';
 import type { ScreenSize } from '../../../src/panel-presets.js';
@@ -349,6 +349,10 @@ export interface DeckhandBridge {
   openReleases(): Promise<{ ok: true } | { ok: false; error: string }>;
   /** Whether a newer release exists, as the last check found (shared/updates.ts). Either window; null from anywhere else. */
   updateState(): Promise<UpdateState | null>;
+  /** Whether another version was installed over the running editor, as last looked (main.ts lookForInstall). Either window; null from anywhere else. */
+  installedOver(): Promise<InstalledOver>;
+  /** Save, then restart the editor into the installed version. Resolves with why it did not, if edits could not be saved. The editor's window only. */
+  relaunch(): Promise<RelaunchHeld | null>;
   /** Turn "Check for updates" on (asks now) or off; resolves with the state as it now is. Settings window only. */
   setUpdateCheck(on: boolean): Promise<UpdateState>;
   /** Open the newer release's page, as the check found it. Settings window only; the URL never comes from the page. */
@@ -489,6 +493,8 @@ export interface DeckhandBridge {
   onAppSettings(callback: (settings: AppSettings) => void): () => void;
   /** Each change of the update check's state (settings window). */
   onUpdateState(callback: (state: UpdateState) => void): () => void;
+  /** Each change of installedOver (both windows). */
+  onInstalledOver(callback: (state: InstalledOver) => void): () => void;
 
   /**
    * The window's own title bar: both windows are frameless, so

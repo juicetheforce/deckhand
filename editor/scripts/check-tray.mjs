@@ -14,7 +14,7 @@
 // an install — a VERSION file of the check's own changing under an editor in
 // the tray — restarts it, a new process that only the pid file can show, while
 // an editor whose window is open across one is never restarted, Settings
-// opened however it may be.
+// opened however it may be. Its Relaunch prompt is check-relaunch.mjs's.
 //
 // Usage: npm run check:tray   (builds first)
 

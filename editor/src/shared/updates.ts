@@ -31,6 +31,17 @@ export interface UpdateState {
   hidden: boolean;
 }
 
+/**
+ * What an editor whose window was open across an install shows in the Update
+ * pill's place: the version now installed (null for a rebuilt checkout, which
+ * has none). Null: the installed one is the one running. Separate from the
+ * update check, which may be off and knows nothing of a developer install.
+ */
+export type InstalledOver = { version: string | null } | null;
+
+/** Why Relaunch did not: the edits a restart would lose. */
+export type RelaunchHeld = 'conflict' | 'reformat' | 'save';
+
 export const NO_UPDATE_STATE: UpdateState = { enabled: true, status: 'idle', latest: null, url: null, whatsNew: [], updateLine: null, installed: null, hidden: false };
 
 /** How many lines of What's new the panel shows. */

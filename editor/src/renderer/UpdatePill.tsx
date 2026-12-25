@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import logoUrl from '../../../assets/logo/deckhand-small.svg';
 import { NO_UPDATE_STATE, type UpdateState } from '../shared/updates.js';
+import { RelaunchPill, useInstalledOver } from './RelaunchPill.js';
 
 /**
  * The Update pill, left of the settings icon, and its panel (Claude Design's 18).
  * Shown only when a newer release exists and "Not now" has not been pressed for it.
  * Nothing runs from here, and Deckhand never downloads or installs by itself: the
- * panel shows the release's own update line to copy.
+ * panel shows the release's own update line to copy. Once another version is
+ * installed over this editor, Relaunch stands here instead.
  */
 export function UpdatePill() {
   const [update, setUpdate] = useState<UpdateState>(NO_UPDATE_STATE);
@@ -14,6 +16,12 @@ export function UpdatePill() {
   const [copied, setCopied] = useState(false);
   const holder = useRef<HTMLDivElement>(null);
   const pill = useRef<HTMLButtonElement>(null);
+  const installedOver = useInstalledOver();
+
+  // The panel goes with the pill, and does not come back with it.
+  useEffect(() => {
+    if (installedOver) setOpen(false);
+  }, [installedOver]);
 
   useEffect(() => {
     void window.deckhand.updateState().then((s) => s && setUpdate(s));
@@ -45,6 +53,7 @@ export function UpdatePill() {
     return () => clearTimeout(back);
   }, [copied]);
 
+  if (installedOver) return <RelaunchPill version={installedOver.version} />;
   if (update.status !== 'available' || update.hidden || update.latest === null) return null;
   const version = update.latest;
   return (
@@ -112,7 +121,7 @@ export function UpdatePill() {
                   {copied ? 'Copied' : 'Copy'}
                 </button>
               </div>
-              <span className="update-panel-hint">Deckhand restarts itself when it’s done.</span>
+              <span className="update-panel-hint">When it’s done, relaunch here.</span>
             </div>
           )}
           <div className="update-panel-foot">
