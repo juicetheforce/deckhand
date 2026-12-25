@@ -36,7 +36,9 @@ const SETTLE_MS = 500;
  * changing under the pointer — but that alone is not enough: the click that
  * brings the window forward can land on it, already there while the window was
  * behind the terminal, or put there by that same click's focus before the press
- * arrives. So a mouse or touch press counts only if the window had focus, and
+ * arrives. On GNOME 50.1 the two came within 1 to 2 ms, in either order
+ * (measured, a real pointer), and a button already there got the whole click.
+ * So a mouse or touch press counts only if the window had focus, and
  * the button had been there, for a moment before it: a timestamp compared, no
  * timer. The keyboard's click has no pointer (`detail` 0) and always counts.
  */
