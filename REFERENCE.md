@@ -434,7 +434,7 @@ while the deck's own screen is off, blanked by the desktop or turned off in its
 display settings: a touch there is nothing until it lifts, and doesn't wake the
 screen; `status` still says `ready`, and the log says once that touches are being
 ignored. A touch just after the screen comes back, before the monitor shows its
-picture, presses the key under it, and some monitors take several seconds. So can one on a monitor turned off by its own
+picture (some take several seconds), presses the key under it. So can one on a monitor turned off by its own
 button, which the computer may still count as on. NVIDIA's driver tells the kernel its screens are
 off from 580.82 (535.274 and 570.190 in those two series); before that, a touch on a
 dark one presses its key.
