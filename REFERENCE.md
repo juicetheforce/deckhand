@@ -1477,11 +1477,12 @@ across an update: then **Relaunch** stands where the Update pill does, and
 clicking it saves your edits and restarts the editor into the new version; the
 decks keep running. If another window was in front, the first click only
 brings the editor forward: click again. If something cannot be saved, it does
-not restart and says why. Closing the window and opening it again restarts it
-too, but drops edits that could not be saved. An editor from before v0.14.0
-has no Relaunch: close it and open it again. The version can be selected and
-copied into an issue. **Releases on GitHub** there opens the releases page,
-where every release and its installer are listed. Each time the editor opens
+not restart and says **Not saved**; the notice in the window says why. Closing
+the window and opening it again restarts it too, but drops edits that could not
+be saved. An editor from before v0.14.0 has no Relaunch: close it and open it
+again. The version can be selected and copied into an issue. **Releases on
+GitHub** there opens the releases page, where every release and its installer
+are listed. Each time the editor opens
 it asks GitHub whether a newer release is out. If so, an **Update** pill
 appears left of the settings icon: its panel shows the start of the release's
 notes and its install line to copy, and **Not now** hides the pill until a
