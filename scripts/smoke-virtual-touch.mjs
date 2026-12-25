@@ -470,8 +470,8 @@ await settle('dark', async () => {
   // Turned off in the display settings, still plugged in: the desktop takes the panel's window away, and the helper waits.
   const helper = (await frames()).filter((f) => f.type === 'start' && f.output === 'DP-4').at(-1).pid;
   process.kill(helper, 'SIGUSR2');
-  await until(() => said.some((l) => /its output went away, the screen still plugged in/.test(l)));
-  check('turned off in the display settings: a touch does nothing', (await tap(33)) === '' && session.currentPage() === 'main', inputs.join());
+  const gone = await until(() => said.some((l) => /its output went away, the screen still plugged in/.test(l)));
+  check('turned off in the display settings: a touch does nothing', gone && (await tap(33)) === '' && session.currentPage() === 'main', `${gone} ${inputs}`);
   await sysfs.power('DP-4', 'On');
   // KWin takes the window away for a moment as it wakes a screen, too: no reason of its own to refuse.
   check('on, its window not back yet: it works, as before', (await tap(40)) === 'k1 down,k1 up', inputs.join());
@@ -479,8 +479,8 @@ await settle('dark', async () => {
   check('…and with no power state to read, too', (await tap(41)) === 'k1 down,k1 up', inputs.join());
   await sysfs.power('DP-4', 'On');
   process.kill(helper, 'SIGHUP');
-  await until(() => said.some((l) => /its output is back/.test(l)));
-  check('…and turned on again: it works', (await tap(34)) === 'k1 down,k1 up', inputs.join());
+  const back = await until(() => said.some((l) => /its output is back/.test(l)));
+  check('…and turned on again: it works', back && (await tap(34)) === 'k1 down,k1 up', `${back} ${inputs}`);
 
   // The lock comes first: what it refuses, it refuses with the screen on or off, and says so.
   await sysfs.power('DP-4', 'Off');
