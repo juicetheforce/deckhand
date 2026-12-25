@@ -25,7 +25,8 @@ import * as sessionLock from './services/session-lock.js';
  * It can see it: the kernel also presents some decks, the Original V2 among
  * them, as a keyboard with one key that types nothing, and GNOME counts that
  * key as activity (KDE Plasma's KWin is written to as well; not yet tried),
- * which ends the idle. The deadline is cancelled when the desktop reports
+ * which ends the idle. Where the desktop does not say when it is idle, as GNOME
+ * does not, there is no such deadline. It is cancelled when the desktop reports
  * resumed, restarted by another deck press, and overridden by a lock.
  */
 

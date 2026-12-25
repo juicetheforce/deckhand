@@ -13,8 +13,8 @@
  *   key does without pressing it; asleep it is a dark shape with nothing drawn
  *   on it; a locked session refuses clicks and lets go of what was held;
  * - its monitor off: a click, the wheel, a right-click and Turn off already shown
- *   do nothing, and wake nothing; another monitor's power never counts, and after a
- *   move it is the new one's that does;
+ *   do nothing, and wake no deck asleep; another monitor's power never counts, and
+ *   after a move it is the new one's that does;
  * - the wheel over a slider or dial: its own step a notch, 5 unless set, held to
  *   the range; not on a key, nor while it is dragged, locked or asleep; and a
  *   drag never goes by the step;
@@ -783,7 +783,7 @@ console.log('a right-click');
   await sysfs.power('Virtual-0', 'Off');
   const stillShown = device.offer !== null;
   await click({ x: middle.x + 20, y: middle.y + 20 });
-  check('its screen dark with it shown: a click on it does nothing', stillShown && !power.isOff(KEY), [stillShown, power.isOff(KEY)]);
+  check('its screen dark with it shown: a click on it does nothing, and leaves it there', stillShown && device.offer !== null && !power.isOff(KEY), [stillShown, device.offer !== null, power.isOff(KEY)]);
   await sysfs.power('Virtual-0', null);
   at = (await frames()).length;
   await menu(middle);
@@ -794,6 +794,18 @@ console.log('a right-click');
   check('every one that is on turned off at once: none is', power.allOff().length === 0);
   power.setPower(KEY, true);
   check('…and one, once it is back on', power.allOff().join() === KEY);
+  power.setPower(KEY, true);
+  await session.close();
+  await attach();
+  await sleep(300);
+  at = (await frames()).length;
+  await menu(middle);
+  await shownAt(at);
+  await says('Virtual-0', { ev: 'touch', contact: 9001, edge: 'down', x: middle.x + 20, y: middle.y + 20 });
+  await sysfs.power('Virtual-0', 'Off');
+  await says('Virtual-0', { ev: 'touch', contact: 9001, edge: 'up' });
+  check('pressed with its screen on, let go in the dark: the deck is off all the same', power.isOff(KEY));
+  await sysfs.power('Virtual-0', null);
   power.setPower(KEY, true);
   await session.close();
   await attach();

@@ -361,10 +361,13 @@ const config = validateConfig({
   },
 });
 const logind = await startFakeLogind(busAddress);
-// How often the driver asks the kernel whether a screen is off: it reads through this same module.
+// How often the driver asks the kernel whether a screen is off: it reads through this same module. And how often it
+// reads what waits while the kernel is asking a screen what it is, as listScreens() does: never for a touch.
 let powerReads = 0;
+let waitingReads = 0;
 nodeFs.readFileSync = (file, ...rest) => {
   if (String(file).endsWith('/dpms')) powerReads++;
+  if (/\/(edid|modes)$/.test(String(file))) waitingReads++;
   return readFileSync(file, ...rest);
 };
 const driver = createVirtualDriver(() => config);
@@ -433,10 +436,12 @@ await settle('the session', async () => {
 
   // Begun while the screen is off, and still going when it is back on.
   await sysfs.power('DP-4', 'Off');
+  powerReads = 0;
   await helperSays(down(15, 's1'), move(15, 's1', 30, 60));
   await sysfs.power('DP-4', 'On');
   await helperSays(move(15, 's1', 30, 20), up(15));
   check('a drag begun with the screen off moves nothing, and is never followed, even once it is on', !(await frames()).some((f) => f.type === 'M' && f.contact === 15) && (await sets()).length === before, String((await sets()).length - before));
+  check('…and it asked about the screen once, as it began', powerReads === 1, String(powerReads));
   await sysfs.power('DP-4', null);
 
   const art = await valueArt({ ...base, kind: 'slider', width: 60, height: 240 });
@@ -467,20 +472,24 @@ await settle('the session', async () => {
   const burst = [];
   for (let i = 1; i <= 60; i++) burst.push(move(4, 's1', 30, 120 + (travel * 0.6) * (i / 60)));
   powerReads = 0;
+  waitingReads = 0;
   await helperSays(down(4, 's1'), ...burst, up(4));
   await until(async () => audio.cachedVolume({ node: HEADSET }) === 30, 4000);
   check('a touch asks once whether the screen is off, as it goes down, however far it moves', powerReads === 1, String(powerReads));
+  check('…and reads nothing that can wait on the kernel', waitingReads === 0, String(waitingReads));
   const burstSets = (await sets()).slice(burstFrom);
   check('a burst of 60 moves is a handful of pactl calls, never one each: one in flight, the newest waiting', burstSets.length < 12 && burstSets.at(-1) === `set-sink-volume ${HEADSET} 30%`, `${burstSets.length}: ${burstSets.join(' | ')}`);
 
   // The screen going off under a finger ends nothing: only a touch going down is asked about it.
   const darkFrom = (await sets()).length;
+  powerReads = 0;
   await helperSays(down(16, 's1'));
   await sysfs.power('DP-4', 'Off');
   await helperSays(move(16, 's1', 30, 120 - travel * 0.1));
   check('a drag begun with the screen on goes on with it off: 30% to 40%', await until(async () => (await sets()).slice(darkFrom).at(-1) === `set-sink-volume ${HEADSET} 40%`), (await sets()).slice(darkFrom).join(' | '));
   await helperSays(move(16, 's1', 30, 120), up(16));
   await until(() => audio.cachedVolume({ node: HEADSET }) === 30);
+  check('…and asks about it no more than that once', powerReads === 1, String(powerReads));
   await sysfs.power('DP-4', null);
 
   // Jump to touch, horizontal: the level goes to the finger at once.

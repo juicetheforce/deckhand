@@ -61,9 +61,9 @@ import { brightnessFrame, canvasFrame, clearFrame, followFrame, groundFrame, ima
  * **No touch runs an action unless the session is unlocked and active**
  * (services/session-lock.ts, failing closed); when that stops being so,
  * every touch in progress is let go, and the session lets go of every key.
- * **Nor while the deck's own screen is off** (refusal()), asked only as a touch
- * goes down: one already down lifts as usual, and a power state that cannot be
- * read counts as on.
+ * **Nor while the deck's own screen is off** (refusal()), asked as each touch,
+ * click, turn of the wheel or right-click begins and never otherwise: one already
+ * down lifts as usual, and a power state that cannot be read counts as on.
  */
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -282,7 +282,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
       if (state === 'open') {
         this.refusalSaid = null;
         // "Touches work" only when they do: the touchscreen open, not just the session. Its screen is asked about only
-        // as a touch goes down, so the line says that much itself.
+        // when it is touched, so the line says that much itself.
         console.log(
           this.touch === 'ready'
             ? `[virtual] ${this.id}: the session is unlocked; ${this.placed ? 'clicks' : 'touches'} work while its screen is on`
@@ -452,10 +452,10 @@ class PanelDevice implements DeckDevice, PreviewDevice {
   }
 
   /**
-   * Why nothing done on the deck counts now, if anything. The session first:
+   * Why nothing begun on the deck now counts, if anything. The session first:
    * what the lock refuses is the lock's, dark or not. Then its own screen
    * being off, asked of the kernel at that moment: a key nobody can see is
-   * not pressed, and a dark screen is not woken.
+   * not pressed, and nothing here wakes the screen.
    */
   private refusal(): string | null {
     const lock = sessionLock.lockState();

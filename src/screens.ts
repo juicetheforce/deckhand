@@ -8,8 +8,8 @@ import path from 'node:path';
  *
  * Read from /sys/class/drm, which needs no root: each connector's `status`
  * and `edid`. Nothing is kept: a scan reads them again, and costs a handful
- * of small reads. Whether a screen is off is read apart, as a touch goes down
- * (isScreenOff).
+ * of small reads. Whether a screen is off is read apart, when the deck on it is
+ * touched (isScreenOff).
  *
  * **The key is `<maker>-<product>`, plus the EDID's text serial when it has
  * one** — `HPN-3469-CNK8231CGN`, `CRX-ed00-062626215656`, and a panel with no
@@ -156,8 +156,8 @@ export function findScreen(screens: Screen[], key: string, connector: string | u
 /**
  * Whether the screen on a connector is off: blanked by the desktop, or turned
  * off in its display settings and still plugged in. The kernel's own word for
- * it (`dpms`), so the same on every desktop. Read when asked — as a touch
- * goes down — and never kept: the kernel tells nobody when it changes, and
+ * it (`dpms`), so the same on every desktop. Read when the deck on it is
+ * touched, and never kept: the kernel tells nobody when it changes, and
  * nothing here watches for it. Not part of listScreens(): the `edid` and
  * `modes` it reads wait while the kernel is asking a screen what it is, and
  * `dpms` never waits.
@@ -166,8 +166,11 @@ export function findScreen(screens: Screen[], key: string, connector: string | u
  * read or is not one of the kernel's words says nothing, and the screen is
  * taken to be on, as it was before this was asked.
  *
- * It says "On" from just before the screen is given a picture. A monitor waking
- * up shows it a second or more later, and nothing marks that moment.
+ * **"On" is not a picture that can be seen.** The kernel says it from just
+ * before the screen is given one, and a monitor waking up can take a second or
+ * more to show it, which nothing marks. A monitor turned off by its own button
+ * stays "On", and so does every dark one to NVIDIA's driver before 580.82
+ * (535.274 and 570.190 in those two series). A touch then presses its key.
  */
 export function isScreenOff(connector: string, drmDir = DRM_DIR): boolean {
   try {
