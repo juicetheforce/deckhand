@@ -301,7 +301,7 @@ for (const [cause, configText, spoil, settle] of [
     await sleep(1000);
     got.untouched = await untouched(e);
     got.unwritten = (await labelOnDisk()) !== label;
-    await settle(e);
+    await settle(e).catch(() => undefined); // no page to answer, if it restarted: the verdict says so by name
     if (got.untouched) {
       await clickRelaunch(e);
       got.exited = await until(() => e.exited !== null, 10_000);

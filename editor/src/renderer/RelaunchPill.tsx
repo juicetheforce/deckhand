@@ -35,8 +35,9 @@ const SETTLE_MS = 500;
  * far as the page knows. Followed from the page's start, never by the button:
  * main shows the button on the same activation that gives the page its focus,
  * so the two come in either order, and a button that began to listen as it was
- * drawn missed the focus now and then (2 times in 47, a real pointer on GNOME
- * 50.1), and then ignored every click until the window was left and come back to.
+ * drawn missed the focus now and then, and then ignored every click until the
+ * window was left and come back to (a real pointer: 4 times in 48 on KWin
+ * 6.6.7, 2 in 47 on GNOME 50.1).
  */
 let focusedAt: number | null = document.hasFocus() ? performance.now() : null;
 window.addEventListener('focus', (e) => (focusedAt = e.timeStamp));
@@ -48,8 +49,8 @@ window.addEventListener('blur', () => (focusedAt = null));
  * changing under the pointer — but that alone is not enough: the click that
  * brings the window forward can land on it, already there while the window was
  * behind the terminal, or put there by that same click's focus before the press
- * arrives (on GNOME 50.1 a press comes within 2 ms of the focus, before or
- * after it, and a button already there got the whole click). So a mouse or
+ * arrives (a real pointer's press came within 5 ms of the focus on both, and a
+ * button already there got the whole click). So a mouse or
  * touch press counts only if the window had focus, and the button had been
  * there, for a moment before it: timestamps compared, no timer. At most one is
  * lost to a focus the page never heard of. The keyboard's click has no pointer
