@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import logoUrl from '../../../assets/logo/deckhand-small.svg';
 import { NO_UPDATE_STATE, type UpdateState } from '../shared/updates.js';
-import { RelaunchPill, useInstalledOver } from './RelaunchPill.js';
+import { keepOnScreen, RelaunchPill, useInstalledOver } from './RelaunchPill.js';
 
 /**
  * The Update pill, left of the settings icon, and its panel (Claude Design's 18).
@@ -71,7 +71,7 @@ export function UpdatePill() {
         Update
       </button>
       {open && (
-        <div className="update-panel" role="dialog" aria-label={`Deckhand ${version}`} data-update-panel>
+        <div className="update-panel" role="dialog" aria-label={`Deckhand ${version}`} data-update-panel ref={keepOnScreen}>
           <div className="update-panel-head">
             <img src={logoUrl} width={30} height={30} alt="" />
             <div className="update-panel-names">

@@ -43,9 +43,12 @@ let focusedAt: number | null = document.hasFocus() ? performance.now() : null;
 window.addEventListener('focus', (e) => (focusedAt = e.timeStamp));
 window.addEventListener('blur', () => (focusedAt = null));
 
-/** The reason hangs from the button's right edge, as the Update panel does; where that would run off the window — the toolbar wrapped, the button first on its second line — from its left. */
-function keepOnScreen(reason: HTMLElement | null): void {
-  if (reason && reason.getBoundingClientRect().left < 0) Object.assign(reason.style, { right: 'auto', left: '0' });
+/**
+ * What opens under the pill's place — this reason, the Update panel — hangs from the button's right edge; where that would
+ * run off the window (the toolbar wrapped, the button first on its second line), from its left. Given as its `ref`.
+ */
+export function keepOnScreen(opened: HTMLElement | null): void {
+  if (opened && opened.getBoundingClientRect().left < 0) Object.assign(opened.style, { right: 'auto', left: '0' });
 }
 
 /**

@@ -258,6 +258,15 @@ await sleep(100);
 await inPage(editor, 'editor', clickIn('[data-update-pill]'));
 await sleep(100);
 r.pillClickedAgain = (await inPage(editor, 'editor', pillView)).panelTitle;
+// The toolbar wrapped, and the pill first on its second line, near the window's left edge: the panel is still whole on the screen.
+const holderAt = (css) => inPage(editor, 'editor', `(document.querySelector('.update-holder').style.cssText = ${JSON.stringify(css)}, true)`);
+await holderAt('position: fixed; left: 25px; top: 90px');
+await inPage(editor, 'editor', clickIn('[data-update-pill]'));
+await sleep(100);
+r.pillAtTheLeft = await inPage(editor, 'editor', "(() => { const b = document.querySelector('[data-update-panel]').getBoundingClientRect(); return { left: b.left >= 0, right: b.right <= window.innerWidth }; })()");
+await inPage(editor, 'editor', clickIn('[data-update-pill]'));
+await holderAt('');
+await sleep(100);
 await inPage(editor, 'editor', clickIn('[data-update-pill]'));
 await sleep(100);
 // The pill's own path: the line copied from the open panel, v9.9.0 installed in a terminal, and back to the editor.
@@ -654,6 +663,7 @@ check('the update installed while its panel is open: Relaunch, a button of its o
 check('and rolled back: the pill again, its panel closed, About\'s row back', () => {
   assert.deepEqual({ relaunch: r.rolledBack.relaunch, pill: r.rolledBack.pill, panel: r.rolledBack.panel, about: r.rolledBack.about }, { relaunch: null, pill: true, panel: false, about: true });
 });
+check('the panel is whole on the screen where the toolbar wraps and the pill comes first on its second line', () => assert.deepEqual(r.pillAtTheLeft, { left: true, right: true }));
 check('Not now: no pill, stored for that version, and About still says', () => {
   assert.equal(r.notNowStored, true);
   assert.deepEqual(r.afterNotNow, { pill: null, about: true });
