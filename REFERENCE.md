@@ -1475,18 +1475,19 @@ version the editor started from: a release's tag, or `git describe` for a
 developer install. That is the installed one unless the editor was left open
 across an update: then **Relaunch** stands where the Update pill does, and
 clicking it saves your edits and restarts the editor into the new version; the
-decks keep running. If something cannot be saved, it does not restart and says
-why. Closing the window and opening it again restarts it too, but drops edits
-that could not be saved. An editor from before v0.14.0 has no Relaunch: close
-it and open it again. The version can be selected and copied into an issue.
-**Releases on GitHub** there opens the releases page, where every release and
-its installer are listed. Each time the editor opens it asks GitHub whether a
-newer release is out. If so, an **Update** pill appears left of the settings
-icon: its panel shows the start of the release's notes and its install line to
-copy, and **Not now** hides the pill until a newer version than that one.
-About says **Update available** too. **Settings › General › Check for
-updates** turns the check off. Nothing is downloaded or installed: to update,
-run the install line.
+decks keep running. If another window was in front, the first click only
+brings the editor forward: click again. If something cannot be saved, it does
+not restart and says why. Closing the window and opening it again restarts it
+too, but drops edits that could not be saved. An editor from before v0.14.0
+has no Relaunch: close it and open it again. The version can be selected and
+copied into an issue. **Releases on GitHub** there opens the releases page,
+where every release and its installer are listed. Each time the editor opens
+it asks GitHub whether a newer release is out. If so, an **Update** pill
+appears left of the settings icon: its panel shows the start of the release's
+notes and its install line to copy, and **Not now** hides the pill until a
+newer version than that one. About says **Update available** too. **Settings ›
+General › Check for updates** turns the check off. Nothing is downloaded or
+installed: to update, run the install line.
 
 **Deck not found.** `deckhand decks` lists what the daemon can see. If a deck
 is missing, run the install line again with `bash -s -- install --reinstall`
