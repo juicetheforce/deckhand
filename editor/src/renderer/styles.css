@@ -4679,6 +4679,22 @@ body.settings-body {
   background: var(--accent-glyph);
 }
 
+/* Why Relaunch did not: one line, in the panel's look. */
+.relaunch-why {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #171a2c;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  font-size: 12px;
+  color: #eef0fa;
+  white-space: nowrap;
+  z-index: 50;
+}
+
 .update-panel {
   position: absolute;
   top: calc(100% + 8px);

@@ -41,6 +41,7 @@ import { builtinTexture } from '../../../src/textures.js';
 import { oneAtATime } from './one-at-a-time.js';
 import { editorVersion, openInBrowser, openReleases } from './about.js';
 import { LATEST_RELEASE_URL, UpdateChecker } from './updates.js';
+import type { InstalledOver } from '../shared/updates.js';
 import { Launcher } from './launcher.js';
 import { createTray, deadTray, type LauncherTray } from './tray.js';
 import { Bookmarks, Preferences } from './preferences.js';
@@ -95,9 +96,10 @@ Menu.setApplicationMenu(null);
  * only the main process left the page as it was, and an editor that compared
  * the page kept its old main process through it. Read once now, and again
  * before a new editor window, which the launcher makes only when none is open;
- * if it differs, the editor restarts from what is on disk. **Never while its
- * window is open**, Settings included (openSettings): a restart would take
- * whatever the window's page holds unsaved with it. One commit installed twice
+ * if it differs, the editor restarts from what is on disk. **Never by itself
+ * while its window is open**, Settings included (openSettings): a restart would
+ * take whatever the window's page holds unsaved with it. There the toolbar
+ * offers Relaunch instead (lookForInstall), and only its click restarts. One commit installed twice
  * is the same build, and restarts nothing —
  * except from a tree no commit describes: `install.sh update --dirty` names
  * every uncommitted state of a commit alike (`git describe --dirty`, which
@@ -143,10 +145,11 @@ const startedBuild = startedFrom === null ? buildStamp() : null;
  * restarting then would start nothing. A version that can be read counts at
  * once, before the installer has seen the daemon stay up (its 8 s settle): an
  * editor restarted in that time by an install the installer then rolls back
- * runs the new install's code until its next new window restarts it into the
- * old — or, restarted as the new directory was being deleted, is not running,
- * and is opened again. Nothing is lost either way: it restarts only with no
- * window open, after closing the window has written its edits.
+ * runs the new install's code until Relaunch, shown again as the old daemon
+ * comes back, or its next new window restarts it into the old — or, restarted
+ * as the new directory was being deleted, is not running, and is opened again.
+ * Edits are written first either way; what cannot be, Relaunch waits for, and
+ * closing the window drops.
  */
 function installChanged(): boolean {
   if (startedFrom !== null) {
@@ -161,7 +164,8 @@ function installChanged(): boolean {
 /**
  * Quit and start again from what is on disk: the launcher's, before a new editor
  * window, so with none open — the store has been released with the last one,
- * and there is nothing left to write. Opened from the desktop while in the
+ * and there is nothing left to write — or for Relaunch, its edits written first
+ * (saveForRelaunch). Opened from the desktop while in the
  * tray, the restart is started by a second
  * launch, which then races the relaunched editor for the single-instance lock:
  * whichever takes it is the editor, and the other exits. Seen once, on GNOME:
@@ -174,6 +178,36 @@ function restartForNewInstall(): void {
   console.log(`[editor] the installed editor changed since it started (${startedFrom ?? 'a checkout build'} → ${now}); restarting`);
   app.relaunch();
   app.quit();
+}
+
+/** What the Relaunch prompt shows, as last looked: another version installed over this editor, or null. */
+let installedOver: InstalledOver = null;
+
+/**
+ * Look whether another version has been installed over this editor, and tell
+ * both windows when the answer changed: the toolbar's Relaunch, in the Update
+ * pill's place. Asked when the editor's window gains focus, as the person comes
+ * back from the terminal, and when the daemon comes back, which every install
+ * causes — an update can finish with this window in front, and then no focus
+ * follows. A rolled-back install starts the daemon again too, and the same look
+ * takes the prompt away. Never on a timer.
+ */
+function lookForInstall(): void {
+  const next = installChanged() ? { version: editorVersion(VERSION_FILE) } : null;
+  if (JSON.stringify(next) === JSON.stringify(installedOver)) return;
+  installedOver = next;
+  for (const w of [window, settingsWindow]) if (w && !w.isDestroyed()) w.webContents.send('installedOver', installedOver);
+}
+
+/**
+ * Relaunch's save: write what is unsaved, then say whether a quit would lose
+ * nothing. Written first, because a save can fail, or meet another program's
+ * write, only as it is tried. A conflict, a reformat not yet allowed and a
+ * failed save all leave the edits unsaved.
+ */
+async function saveForRelaunch(): Promise<boolean> {
+  await store?.flush().catch(() => undefined);
+  return !store?.state().dirty;
 }
 
 let window: BrowserWindow | null = null;
@@ -190,9 +224,14 @@ let sentVts = '';
 let sentTwitch = '';
 let sentDiscord = '';
 
+/** Whether the daemon was connected at its last change, to see it come back. */
+let daemonWasConnected = false;
+
 const daemon = new DaemonClient({
   socketPath: socketPath(),
   onChange: (view) => {
+    if (view.connected && !daemonWasConnected) lookForInstall();
+    daemonWasConnected = view.connected;
     window?.webContents.send('daemon', view);
     const obs = JSON.stringify(view.obs ?? null);
     const vts = JSON.stringify(view.vts ?? null);
@@ -622,7 +661,8 @@ function openSettings(section?: SettingsSection): void {
   // waiting for its second choice, a hotkey not yet saved, Edit layout's
   // Discard, the key clipboard. So Settings opens the new install's page
   // against this main process, the one mismatch accepted, and the editor
-  // restarts the next time it is opened with no window up (the launcher).
+  // restarts when Relaunch is clicked, or the next time it is opened with no
+  // window up (the launcher).
   settingsWindow = new BrowserWindow({
     // A child of the editor's window, but on Wayland that does not keep it
     // above: KWin puts it behind the editor like any other window (measured,
@@ -956,6 +996,13 @@ function registerIpc(): void {
   // ABOUT: the version this editor started from, the releases page in the browser, and the update check (updates.ts).
   ipcMain.handle('appVersion', (event) => (fromSettingsWindow(event) ? startedFrom : null));
   ipcMain.handle('updateState', (event) => (fromOurWindow(event) || fromSettingsWindow(event) ? updates.state() : null));
+  ipcMain.handle('installedOver', (event) => (fromOurWindow(event) || fromSettingsWindow(event) ? installedOver : null));
+  ipcMain.handle('relaunch', async (event) => {
+    if (!fromOurWindow(event)) return false;
+    const held = await launcher.relaunch();
+    lookForInstall(); // rolled back since the prompt appeared: it goes
+    return held;
+  });
   // The pill's panel. Only ever what the check found: a page sends nothing here.
   ipcMain.handle('copyUpdateLine', async (event) => {
     const { updateLine } = updates.state();
@@ -1637,6 +1684,7 @@ function createWindow(): void {
   // this line); it stays so that does not have to hold on every platform.
   window.on('close', () => settingsWindow?.close());
   window.on('focus', closeSettingsOnFocus);
+  window.on('focus', lookForInstall);
   window.on('closed', () => (window = null));
   reportWindowState(window);
   const query: Record<string, string> = {};
@@ -1659,7 +1707,10 @@ function createWindow(): void {
 // Write unsaved edits before quitting. Autosave waits 400 ms after the last
 // edit, so an edit made just before closing would otherwise be lost.
 let flushedBeforeQuit = false;
+/** Set as any quit begins, and never cleared, since every quit begun is finished (below): a Relaunch still writing then starts nothing (Launcher.relaunch). */
+let quitBegun = false;
 app.on('before-quit', (event) => {
+  quitBegun = true;
   if (flushedBeforeQuit || !store) return;
   event.preventDefault();
   flushedBeforeQuit = true;
@@ -1667,7 +1718,11 @@ app.on('before-quit', (event) => {
   void Promise.allSettled([current.flush(), preferences.flush()]).finally(() => {
     current.close();
     daemon.stop();
-    app.quit();
+    // In a turn of its own. With nothing to write, this comes while Electron is
+    // still inside the quit held above when that one came from a signal, and a
+    // quit asked for then is dropped with it: the window closed and the editor
+    // went to the tray instead (every time), a quit begun and never finished.
+    setImmediate(() => app.quit());
   });
 });
 
@@ -1712,6 +1767,8 @@ const launcher = new Launcher({
   quit: () => app.quit(),
   installChanged,
   restart: restartForNewInstall,
+  save: saveForRelaunch,
+  quitBegun: () => quitBegun,
 });
 
 if (IS_PRIMARY && USES_LAUNCHER) app.on('second-instance', () => void launcher.open().then(() => trayCheckReport('second-instance')));
@@ -1767,7 +1824,7 @@ function trayCheckReport(event: string, extra: Record<string, unknown> = {}): vo
 
 function startTrayCheck(): void {
   trayCheckReport('ready', { menu: tray.handlers().menu.map((item) => item.label) });
-  readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const commands = readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const [command, ...rest] = line.trim().split(' ');
     const handlers = tray.handlers();
     if (command === 'state') trayCheckReport('state');
@@ -1776,6 +1833,16 @@ function startTrayCheck(): void {
     else if (command === 'menu') handlers.menu.find((item) => item.label === rest.join(' '))?.click();
     else if (command === 'edit') trayCheckReport('edited', { result: store?.apply(JSON.parse(rest.join(' ')) as Edit) ?? null });
     else if (command === 'settings') openSettings();
+    // A quit that does not come from the tray's menu.
+    else if (command === 'app-quit') app.quit();
+    // Relaunch, and another command while it is still writing (`dirty` says whether it was).
+    else if (command === 'relaunch-then') {
+      void launcher.relaunch();
+      setImmediate(() => {
+        trayCheckReport('relaunch-then', { dirty: store?.state().dirty ?? null });
+        commands.emit('line', rest.join(' '));
+      });
+    }
     // Check windows are never shown, so never focused: these emit the events
     // the compositor would, to run what listens for them. A click from Settings
     // into the editor is 'click-editor'; 'focus-editor' is the editor's focus

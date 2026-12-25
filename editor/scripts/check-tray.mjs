@@ -14,7 +14,7 @@
 // an install — a VERSION file of the check's own changing under an editor in
 // the tray — restarts it, a new process that only the pid file can show, while
 // an editor whose window is open across one is never restarted, Settings
-// opened however it may be.
+// opened however it may be. Its Relaunch prompt is check-relaunch.mjs's.
 //
 // Usage: npm run check:tray   (builds first)
 
@@ -204,6 +204,18 @@ for (const e of [editor, second, noTray]) if (e.exited === null) e.child.kill();
 // this script never spawned.
 
 await fs.rm(path.join(stateDir, 'editor', 'preferences.json'), { force: true }); // close to the tray again
+// A signal, as `kill` or the session ending sends one, with the window open and nothing to write: it quits, and does not go to the tray.
+const signalled = startEditor();
+await until(() => signalled.reports.some((r) => r.event === 'ready'), 30_000);
+await until(() => connections() === 1);
+await sleep(700); // past the autosave of anything the store converted on opening
+results.nothingToWrite = (await fs.readFile(path.join(configDir, 'config.json'), 'utf8')).includes('written on close');
+signalled.child.kill('SIGTERM');
+results.signalQuits = await until(() => signalled.exited !== null, 10_000);
+results.signalExitCode = signalled.exited?.code ?? null;
+if (signalled.exited === null) signalled.child.kill('SIGKILL');
+await until(() => signalled.exited !== null && connections() === 0);
+
 const versionFile = path.join(scratch, 'VERSION');
 const pidFile = path.join(scratch, 'editor-pids');
 const pids = async () => (await fs.readFile(pidFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(Number);
@@ -425,6 +437,12 @@ check("the menu's Quit exits cleanly and closes the socket", () => {
 check('with close-to-tray turned off in preferences.json, closing the window quits', () => {
   assert.equal(results.closeQuitsWhenOff, true);
   assert.equal(results.closeQuitsExitCode, 0);
+});
+
+check('a signal with the window open and nothing unsaved quits the editor: it does not go to the tray', () => {
+  assert.equal(results.nothingToWrite, true);
+  assert.equal(results.signalQuits, true, 'still running 10 s after SIGTERM');
+  assert.equal(results.signalExitCode, 0);
 });
 
 check('in the tray with nothing installed, a click just reopens', () => {

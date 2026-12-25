@@ -1192,8 +1192,13 @@ rollback() {
   die "install failed; see the log above."
 }
 
+# Said last, where it is read. An editor open across an update keeps its old code:
+# one from v0.14.0 on offers to relaunch, an older one says nothing — and goes on
+# offering the update, so its owner may run this again and find nothing to do.
+say_reopen_editor() { say "If Deckhand's editor is open, close and reopen it."; }
+
 cmd_install() {
-  local allow_dirty=no reinstall=no
+  local allow_dirty=no reinstall=no updating=no
   for arg in "$@"; do
     case "$arg" in
       --dirty) is_release && usage; allow_dirty=yes ;;
@@ -1209,6 +1214,7 @@ cmd_install() {
   if is_release; then
     if [ "$reinstall" = no ] && [ "$(cat "$APP_DIR/VERSION" 2>/dev/null)" = "$RELEASE_VERSION" ]; then
       say "Deckhand $RELEASE_VERSION is already installed. Nothing to do (install --reinstall installs it again)."
+      say_reopen_editor
       return 0
     fi
     download_and_stage
@@ -1226,7 +1232,7 @@ cmd_install() {
   systemctl --user stop deckhand 2>/dev/null || true
 
   rm -rf "$PREVIOUS_DIR"
-  if [ -d "$APP_DIR" ]; then mv "$APP_DIR" "$PREVIOUS_DIR"; fi
+  if [ -d "$APP_DIR" ]; then mv "$APP_DIR" "$PREVIOUS_DIR"; updating=yes; fi
   mv "$STAGE_DIR" "$APP_DIR"
 
   mkdir -p "$UNIT_DIR"
@@ -1254,6 +1260,7 @@ cmd_install() {
   install_desktop_entry
   journalctl --user -u deckhand --since "@$started_at" --no-pager -o cat | grep -E 'attached|not in config' || \
     warn "no Stream Deck attached yet — is one plugged in?"
+  if [ "$updating" = yes ]; then say_reopen_editor; fi
 }
 
 # --- upgrade -----------------------------------------------------------------

@@ -10,6 +10,7 @@ import type { SettingsSection, SleepSettings } from '../shared/bridge.js';
 import type { SleepSettingsPatch } from '../shared/edits.js';
 import { ACCENTS, type AccentName, type AppSettings, type DeckOption } from '../shared/settings.js';
 import { NO_UPDATE_STATE, type UpdateState } from '../shared/updates.js';
+import { useInstalledOver } from './RelaunchPill.js';
 import { discordView, importedLine, obsView, twitchView, vtsView, type Dot } from './integration-status.js';
 import { Dropdown } from './Dropdown.js';
 import { VirtualDecks } from './VirtualDecksSettings.js';
@@ -445,6 +446,8 @@ function AboutPage({ update }: { update: UpdateState }) {
   /** undefined while it is read; null in a checkout, with no VERSION file. */
   const [version, setVersion] = useState<string | null | undefined>(undefined);
   const [openError, setOpenError] = useState<string | null>(null);
+  // Installed already, and waiting only for Relaunch: the update check still answers for the version running.
+  const installedOver = useInstalledOver();
   useEffect(() => {
     void window.deckhand.appVersion().then(setVersion);
   }, []);
@@ -473,7 +476,7 @@ function AboutPage({ update }: { update: UpdateState }) {
         </div>
       </Group>
       <Group heading="Updates" data-about="updates">
-        {update.status === 'available' && update.latest && (
+        {!installedOver && update.status === 'available' && update.latest && (
           <>
             <Row title="Update available" detail={`Deckhand ${update.latest} — its page says how to update`}>
               <LinkButton
