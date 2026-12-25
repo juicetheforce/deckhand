@@ -9,6 +9,7 @@
 // compositor would send, and a mouse click the events the page would be given.
 //
 // Usage: npm run check:relaunch   (builds first)
+//        node scripts/check-relaunch.mjs when click   (only those sections: when, click, held, twice, meanwhile)
 
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
@@ -42,7 +43,7 @@ function check(name, fn) {
 }
 
 const SERIAL = 'RELAUNCH-XL';
-const CONFIG = { profiles: { default: { name: 'Default', layouts: { [SERIAL]: { startPage: 'main', pages: { main: { name: 'Main', buttons: {} } } } } } } };
+const CONFIG = { version: 2, profiles: { default: { name: 'Default', layouts: { [SERIAL]: { startPage: 'main', pages: { main: { name: 'Main', buttons: {} } } } } } } };
 await fs.writeFile(path.join(configDir, 'config.json'), JSON.stringify(CONFIG, null, 2) + '\n');
 const daemon = await startDaemon(scratch, CONFIG);
 await daemon.attach(SERIAL, new FakeDeck());
@@ -61,6 +62,10 @@ delete env.ELECTRON_RUN_AS_NODE;
 
 
 const results = {};
+const SECTIONS = ['when', 'click', 'held', 'twice', 'meanwhile'];
+const only = process.argv.slice(2);
+for (const name of only) assert.ok(SECTIONS.includes(name), `no section "${name}": ${SECTIONS.join(', ')}`);
+const wanted = (section) => only.length === 0 || only.includes(section);
 const at = { profile: 'default', serial: SERIAL, page: 'main', key: '0' };
 const versionFile = path.join(scratch, 'VERSION');
 const pidFile = path.join(scratch, 'editor-pids');
@@ -75,12 +80,13 @@ const alive = (pid) => {
 };
 const installEnv = { ...env, DECKHAND_CHECK_VERSION_FILE: versionFile, DECKHAND_CHECK_PID_FILE: pidFile };
 const relaunched = [];
-/** A new editor in the pid file, and whether it connected and stayed up without restarting again. */
-const restartedEditor = async () => {
+/** A new editor in the pid file, and whether it connected and stayed up without restarting again. None is waited for while `own` still runs. */
+const restartedEditor = async (own) => {
+  if (own.exited === null) return { pid: null, connects: false, staysUp: false };
   const pid = (await until(async () => (await pids()).length === 2, 30_000)) ? (await pids())[1] : null;
   if (pid) relaunched.push(pid);
   const connects = pid !== null && (await until(() => connections() === 1, 30_000));
-  await sleep(2000);
+  await sleep(1500);
   return { pid, connects, staysUp: pid !== null && alive(pid) && (await pids()).length === 2 };
 };
 /** Stop the scenario's editors: those it restarted into, and its own if it never exited. */
@@ -106,7 +112,6 @@ const startInstalled = async (version, configText = CONFIG_TEXT) => {
   await until(() => e.reports.some((r) => r.event === 'ready'), 30_000);
   await until(() => connections() === 1);
   await until(async () => (await inPage(e, 'editor', "document.querySelector('.toolbar .pill-connected') !== null").catch(() => false)) === true);
-  await sleep(1000); // past the autosave of anything the store converted on opening
   return e;
 };
 /** An edit, once main has applied it: 400 ms before its autosave. */
@@ -120,7 +125,12 @@ const prompt = (e) =>
   e.exited !== null
     ? Promise.resolve(null)
     : inPage(e, 'editor', "(() => { const b = document.querySelector('[data-relaunch]'); return { text: b?.textContent ?? null, title: b?.title ?? null, why: document.querySelector('[data-relaunch-why]')?.textContent ?? null }; })()").catch(() => null);
-const promptIs = (e, shown, ms = 5000) => until(async () => ((await prompt(e))?.text !== null) === shown && e.exited === null, ms);
+/** Whether it comes to be shown, or gone. A page that gives no answer is neither. */
+const promptIs = (e, shown, ms = 5000) =>
+  until(async () => {
+    const now = await prompt(e);
+    return now !== null && now.text === (shown ? 'Relaunch' : null);
+  }, ms);
 const focusEditor = async (e) => {
   e.send('focus-editor');
   await stateOf(e);
@@ -140,129 +150,197 @@ const restartLines = (e) => e.lines.filter((line) => line.endsWith('; restarting
 const untouched = async (e) => e.exited === null && (await pids()).length === 1 && restartLines(e) === 0;
 
 // 1. When it looks: on focus and when the daemon comes back, on nothing else; and it goes when the install is rolled back.
-const prompted = await startInstalled('v3.0.0-check');
-await focusEditor(prompted);
-await sleep(300);
-results.promptBefore = await prompt(prompted);
-await install('v3.0.1-check');
-await edited(prompted, 'an unrelated edit'); // config.json changes, the daemon reloads and says so: events, but none that looks
-await until(async () => (await labelOnDisk()) === 'an unrelated edit');
-await sleep(1000);
-results.promptUnasked = await prompt(prompted);
-await focusEditor(prompted);
-results.promptOnFocus = await promptIs(prompted, true);
-results.promptShown = await prompt(prompted);
-await install('v3.0.0-check'); // rolled back, seen on focus
-await focusEditor(prompted);
-results.promptGoneOnFocus = await promptIs(prompted, false);
-await install('v3.0.1-check');
-results.daemonCameBack = await daemonBack();
-results.promptOnDaemon = await promptIs(prompted, true);
-await install('v3.0.0-check'); // rolled back: the installer starts the old daemon again
-await daemonBack();
-results.promptGoneOnDaemon = await promptIs(prompted, false);
-// Rolled back with the prompt still up — neither a focus nor the daemon since: a click looks again, and restarts nothing.
-await install('v3.0.1-check');
-await focusEditor(prompted);
-await promptIs(prompted, true);
-await install('v3.0.0-check');
-await clickRelaunch(prompted);
-results.rolledBackClickGone = await promptIs(prompted, false);
-await sleep(1000);
-results.rolledBackClickUntouched = await untouched(prompted);
-// 2. The click that brings the window forward, landing on the prompt: before the page hears of the focus, just after it,
-// and as the prompt appears. Then a click of its own.
-await install('v3.0.2-check');
-await focusEditor(prompted);
-await promptIs(prompted, true);
-results.accidents = {};
-for (const [way, before] of [
-  ['the press before the focus', "window.dispatchEvent(new Event('blur'))"],
-  ['the press just after the focus', "window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus'))"],
-]) {
-  if (prompted.exited !== null) break;
-  await sleep(800);
-  await mouseRelaunch(prompted, before);
+if (wanted('when')) {
+  const e = await startInstalled('v3.0.0-check');
+  const got = (results.when = {});
+  await focusEditor(e);
+  await sleep(300);
+  got.before = await prompt(e);
+  await install('v3.0.1-check');
+  await edited(e, 'an unrelated edit'); // config.json changes, the daemon reloads and says so: events, but none that looks
+  got.eventsCame = await until(async () => (await labelOnDisk()) === 'an unrelated edit');
   await sleep(1000);
-  results.accidents[way] = await untouched(prompted);
-}
-if (prompted.exited === null) {
-  // In focus for long, and the prompt appears under a press already on its way.
+  got.unasked = await prompt(e);
+  await focusEditor(e);
+  got.onFocus = await promptIs(e, true);
+  got.shown = await prompt(e);
+  await install('v3.0.0-check'); // rolled back, seen on focus
+  await focusEditor(e);
+  got.goneOnFocus = await promptIs(e, false);
+  await install('v3.0.1-check');
+  got.daemonCameBack = await daemonBack();
+  got.onDaemon = await promptIs(e, true);
+  await install('v3.0.0-check'); // rolled back: the installer starts the old daemon again
+  await daemonBack();
+  got.goneOnDaemon = await promptIs(e, false);
+  // Rolled back with the button still up — neither a focus nor the daemon since: a click looks again, and restarts nothing.
+  await install('v3.0.1-check');
+  await focusEditor(e);
+  got.upAgain = await promptIs(e, true);
   await install('v3.0.0-check');
-  await focusEditor(prompted);
-  await promptIs(prompted, false);
-  await inPage(prompted, 'editor', '((document.hasFocus = () => true), true)'); // a check's window never has it
-  await inPage(prompted, 'editor', "(new MutationObserver((_, o) => { const b = document.querySelector('[data-relaunch]'); if (!b) return; o.disconnect(); window.__pressed = true; b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); b.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); }).observe(document.body, { childList: true, subtree: true }), true)");
-  await install('v3.0.2-check');
-  await focusEditor(prompted);
-  await promptIs(prompted, true);
+  await clickRelaunch(e);
+  got.clickedAfterRollback = await promptIs(e, false);
   await sleep(1000);
-  const pressed = prompted.exited === null ? await inPage(prompted, 'editor', 'window.__pressed === true') : null;
-  results.accidents['as the prompt appears'] = pressed === true && (await untouched(prompted));
+  got.untouched = await untouched(e);
+  await stopRelaunched(e);
 }
-await sleep(800); // a click of its own, the prompt there and the window in focus for a while
-results.relaunchEdited = await edited(prompted, 'written by Relaunch');
-await mouseRelaunch(prompted);
-results.relaunchExited = await until(() => prompted.exited !== null, 15_000);
-results.relaunchCode = prompted.exited?.code ?? null;
-results.relaunchLabel = await labelOnDisk();
-results.relaunched = await restartedEditor();
-results.relaunchLines = restartLines(prompted);
-await stopRelaunched(prompted);
+
+// 2. Which clicks count. Never one that brings the window forward or was on its way as the button appeared; always one of
+// its own after that. A window never shown gets no focus from the compositor, so the page is given its events here.
+if (wanted('click')) {
+  const e = await startInstalled('v3.0.0-check');
+  const FOCUS = "window.dispatchEvent(new Event('focus'))";
+  const BLUR = "window.dispatchEvent(new Event('blur'))";
+  const page = (script) => inPage(e, 'editor', `(${script}, true)`);
+  const show = async () => {
+    await install('v3.0.1-check');
+    await focusEditor(e);
+    return promptIs(e, true);
+  };
+  const hide = async () => {
+    await install('v3.0.0-check');
+    await focusEditor(e);
+    return promptIs(e, false);
+  };
+  /** Do `script` in the page in the moment the button appears, before anything else of the page has run. */
+  const asItAppears = (script) =>
+    page(`(window.__appeared = false, new MutationObserver((_, o) => { const b = document.querySelector('[data-relaunch]'); if (!b) return; o.disconnect(); window.__appeared = true; ${script}; }).observe(document.body, { childList: true, subtree: true }))`);
+  const appeared = () => inPage(e, 'editor', 'window.__appeared === true').catch(() => false);
+  const PRESS = "b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); b.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))";
+
+  // With the new version in place: one that counted would restart the editor.
+  results.accidents = {};
+  const accident = async (way, set, act) => {
+    if (e.exited !== null) return;
+    const ready = await set();
+    await act();
+    await sleep(1000);
+    results.accidents[way] = ready === true && (await untouched(e)) && (await promptIs(e, true, 500));
+  };
+  const inFocusForAWhile = async () => {
+    const up = await show();
+    await page(FOCUS);
+    await sleep(800);
+    return up;
+  };
+  await accident('the press before the focus', inFocusForAWhile, () => mouseRelaunch(e, BLUR));
+  await accident('the press just after the focus', inFocusForAWhile, () => mouseRelaunch(e, `${BLUR}; ${FOCUS}`));
+  await accident('the press as the button appears', async () => {
+    const down = await hide();
+    await page(FOCUS);
+    await sleep(800);
+    await asItAppears(PRESS);
+    return down && (await show()) && (await appeared());
+  }, async () => undefined);
+
+  // With the version put back just before: one that counts makes main look again, and the button goes. Nothing restarts.
+  results.counted = {};
+  const counts = async (click) => {
+    await install('v3.0.0-check');
+    await click();
+    return promptIs(e, false, 1500);
+  };
+  if (e.exited === null) {
+    results.counted['the window in focus for a while'] = (await inFocusForAWhile()) && (await counts(() => mouseRelaunch(e)));
+    // The page hears of its focus in the moment the button appears: both follow from the click that brought the window forward.
+    await hide();
+    await page(BLUR);
+    await asItAppears(FOCUS);
+    const late = (await show()) && (await appeared());
+    await sleep(800);
+    results.counted['the page told of its focus as the button appears'] = late && (await counts(() => mouseRelaunch(e)));
+    // The page never hears of its focus: the first click is taken for the one that brings the window forward, the next is not.
+    await hide();
+    await page(BLUR);
+    const never = await show();
+    await sleep(800);
+    results.accidents['the first, in a window the page thinks has no focus'] = never && !(await counts(() => mouseRelaunch(e)));
+    await sleep(600);
+    results.counted['the second, in a window the page thinks has no focus'] = never && (await counts(() => mouseRelaunch(e)));
+    await page(BLUR);
+    results.counted['from the keyboard, at once'] = (await show()) && (await counts(() => clickRelaunch(e)));
+    results.countedUntouched = await untouched(e);
+  }
+
+  // And one that restarts.
+  const got = (results.relaunch = {});
+  if (e.exited === null) {
+    got.shown = await inFocusForAWhile();
+    got.edited = await edited(e, 'written by Relaunch');
+    await mouseRelaunch(e);
+    got.exited = await until(() => e.exited !== null, 10_000);
+    got.code = e.exited?.code ?? null;
+    got.label = await labelOnDisk();
+    got.restarted = await restartedEditor(e);
+    got.lines = restartLines(e);
+  }
+  await stopRelaunched(e);
+}
 
 // 3. Edits that cannot be written hold it, and it says which; settled, it relaunches with the edit written.
 const CHANGED_ELSEWHERE = JSON.stringify({ ...CONFIG, profiles: { default: { ...CONFIG.profiles.default, name: 'Changed elsewhere' } } }, null, 2) + '\n';
 results.held = {};
 for (const [cause, configText, spoil, settle] of [
-  ['reformat', JSON.stringify(CONFIG) + '\n', async () => sleep(800), (e) => inPage(e, 'editor', 'window.deckhand.acknowledgeReformat()')],
-  ['conflict', CONFIG_TEXT, async () => { await fs.writeFile(configPath, CHANGED_ELSEWHERE); await sleep(800); }, (e) => inPage(e, 'editor', "window.deckhand.resolveConflict('mine')")],
+  ['reformat', JSON.stringify(CONFIG) + '\n', () => sleep(800), (e) => inPage(e, 'editor', 'window.deckhand.acknowledgeReformat()')],
+  ['conflict', CONFIG_TEXT, () => fs.writeFile(configPath, CHANGED_ELSEWHERE).then(() => sleep(800)), (e) => inPage(e, 'editor', "window.deckhand.resolveConflict('mine')")],
   ['failed save', CONFIG_TEXT, () => fs.chmod(configDir, 0o555), () => fs.chmod(configDir, 0o755)],
 ]) {
+  if (!wanted('held')) break;
   const e = await startInstalled('v4.0.0-check', configText);
+  const got = (results.held[cause] = {});
   await install('v4.0.1-check');
   await focusEditor(e);
-  await promptIs(e, true);
-  const label = `kept through a ${cause}`;
-  const got = (results.held[cause] = { edited: await edited(e, label) });
-  await spoil();
-  await clickRelaunch(e);
-  await until(async () => ((await prompt(e))?.why ?? null) !== null, 3000);
-  got.prompt = await prompt(e);
-  await sleep(1000);
-  got.untouched = await untouched(e);
-  got.unwritten = (await labelOnDisk()) !== label;
-  await settle(e).catch(() => undefined);
-  await clickRelaunch(e);
-  got.exited = await until(() => e.exited !== null, 15_000);
-  got.label = await labelOnDisk();
-  got.restarted = await restartedEditor();
+  got.shown = await promptIs(e, true);
+  if (got.shown) {
+    const label = `kept through a ${cause}`;
+    got.edited = await edited(e, label);
+    await spoil();
+    await clickRelaunch(e);
+    await until(async () => ((await prompt(e))?.why ?? null) !== null, 3000);
+    got.prompt = await prompt(e);
+    await sleep(1000);
+    got.untouched = await untouched(e);
+    got.unwritten = (await labelOnDisk()) !== label;
+    await settle(e);
+    if (got.untouched) {
+      await clickRelaunch(e);
+      got.exited = await until(() => e.exited !== null, 10_000);
+    }
+    got.label = await labelOnDisk();
+    got.restarted = await restartedEditor(e);
+  }
   await stopRelaunched(e);
 }
 
 // 4. Two clicks at once: one restart.
-const twice = await startInstalled('v5.0.0-check');
-await install('v5.0.1-check');
-await focusEditor(twice);
-await promptIs(twice, true);
-results.twiceEdited = await edited(twice, 'written by the one restart');
-await inPage(twice, 'editor', "(setTimeout(() => { const b = document.querySelector('[data-relaunch]'); b?.click(); b?.click(); }, 0), true)");
-results.twiceExited = await until(() => twice.exited !== null, 15_000);
-results.twiceRestarted = await restartedEditor();
-results.twiceLines = restartLines(twice);
-results.twiceLabel = await labelOnDisk();
-await stopRelaunched(twice);
+if (wanted('twice')) {
+  const e = await startInstalled('v5.0.0-check');
+  const got = (results.twice = {});
+  await install('v5.0.1-check');
+  await focusEditor(e);
+  got.shown = await promptIs(e, true);
+  if (got.shown) {
+    got.edited = await edited(e, 'written by the one restart');
+    await inPage(e, 'editor', "(setTimeout(() => { const b = document.querySelector('[data-relaunch]'); b?.click(); b?.click(); }, 0), true)");
+    got.exited = await until(() => e.exited !== null, 10_000);
+    got.restarted = await restartedEditor(e);
+    got.lines = restartLines(e);
+    got.label = await labelOnDisk();
+  }
+  await stopRelaunched(e);
+}
 
 // 5. While Relaunch writes: the tray's Quit, a quit from anywhere else, or the window closed is what happens, and nothing starts again.
 results.meanwhile = {};
 for (const [what, command] of [["the tray's Quit", 'menu Quit Deckhand'], ['a quit from elsewhere', 'app-quit'], ['the window closed', 'close']]) {
+  if (!wanted('meanwhile')) break;
   const e = await startInstalled('v6.0.0-check');
   await install('v6.0.1-check');
   const label = `written through ${what}`;
-  await edited(e, label);
+  const got = (results.meanwhile[what] = { edited: await edited(e, label) });
   const reported = e.reports.length;
   e.send(`relaunch-then ${command}`);
-  const got = (results.meanwhile[what] = {});
-  got.settled = what === 'the window closed' ? await until(async () => e.exited === null && (await stateOf(e))?.holding === false) : await until(() => e.exited !== null, 15_000);
+  got.settled = what === 'the window closed' ? await until(async () => e.exited === null && (await stateOf(e))?.holding === false) : await until(() => e.exited !== null, 10_000);
   await sleep(2000); // a relaunched editor would have started by now
   got.duringWrite = e.reports.slice(reported).find((r) => r.event === 'relaunch-then')?.dirty ?? null;
   got.pids = (await pids()).length;
@@ -272,59 +350,81 @@ for (const [what, command] of [["the tray's Quit", 'menu Quit Deckhand'], ['a qu
   relaunched.push(...(await pids()).slice(1)); // stopped below, if any started
   await stopRelaunched(e);
 }
-await fs.writeFile(configPath, CONFIG_TEXT);
 
 // --- Verdicts -----------------------------------------------------------------
 
-check('Relaunch: shown once the installed version differs — when the window regains focus, and when the daemon comes back — on nothing else, and gone when it is rolled back', () => {
-  assert.equal(results.promptBefore?.text, null, 'shown with nothing installed');
-  assert.equal(results.promptUnasked?.text, null, 'shown on an event that is neither');
-  assert.equal(results.promptOnFocus, true, 'not shown on focus');
-  assert.deepEqual(results.promptShown, { text: 'Relaunch', title: 'Deckhand v3.0.1-check is installed. Relaunch the editor to use it; your decks keep running.', why: null });
-  assert.equal(results.promptGoneOnFocus, true, 'still there on focus after a rollback');
-  assert.equal(results.daemonCameBack, true, 'the editor did not reconnect');
-  assert.equal(results.promptOnDaemon, true, 'not shown when the daemon came back');
-  assert.equal(results.promptGoneOnDaemon, true, 'still there when the daemon came back after a rollback');
-});
-check('Relaunch clicked after a rollback nobody has seen yet: it goes, and nothing restarts', () => assert.deepEqual([results.rolledBackClickGone, results.rolledBackClickUntouched], [true, true]));
-check('Relaunch: the click that brings the window forward, or lands as it appears, restarts nothing', () =>
-  assert.deepEqual(results.accidents, { 'the press before the focus': true, 'the press just after the focus': true, 'as the prompt appears': true }));
-check('Relaunch clicked: the edit is written, the editor exits, and one new one starts, connects and stays up', () => {
-  assert.equal(results.relaunchEdited, true);
-  assert.equal(results.relaunchExited, true, 'it did not exit');
-  assert.equal(results.relaunchCode, 0);
-  assert.equal(results.relaunchLabel, 'written by Relaunch');
-  assert.equal(results.relaunchLines, 1);
-  assert.ok(results.relaunched.pid, 'no new editor started');
-  assert.equal(results.relaunched.connects, true);
-  assert.equal(results.relaunched.staysUp, true);
-});
-for (const [cause, why] of [['reformat', 'Not saved: allow reformatting first'], ['conflict', 'Not saved: config.json conflict'], ['failed save', 'Not saved: writing failed']]) {
-  check(`Relaunch held by a ${cause}: it says so and restarts nothing; settled, it relaunches with the edit written`, () => {
-    const got = results.held[cause];
-    assert.equal(got.edited, true);
-    assert.equal(got.prompt?.why, why);
-    assert.equal(got.prompt?.text, 'Relaunch', 'the prompt went');
-    assert.equal(got.untouched, true, 'it restarted');
-    assert.equal(got.unwritten, true, 'the edit was written, so nothing was held');
-    assert.equal(got.exited, true, 'settled, it did not relaunch');
-    assert.equal(got.label, `kept through a ${cause}`);
+if (wanted('when')) {
+  const got = results.when;
+  check('Relaunch: shown once the installed version differs — when the window regains focus, and when the daemon comes back — on nothing else, and gone when it is rolled back', () => {
+    assert.deepEqual(got.before, { text: null, title: null, why: null }, 'shown with nothing installed');
+    assert.equal(got.eventsCame, true, 'the edit never reached the daemon, so no event came');
+    assert.deepEqual(got.unasked, { text: null, title: null, why: null }, 'shown on an event that is neither');
+    assert.equal(got.onFocus, true, 'not shown on focus');
+    assert.deepEqual(got.shown, { text: 'Relaunch', title: 'Deckhand v3.0.1-check is installed. Relaunch the editor to use it; your decks keep running.', why: null });
+    assert.equal(got.goneOnFocus, true, 'still there on focus after a rollback');
+    assert.equal(got.daemonCameBack, true, 'the editor did not reconnect');
+    assert.equal(got.onDaemon, true, 'not shown when the daemon came back');
+    assert.equal(got.goneOnDaemon, true, 'still there when the daemon came back after a rollback');
+  });
+  check('Relaunch clicked after a rollback nobody has seen yet: it goes, and nothing restarts', () =>
+    assert.deepEqual({ shown: got.upAgain, gone: got.clickedAfterRollback, untouched: got.untouched }, { shown: true, gone: true, untouched: true }));
+}
+if (wanted('click')) {
+  check('a click that brings the window forward, or lands as the button appears, restarts nothing', () =>
+    assert.deepEqual(results.accidents, {
+      'the press before the focus': true,
+      'the press just after the focus': true,
+      'the press as the button appears': true,
+      'the first, in a window the page thinks has no focus': true,
+    }));
+  check('a click of its own counts, however the page came to hear of its focus, and one from the keyboard always', () => {
+    assert.deepEqual(results.counted, {
+      'the window in focus for a while': true,
+      'the page told of its focus as the button appears': true,
+      'the second, in a window the page thinks has no focus': true,
+      'from the keyboard, at once': true,
+    });
+    assert.equal(results.countedUntouched, true, 'one of them restarted the editor, the version put back');
+  });
+  check('Relaunch clicked: the edit is written, the editor exits, and one new one starts, connects and stays up', () => {
+    const got = results.relaunch;
+    assert.deepEqual({ shown: got.shown, edited: got.edited, exited: got.exited, code: got.code, lines: got.lines, label: got.label }, { shown: true, edited: true, exited: true, code: 0, lines: 1, label: 'written by Relaunch' });
+    assert.ok(got.restarted.pid, 'no new editor started');
+    assert.equal(got.restarted.connects, true);
     assert.equal(got.restarted.staysUp, true);
   });
 }
-check('Relaunch clicked twice at once: one restart, the edit on disk', () => {
-  assert.equal(results.twiceEdited, true);
-  assert.equal(results.twiceExited, true);
-  assert.equal(results.twiceLines, 1);
-  assert.equal(results.twiceRestarted.staysUp, true, 'not one new editor');
-  assert.equal(results.twiceLabel, 'written by the one restart');
-});
-for (const what of ["the tray's Quit", 'a quit from elsewhere', 'the window closed']) {
-  check(`${what} while Relaunch writes: that is what happens, the edit is written, and nothing starts again`, () => {
-    const got = results.meanwhile[what];
-    assert.equal(got.duringWrite, true, 'the write was over already, so this shows nothing');
-    assert.deepEqual({ settled: got.settled, pids: got.pids, lines: got.lines, label: got.label, alive: got.alive }, { settled: true, pids: 1, lines: 0, label: `written through ${what}`, alive: what === 'the window closed' });
+if (wanted('held')) {
+  for (const [cause, why] of [['reformat', 'Not saved: allow reformatting first'], ['conflict', 'Not saved: config.json conflict'], ['failed save', 'Not saved: writing failed']]) {
+    check(`Relaunch held by a ${cause}: it says so and restarts nothing; settled, it relaunches with the edit written`, () => {
+      const got = results.held[cause];
+      assert.deepEqual({ shown: got.shown, edited: got.edited }, { shown: true, edited: true });
+      assert.equal(got.prompt?.why, why);
+      assert.equal(got.prompt?.text, 'Relaunch', 'the button went');
+      assert.equal(got.untouched, true, 'it restarted');
+      assert.equal(got.unwritten, true, 'the edit was written, so nothing was held');
+      assert.equal(got.exited, true, 'settled, it did not relaunch');
+      assert.equal(got.label, `kept through a ${cause}`);
+      assert.equal(got.restarted.staysUp, true);
+    });
+  }
+}
+if (wanted('twice')) {
+  check('Relaunch clicked twice at once: one restart, the edit on disk', () => {
+    const got = results.twice;
+    assert.deepEqual({ shown: got.shown, edited: got.edited, exited: got.exited, lines: got.lines, label: got.label }, { shown: true, edited: true, exited: true, lines: 1, label: 'written by the one restart' });
+    assert.equal(got.restarted.staysUp, true, 'not one new editor');
   });
+}
+if (wanted('meanwhile')) {
+  for (const what of ["the tray's Quit", 'a quit from elsewhere', 'the window closed']) {
+    check(`${what} while Relaunch writes: that is what happens, the edit is written, and nothing starts again`, () => {
+      const got = results.meanwhile[what];
+      assert.equal(got.edited, true);
+      assert.equal(got.duringWrite, true, 'the write was over already, so this shows nothing');
+      assert.deepEqual({ settled: got.settled, pids: got.pids, lines: got.lines, label: got.label, alive: got.alive }, { settled: true, pids: 1, lines: 0, label: `written through ${what}`, alive: what === 'the window closed' });
+    });
+  }
 }
 
 stopWatching();

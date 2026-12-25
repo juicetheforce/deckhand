@@ -145,9 +145,9 @@ const startedBuild = startedFrom === null ? buildStamp() : null;
  * restarting then would start nothing. A version that can be read counts at
  * once, before the installer has seen the daemon stay up (its 8 s settle): an
  * editor restarted in that time by an install the installer then rolls back
- * runs the new install's code until its next new window restarts it into the
- * old — or, restarted as the new directory was being deleted, is not running,
- * and is opened again. Nothing is lost either way: closing the window, or
+ * runs the new install's code until Relaunch, shown again as the old daemon
+ * comes back, or its next new window restarts it into the old — or, restarted
+ * as the new directory was being deleted, is not running, and is opened again. Nothing is lost either way: closing the window, or
  * Relaunch, has written its edits first.
  */
 function installChanged(): boolean {

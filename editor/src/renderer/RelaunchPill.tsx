@@ -27,8 +27,20 @@ const WHY: Record<RelaunchHeld, string> = {
   save: 'Not saved: writing failed',
 };
 
-/** How long after the window gains focus, or the button appears in one that has it, a press on it is not taken to be meant for it. */
+/** How long the window must have had focus, and the button been there, for a press on it to be taken as meant for it. */
 const SETTLE_MS = 500;
+
+/**
+ * When the window last gained focus, in event time; null while it has none, as
+ * far as the page knows. Followed from the page's start, never by the button:
+ * main shows the button on the same activation that gives the page its focus,
+ * so the two come in either order, and a button that began to listen as it was
+ * drawn missed the focus now and then (2 times in 47, a real pointer on GNOME
+ * 50.1), and then ignored every click until the window was left and come back to.
+ */
+let focusedAt: number | null = document.hasFocus() ? performance.now() : null;
+window.addEventListener('focus', (e) => (focusedAt = e.timeStamp));
+window.addEventListener('blur', () => (focusedAt = null));
 
 /**
  * Relaunch, in the Update pill's place and look, once another version is
@@ -36,29 +48,18 @@ const SETTLE_MS = 500;
  * changing under the pointer — but that alone is not enough: the click that
  * brings the window forward can land on it, already there while the window was
  * behind the terminal, or put there by that same click's focus before the press
- * arrives. On GNOME 50.1 the two came within 1 to 2 ms, in either order
- * (measured, a real pointer), and a button already there got the whole click.
- * So a mouse or touch press counts only if the window had focus, and
- * the button had been there, for a moment before it: a timestamp compared, no
- * timer. The keyboard's click has no pointer (`detail` 0) and always counts.
+ * arrives (on GNOME 50.1 a press comes within 2 ms of the focus, before or
+ * after it, and a button already there got the whole click). So a mouse or
+ * touch press counts only if the window had focus, and the button had been
+ * there, for a moment before it: timestamps compared, no timer. At most one is
+ * lost to a focus the page never heard of. The keyboard's click has no pointer
+ * (`detail` 0) and always counts.
  */
 export function RelaunchPill({ version }: { version: string | null }) {
   const [why, setWhy] = useState<RelaunchHeld | null>(null);
   const holder = useRef<HTMLDivElement>(null);
-  /** When the window last gained focus, or this appeared in one that had it, in event time; null while it has none. */
-  const focusedAt = useRef<number | null>(document.hasFocus() ? performance.now() : null);
+  const shownAt = useRef(performance.now());
   const meant = useRef(false);
-
-  useEffect(() => {
-    const onFocus = (e: FocusEvent) => (focusedAt.current = e.timeStamp);
-    const onBlur = () => (focusedAt.current = null);
-    window.addEventListener('focus', onFocus);
-    window.addEventListener('blur', onBlur);
-    return () => {
-      window.removeEventListener('focus', onFocus);
-      window.removeEventListener('blur', onBlur);
-    };
-  }, []);
 
   // A click anywhere else, or Esc, puts the reason away.
   useEffect(() => {
@@ -80,7 +81,8 @@ export function RelaunchPill({ version }: { version: string | null }) {
         title={`${version ? `Deckhand ${version}` : 'A new build'} is installed. Relaunch the editor to use it; your decks keep running.`}
         data-relaunch
         onPointerDown={(e) => {
-          meant.current = focusedAt.current !== null && e.timeStamp - focusedAt.current >= SETTLE_MS;
+          meant.current = focusedAt !== null && e.timeStamp - Math.max(focusedAt, shownAt.current) >= SETTLE_MS;
+          focusedAt ??= e.timeStamp; // This press gives the window its focus, whether or not the page is told.
         }}
         onClick={(e) => {
           if (e.detail > 0 && !meant.current) return;
