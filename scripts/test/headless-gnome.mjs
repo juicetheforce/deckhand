@@ -28,7 +28,7 @@
  *   lock(on)                 GNOME locks or unlocks itself; true once it has said so to logind, and it throws if it does not
  *   logind                   lock(on) and activate(on): what logind says alone, no lock screen
  *   record(connector, opts)  every frame that screen, where it is now, is given from now on, pixel for pixel: await
- *                            frames() since last asked (the last 1000), shows(test, ms) once the screen shows what
+ *                            frames() since last asked (the last 256 MB of them), shows(test, ms) once the screen shows what
  *                            test(frame) is true of, latest() once no more come; clear() and close(). opts: area, [x, y, w, h] of the screen's pixels, kept
  *                            small: each frame is a picture; cursor: true, the pointer drawn in. A frame is
  *                            { width, height, data, at }: data red, green, blue and alpha, at when it was painted
@@ -454,12 +454,16 @@ export async function startGnome({ dir = os.tmpdir(), screens = [{ width: 1920, 
         const [x, y, width, height] = ${JSON.stringify(units)};
         const flags = ${cursor ? 'Clutter.PaintFlag.FORCE_CURSORS' : 'Clutter.PaintFlag.NO_CURSORS'};
         const record = { frames: [], last: 0 };
+        // A whole screen is 8 MB a frame, and a test that waits for one does not ask for the rest: the machine would be out of memory before the test is over.
+        // They are let go of when what is not used is collected, and that is told of none of it: a picture is the graphics', and small to GNOME Shell's JavaScript.
+        const most = ${Math.max(4, Math.min(1000, Math.floor(256e6 / (units[2] * units[3] * screen.scale ** 2 * 4))))};
         record.painted = global.stage.connect('after-paint', (stage, view) => {
           if (view.layout.x !== ${screen.x} || view.layout.y !== ${screen.y}) return;
           record.last = GLib.get_real_time() / 1000;
           record.frames.push([record.last, stage.paint_to_content(new Mtk.Rectangle({ x, y, width, height }), ${screen.scale}, null, flags)]);
-          // For a test that never asks for them.
-          if (record.frames.length > 1000) record.frames.shift();
+          if (record.frames.length <= most) return;
+          record.frames.splice(0, Math.ceil(most / 2));
+          imports.system.gc();
         });
         ${at} = record;
         global.stage.queue_redraw();
@@ -517,7 +521,7 @@ export async function startGnome({ dir = os.tmpdir(), screens = [{ width: 1920, 
           return false;
         },
         clear: () => ask(`(() => { ${at}.frames.length = 0; })()`),
-        close: () => ask(`(() => { global.stage.disconnect(${at}.painted); delete ${at}; })()`),
+        close: () => ask(`(() => { global.stage.disconnect(${at}.painted); ${at}.frames.length = 0; delete ${at}; imports.system.gc(); })()`),
       };
       if (!(await until(() => ask(`${at}.last > 0`), 5000))) throw new Error(`${connector} was not painted to be recorded`);
       return recorder;

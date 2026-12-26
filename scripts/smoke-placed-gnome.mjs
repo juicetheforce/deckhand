@@ -59,20 +59,12 @@ if (ran?.skipped) {
 }
 if (ran) process.exit(ran.code);
 if (!part) {
-  // Two at a time: more GNOMEs than that at once are given too little of a small machine to keep time.
-  const waiting = [...PARTS];
+  // One after the other: two GNOMEs at once are a gigabyte and more of a small machine's memory.
   let failed = 0;
-  const next = async () => {
-    for (let name = waiting.shift(); name; name = waiting.shift()) {
-      const child = spawn(process.execPath, [...process.execArgv, process.argv[1], name], { stdio: ['ignore', 'pipe', 'pipe'] });
-      let said = '';
-      for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => (said += chunk));
-      const code = await new Promise((resolve) => child.on('close', resolve));
-      if (code !== 0) failed++;
-      console.log(said.trimEnd());
-    }
-  };
-  await Promise.all([next(), next()]);
+  for (const name of PARTS) {
+    const child = spawn(process.execPath, [...process.execArgv, process.argv[1], name], { stdio: ['ignore', 'inherit', 'inherit'] });
+    if ((await new Promise((resolve) => child.on('close', resolve))) !== 0) failed++;
+  }
   console.log(failed === 0 ? '\nplaced-gnome: all checks passed' : `\nplaced-gnome: ${failed} of ${PARTS.length} parts failed`);
   process.exit(failed === 0 ? 0 : 1);
 }
