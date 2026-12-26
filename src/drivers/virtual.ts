@@ -343,8 +343,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
         for (const listener of this.redrawListeners) listener();
         // A picture is drawn for the screen's size: a new size, a new picture — and a new generation,
         // so one still being drawn for the old size is dropped when it finishes (Codex, PR #10).
-        const { width, height } = drawnSize(this.ready);
-        if (this.groundSize !== `${width}x${height}` && pictureOf(backgroundOf(this.background))) void this.drawGround(++this.groundToken);
+        if (this.groundSize !== this.sizeNow() && pictureOf(backgroundOf(this.background))) void this.drawGround(++this.groundToken);
         break;
       case 'touch':
         this.onTouch(event);
@@ -985,11 +984,17 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     console.error(`[virtual] ${this.id}: the page's background picture is refused, so its colour alone is shown: ${ground.refused}`);
   }
 
+  /** What a background's picture is drawn for now: the pixels, and the width they stand for, which is how large a repeated image is. */
+  private sizeNow(): string {
+    const { width, height } = drawnSize(this.ready);
+    return `${width}x${height} for ${this.ready.width}`;
+  }
+
   /** Draw the background's picture for the screen as it is, then show it; dropped if another background came since. */
   private async drawGround(token: number): Promise<void> {
     const size = drawnSize(this.ready);
     // From here on: the size is told again before this is drawn, and one that is then asked for is to be drawn, even the last.
-    this.groundSize = `${size.width}x${size.height}`;
+    this.groundSize = this.sizeNow();
     await testGroundDelay(size);
     // A repeated image is as large against the keys as they are laid out, at whatever pixels both are drawn.
     const ground = await renderGround(this.background, size.width, size.height, size.width / this.ready.width);

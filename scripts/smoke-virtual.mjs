@@ -549,12 +549,31 @@ await settle('own pixels', async () => {
   const p = await drawnAs('made', { image: picture, fit: 'fill' });
   const ground = p.sent.findLast((f) => f.type === 'G');
   check('its background picture is drawn at them too', ground?.w === 1920 && ground?.h === 720, JSON.stringify([ground?.w, ground?.h]));
-  // A tile 1600 pixels wide, red and then blue: on a page 2560 wide it is one and a half times over, and so it is on the screen.
-  const wide = path.join(TMP, 'wide-tile.png');
-  await sharp(Buffer.from(Array.from({ length: 1600 * 8 }, (_, i) => (i % 1600 < 800 ? [200, 40, 30] : [30, 60, 190])).flat()), { raw: { width: 1600, height: 8, channels: 3 } }).png().toFile(wide);
-  const w = (await drawnAs('made', { image: wide, fit: 'tile' })).sent.findLast((f) => f.type === 'G');
-  const hues = [10, 480, 960, 1440, 1909].map((x) => (w?.samples[`${x},360`]?.[0] > 115 ? 'red' : 'blue')).join(' ');
-  check('…and a repeated one as large against the keys as on the page', hues === 'red red blue red blue', hues);
+  {
+    // A tile of 1000 pixels red and 1000 blue: of a page 2560 wide it is drawn at three quarters, and of one 3072 wide at five eighths.
+    const wide = path.join(TMP, 'wide-tile.png');
+    await sharp(Buffer.from(Array.from({ length: 2000 * 8 }, (_, i) => (i % 2000 < 1000 ? [200, 40, 30] : [30, 60, 190])).flat()), { raw: { width: 2000, height: 8, channels: 3 } }).png().toFile(wide);
+    config.decks['output-DP-6'] = { virtual: { output: 'DP-6' } };
+    await plug('DP-6', 'connected');
+    const from = (await frames()).length;
+    const grounds = async () => (await frames()).slice(from).filter((f) => f.type === 'G');
+    const hues = async () => { const g = (await grounds()).at(-1); return [10, 480, 960, 1440, 1909].map((x) => (g?.samples[`${x},360`]?.[0] > 115 ? 'red' : 'blue')).join(' '); };
+    const dev = await (await driver.list()).find((f) => f.id === 'output-DP-6').open();
+    const layout = { startPage: 'main', panel: layouts.made, pages: { main: { panel: layouts.made, ...page({ image: wide, fit: 'tile' }) } } };
+    const session = new DeckSession(dev, { serial: 'output-DP-6', hardware: config.decks['output-DP-6'], layout, defaults: {}, switchProfile: async () => {}, failures: new KeyFailures(), profileOf: () => 'p', onActionNeeded: () => {} });
+    await session.start();
+    await until(async () => (await grounds()).length > 0);
+    check('…and a repeated one as large against the keys as on the page', (await hues()) === 'red red blue blue red', await hues());
+    // The desktop's scaling changed: the screen's pixels are what they were, and the size a deck there is laid out for is not (Codex, PR #33).
+    const n = (await grounds()).length;
+    await fs.writeFile(SIZE_FILE, '3072x1152');
+    process.kill((await frames()).filter((f) => f.type === 'start' && f.output === 'DP-6').at(-1).pid, 'SIGHUP');
+    const again = await until(async () => (await hues()) === 'red red blue red blue');
+    check('…and drawn again when the screen is given another scaling, its pixels the same', again && (await grounds()).length > n, JSON.stringify([await hues(), (await grounds()).length - n]));
+    await fs.writeFile(SIZE_FILE, '2560x960');
+    await session.close();
+    await driver.list();
+  }
   check('a key smaller than a pixel there is still one', geometryAt(geometryOfPanel({ size: { width: 4000, height: 10 }, preset: 'free', controls: [{ id: 'a', x: 0, y: 0, w: 1, h: 1 }] }, 'x'), { width: 40, height: 10 }, OUTLINE_PX).keys[0].width === 1);
   await fs.rm(PIXELS_FILE);
   const plain = await drawnAs('made');
