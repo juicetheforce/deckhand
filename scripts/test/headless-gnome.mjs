@@ -150,8 +150,13 @@ const SETTINGS = {
   'org/gnome/mutter': { 'experimental-features': "['scale-monitor-framebuffer', 'xwayland-native-scaling']", 'workspaces-only-on-primary': 'true', 'dynamic-workspaces': 'true' },
   // The top left corner opens the overview, and a pointer passes it.
   'org/gnome/desktop/interface': { 'enable-hot-corners': 'false', 'enable-animations': 'false' },
-  // A new user is given a welcome that takes every click.
-  'org/gnome/shell': { 'welcome-dialog-last-shown-version': "'99'" },
+  'org/gnome/shell': {
+    // A new user is given a welcome that takes every click.
+    'welcome-dialog-last-shown-version': "'99'",
+    // Of what Ubuntu adds, the dock alone. Its desktop icons kill every other such program there is as they start, the desktop's own too, which then
+    // takes the keyboard for a moment as it is started again; and snapd's ask the machine's own snapd.
+    'disabled-extensions': "['ding@rastersoft.com', 'tiling-assistant@ubuntu.com', 'ubuntu-appindicators@ubuntu.com', 'snapd-prompting@canonical.com', 'snapd-search-provider@canonical.com', 'web-search-provider@ubuntu.com']",
+  },
   'org/gnome/desktop/session': { 'idle-delay': 'uint32 0' },
   'org/gnome/desktop/screensaver': { 'lock-enabled': 'false' },
 };

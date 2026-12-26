@@ -65,6 +65,10 @@ try {
   check('its bus was started with directories of its own', ['HOME', 'XDG_CONFIG_HOME', 'XDG_RUNTIME_DIR', 'XDG_DATA_HOME'].every((k) => its.get(k)?.startsWith(`${dir}/`)), [...its]);
   check('…and nothing of the desktop\'s', its.get('DBUS_SESSION_BUS_ADDRESS') === `unix:path=${run}/bus` && !its.has('DISPLAY') && !its.has('WAYLAND_DISPLAY'), [...its]);
 
+  if (gnome.ubuntu) {
+    const on = await gnome.ask('[...Main.extensionManager._extensions.values()].filter((e) => e.state === 1).map((e) => e.uuid)');
+    check('of Ubuntu\'s extensions the dock alone: its desktop icons would end the desktop\'s own', on.join() === 'ubuntu-dock@ubuntu.com', on);
+  }
   const at = (s) => `${s.connector} ${s.x},${s.y} ${s.width}x${s.height} ${s.scale.toFixed(2)}${s.primary ? ' primary' : ''}`;
   check('the screens as asked, one under the other', JSON.stringify((await gnome.screens()).map(at)) === JSON.stringify(['Meta-0 0,0 1920x1080 1.25 primary', 'Meta-1 0,864 1920x720 1.50']), await gnome.screens());
   await gnome.layout([{ connector: 'Meta-1', scale: 1.5 }]);
