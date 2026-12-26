@@ -85,7 +85,7 @@
   F(XSetClipRectangles) F(XSetErrorHandler) F(XSetIOErrorHandler) F(XStoreName) F(XUnmapWindow)
 #define LIBXEXT(F) F(XShapeCombineRectangles) F(XShapeQueryExtension)
 #define LIBXRANDR(F) F(XRRFreeMonitors) F(XRRGetMonitors) F(XRRQueryExtension) F(XRRQueryVersion) F(XRRSelectInput)
-#define LIBXI(F) F(XIQueryVersion) F(XISelectEvents)
+#define LIBXI(F) F(XIAllowTouchEvents) F(XIQueryVersion) F(XISelectEvents)
 
 /* Every function used, by its own name: x.XFlush(). A call without the "x." does not link. */
 static struct {
@@ -416,7 +416,7 @@ static void make_window(void) {
   gc = x.XCreateGC(dpy, win, GCGraphicsExposures, &quiet);
   clipped = x.XCreateGC(dpy, win, GCGraphicsExposures, &quiet);
   int event, error, major = 2, minor = 2;
-  if (pressable && x.XIQueryVersion && x.XISelectEvents && x.XQueryExtension(dpy, "XInputExtension", &xi_opcode, &event, &error) &&
+  if (pressable && x.XIQueryVersion && x.XISelectEvents && x.XIAllowTouchEvents && x.XQueryExtension(dpy, "XInputExtension", &xi_opcode, &event, &error) &&
       x.XIQueryVersion(dpy, &major, &minor) == Success && major * 100 + minor >= 202) {
     /* On the devices the others come together in: on every device, each finger comes twice. */
     unsigned char bits[XIMaskLen(XI_LASTEVENT)] = { 0 };
@@ -714,7 +714,7 @@ void x11_present(const uint32_t *canvas, void (*copy_out)(uint32_t *dst, const u
  */
 static int held, moved; /* the left button is down on it; it has moved since that was last told */
 static double held_x, held_y;
-static struct { int used, id, moved; double x, y; } fingers[MAX_FINGERS];
+static struct { int used, id, device, moved; double x, y; } fingers[MAX_FINGERS];
 
 /* A place in the window as one on the canvas: the middle of X11's pixel. */
 static double across(double at) { return (at + 0.5) * now.own / now.theirs + now.left; }
@@ -756,6 +756,7 @@ static void finger(const XIDeviceEvent *e) {
   if (at == MAX_FINGERS) return;
   fingers[at].used = 1;
   fingers[at].id = e->detail;
+  fingers[at].device = e->deviceid;
   fingers[at].moved = 0;
   input.contact(FINGER_CONTACT + at, 1, across(e->event_x), down(e->event_y));
 }
@@ -806,6 +807,8 @@ int x11_dispatch(void) {
       if (!x.XGetEventData(dpy, &e.xcookie)) continue;
       finger(e.xcookie.data);
       x.XFreeEventData(dpy, &e.xcookie);
+    } else if (e.xany.send_event) {
+      continue; /* a program's word for the mouse, which any with X11 can send, and a press here runs a key */
     } else if (e.type == ButtonPress || e.type == ButtonRelease) {
       button(&e.xbutton);
     } else if (e.type == MotionNotify && held) {
@@ -841,7 +844,10 @@ void x11_hide(void) {
   if (pressable) {
     lift();
     for (int i = 0; i < MAX_FINGERS; i++) {
-      if (fingers[i].used) input.contact(FINGER_CONTACT + i, 0, 0, 0);
+      if (!fingers[i].used) continue;
+      input.contact(FINGER_CONTACT + i, 0, 0, 0);
+      /* Given up first: Xwayland never ends one whose window went, and every X11 program is then told the left button is held. */
+      if (up) x.XIAllowTouchEvents(dpy, fingers[i].device, (unsigned)fingers[i].id, win, XIRejectTouch);
       fingers[i].used = 0;
     }
   }

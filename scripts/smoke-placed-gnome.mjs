@@ -193,6 +193,8 @@ async function openWindow(title, { fullscreen = false } = {}) {
   if (!(await until(async () => (await gnome.focused()) === title, 15_000))) throw new Error(`the window "${title}" did not open`);
   return { heard, keys: () => heard.filter((l) => l.startsWith('key')).length, close: () => (proc.kill(), new Promise((resolve) => proc.on('exit', resolve))) };
 }
+/** What another X11 program there does or sees (gnome/x11-program.py). */
+const x11Program = (...args) => execFileSync('python3', [path.join(REPO, 'scripts/test/gnome/x11-program.py'), ...args.map(String)]).toString().trim();
 const type = async (code = 30) => {
   await pointer.key(code, true);
   await pointer.key(code, false);
@@ -502,6 +504,21 @@ async function windowPart() {
     await below.ready(2);
     below.show(filled(BLUE));
     check('shown again, it is on top, and takes the click', (await shows(MAIN, (f) => at(f, left + 200, top + 50, BLUE))) !== false && (await over()).join() === 'true,false');
+    // Another program's word for a press is not one: any program can send that, one shut in with nothing but X11 too.
+    const faked = await below.during(() => check('another program finds the decks by their name', x11Program('press', 'Deckhand panel', 100, 100) === '2'));
+    check('…and a press it makes up is not heard', faked.length === 0, faked);
+    // A window taken from under a finger, by the deck being moved or by its screen going: X11 is not left with that finger
+    // down, which is the left button held to every program there.
+    await pointer.touch(1, left + 50, top + 50);
+    await until(() => below.said('touch').at(-1)?.edge === 'down');
+    const held = x11Program('buttons');
+    below.send(whereFrame(''));
+    await until(() => below.said('touch').at(-1)?.edge === 'up');
+    await sleep(100);
+    check('taken down with a finger on it: it is told as lifted, and no button is left held', held === '1' && x11Program('buttons') === '0' && below.said('touch').at(-1)?.edge === 'up', [held, x11Program('buttons')]);
+    await pointer.lift(1);
+    await sleep(100);
+    check('…nor once it is lifted', x11Program('buttons') === '0', x11Program('buttons'));
     below.send(whereFrame(OTHER));
     const there = await below.ready(3);
     below.show(filled(BLUE));
