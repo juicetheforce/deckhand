@@ -98,12 +98,10 @@ const SCREENS = [{ width: 1920, height: 1080, scale: 1 }, { width: 1920, height:
 const cleared = () => rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 /** Off but where they are asked for: one like the first, and one that can be scaled above 200%, which only a larger one can. */
 const MORE = { window: [SCREENS[0], { width: 2560, height: 1440, scale: 1 }], placed: [], touchscreen: [{ width: 2560, height: 1440, scale: 1 }] }[part];
-const gnome = await startGnome({ dir: TMP, screens: [...SCREENS, ...MORE] }).catch((err) => {
-  cleared();
-  throw err;
-});
-// However it ends, and after GNOME, whose own is asked for first.
+const starting = startGnome({ dir: TMP, screens: [...SCREENS, ...MORE] });
+// However it ends, while GNOME is starting too; and after GNOME's own, which was asked for first.
 process.on('exit', cleared);
+const gnome = await starting;
 const { pointer } = gnome;
 /** The upper screen, with the top bar and the dock, and the lower, at a scaling of its own. */
 const [MAIN, OTHER, ...more] = (await gnome.screens()).map((s) => s.connector);
@@ -622,7 +620,7 @@ async function windowPart() {
       deck = new Helper([...args, ...more]);
       await deck.ready();
       deck.show(filled(BLUE));
-      await shows(OTHER, (f) => boxOf(f, BLUE, EDGE) !== null);
+      if (!(await shows(OTHER, (f) => boxOf(f, BLUE, EDGE) !== null))) throw new Error('the deck was not shown');
     };
     await lands('as a deck that fills its screen appears', () => appear());
     await lands('…as it goes', () => deck.quit());
@@ -634,7 +632,7 @@ async function windowPart() {
       await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 1.5 }]);
       await deck.ready(2);
       deck.show(filled(BLUE));
-      await shows(OTHER, (f) => boxOf(f, BLUE, EDGE) !== null);
+      if (!(await shows(OTHER, (f) => boxOf(f, BLUE, EDGE) !== null))) throw new Error('the deck did not come back');
     });
     await deck.quit();
     await lands('…as one appears in the overview, and that closes', async () => {

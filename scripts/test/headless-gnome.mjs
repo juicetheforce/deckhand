@@ -248,6 +248,14 @@ export async function startGnome({ dir = os.tmpdir(), screens = [{ width: 1920, 
     running.delete(kill);
     const shell = processes.find((p) => p.name === 'shell');
     for (const entry of [...processes].reverse()) signal(entry, 'SIGKILL');
+    // And what GNOME starts in a session of its own, as ibus is, which would write its files again after they are gone.
+    for (const pid of fs.readdirSync('/proc').filter((name) => /^\d+$/.test(name))) {
+      try {
+        if (Number(pid) !== process.pid && fs.readFileSync(`/proc/${pid}/environ`, 'latin1').includes(`${S}/`)) process.kill(Number(pid), 'SIGKILL');
+      } catch {
+        // gone, or another's
+      }
+    }
     for (const display of displays()) {
       const lock = `/tmp/.X${display}-lock`;
       try {
