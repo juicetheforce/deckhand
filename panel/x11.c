@@ -256,12 +256,12 @@ static int find_monitor(const struct x11_screen *s, XRectangle *at) {
  * deck is first put on a screen, or on one of another size, and again (look_later)
  * once nothing more has come of it for SETTLE_MS: after a change of screens it is
  * said a moment later than they are, in two steps. **Not while the session is
- * locked**: Ubuntu's dock is not there then, and comes back in two steps after,
- * further apart the busier the machine, so a deck beside it would be seen to jump
- * there and back at every unlock. After one, nothing is to have come for UNLOCKED_MS.
+ * locked**: Ubuntu's dock is not there then, and comes back in two steps after, 0.2 s
+ * apart and up to half a second on a busy machine, so a deck beside it would be seen
+ * to jump there and back at every unlock. After one, nothing is to have come for UNLOCKED_MS.
  */
 #define SETTLE_MS 60
-#define UNLOCKED_MS 500
+#define UNLOCKED_MS 1000
 static struct { char on[64]; int full_w, full_h, left, top, w, h; } room;
 static int locked, unlocked, look_again; /* unlocked: and not looked at since */
 static long look_at; /* when to, by the clock; 0: not */
@@ -477,7 +477,9 @@ enum x11_fit x11_fit(const struct x11_screen *screen, const struct panel_place *
   screen_now = on;
   if (first) make_window();
   if (same_part) {
-    put_window();
+    /* What is still in it is another size's, where this one's picture has not come: they change together (x11_present). */
+    if (pictured || !up) put_window();
+    else if (screen_changed) x11_hide();
   } else {
     /* With another picture to come, one that is on another screen's place now, or at another size, is nothing to go on showing. */
     if (screen_changed && !same_picture) x11_hide();

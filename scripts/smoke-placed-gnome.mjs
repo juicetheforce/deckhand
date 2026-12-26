@@ -343,6 +343,20 @@ async function windowPart() {
     deck.send(placeFrame('top-left,300,200,258,158,0,0,0,0,0,1'));
     check('its shadow gone and as much larger: it asks for its picture again', (await deck.ready(++asked, 2000)) !== undefined, deck.said('ready').length);
 
+    // Told of one size, and before that is drawn of another place: what is there stays as it is until its picture comes.
+    deck.send(placeFrame('top-left,300,200,200,100,0,0,0,0,0,1'));
+    await deck.ready(++asked);
+    deck.show(filled(GREEN));
+    const [gx, gy] = [bar[0] + 300, bar[1] + 200];
+    await shows(MAIN, (f) => boxOf(f, GREEN)?.join() === [gx, gy, gx + 200, gy + 100].join());
+    deck.send(placeFrame('top-left,300,200,100,60,0,0,0,0,0,1'));
+    await deck.ready(++asked);
+    deck.send(placeFrame('top-left,500,200,100,60,0,0,0,0,0,1'));
+    await sleep(300);
+    check('moved before its new size is drawn: the old picture is not seen cut, nor elsewhere', boxOf(await nowOn(MAIN), GREEN)?.join() === [gx, gy, gx + 200, gy + 100].join(), boxOf(await nowOn(MAIN), GREEN));
+    deck.show(filled(GREEN));
+    check('…and it is there once it is', (await shows(MAIN, (f) => boxOf(f, GREEN)?.join() === [gx + 200, gy, gx + 300, gy + 60].join())) !== false, boxOf(await nowOn(MAIN), GREEN));
+
     // Cut at its left and its top, by a part of a step: one key drawn again, and a click, are where they should be all the same.
     deck.send(whereFrame(OTHER));
     deck.send(placeFrame('top-left,5,3,200,100,29,17,29,41,0,1'));
@@ -374,9 +388,10 @@ async function windowPart() {
     deck.send(lockFrame(true));
     await gnome.lock(true);
     await sleep(300);
-    deck.send(lockFrame(false));
+    // GNOME says it is unlocked once its own part is done, the dock on its way back by then.
     await gnome.lock(false);
-    await sleep(1500);
+    deck.send(lockFrame(false));
+    await sleep(2000);
     const seen = await gnome.ask('(() => { global.stage.disconnect(global.test.watch); return global.test.seen; })()');
     const places = [...new Set(seen.map(([, at]) => at))];
     if (gnome.ubuntu) check('the dock goes for the lock screen, and comes back', new Set(seen.map(([, , room]) => room)).size > 1, seen.map(([, , room]) => room));
@@ -396,11 +411,11 @@ async function windowPart() {
     deck.send(lockFrame(false));
     const late = new Set();
     const watched = (async () => {
-      for (const end = Date.now() + 1800; Date.now() < end; await sleep(20)) late.add(await placeNow());
+      for (const end = Date.now() + 2800; Date.now() < end; await sleep(20)) late.add(await placeNow());
     })();
-    await sleep(300);
-    await barAt(60);
     await sleep(400);
+    await barAt(60);
+    await sleep(800);
     await barAt(90);
     await watched;
     check('…back in two steps after a lock, the last of them late: the deck has not moved', [...late].join(' ') === `${bar[0] + 24},114`, [...late]);
@@ -666,7 +681,7 @@ async function daemonSide(configOf, { key }) {
   const { KeyFailures } = await load('key-failures.js');
   const { input } = await load('input.js');
   input.start();
-  (await load('services/virtual-power.js')).setKnownDecks(() => new Set([key]));
+  (await load('services/virtual-power.js')).setKnownDecks(() => new Set(Object.keys(config.decks)));
   const logged = [];
   for (const stream of ['log', 'error']) {
     const was = console[stream].bind(console);
@@ -688,13 +703,19 @@ async function daemonSide(configOf, { key }) {
     contacts: async () => (await linesOf(SAID)).filter((e) => e.ev === 'touch'),
     typed: async () => (await linesOf(INPUT_LOG)).filter((e) => ['TAP', 'DOWN', 'UP'].includes(e.cmd)).map((e) => e.cmd),
     helperPid: async () => Number(execFileSync('pgrep', ['-P', (await fs.readFile(PID, 'utf8')).trim(), '-f', 'deckhand-panel']).toString().trim().split('\n')[0]),
+    /** A deck of the config's shown: its device and its session, or null. */
+    async start(id) {
+      const found = (await driver.list()).find((d) => d.id === id);
+      const device = found ? await found.open() : null;
+      if (!device) return null;
+      const session = new DeckSession(device, { serial: id, hardware: config.decks[id], layout: config.profiles.p.layouts[id], defaults: {}, switchProfile: async () => {}, failures: new KeyFailures(), profileOf: () => 'p' });
+      await session.start();
+      return { device, session };
+    },
     async attach() {
-      const found = (await driver.list()).find((d) => d.id === key);
-      side.device = found ? await found.open() : null;
-      if (!side.device) return false;
-      side.session = new DeckSession(side.device, { serial: key, hardware: config.decks[key], layout: config.profiles.p.layouts[key], defaults: {}, switchProfile: async () => {}, failures: new KeyFailures(), profileOf: () => 'p' });
-      await side.session.start();
-      return true;
+      const started = await side.start(key);
+      Object.assign(side, started ?? {});
+      return started !== null;
     },
     async close() {
       await side.session?.close().catch(() => undefined);
@@ -724,7 +745,13 @@ async function placedPart() {
     fingers: { panel: grid(6, 2), buttons: { k1: { action: { type: 'hotkey', keys: 'a' } }, k2: { action: { type: 'keyHold', keys: 'b', state: 'down' }, onRelease: { type: 'keyHold', keys: 'b', state: 'up' } } } },
     slider: { panel: { size: PLACE.size, preset: 'free', controls: [{ id: 's', x: 0, y: 0, w: 60, h: 154, kind: 'slider' }] }, buttons: { s: { action: { type: 'brightness' } } } },
   };
-  const deck = await daemonSide(() => ({ version: 2, decks: { [KEY]: { name: 'Media bar', virtual: { output: OTHER, panel: grid(6, 2), place: PLACE } } }, profiles: { p: { layouts: { [KEY]: { startPage: 'red', pages } } } } }), { key: KEY });
+  const BESIDE = 'deck-beside-the-dock';
+  const small = { screen: 'TST-0001', screenName: MAIN, corner: 'top-left', offset: { x: 24, y: 24 }, size: { width: 236, height: 72 } };
+  const deck = await daemonSide(() => ({
+    version: 2,
+    decks: { [KEY]: { name: 'Media bar', virtual: { output: OTHER, panel: grid(6, 2), place: PLACE } }, [BESIDE]: { name: 'Beside the dock', virtual: { output: MAIN, panel: grid(3, 1), place: small } } },
+    profiles: { p: { layouts: { [KEY]: { startPage: 'red', pages }, [BESIDE]: { startPage: 'one', pages: { one: { panel: grid(3, 1), buttons: {} } } } } } },
+  }), { key: KEY });
   try {
     // The lower screen starts at 1080 down, 1280 × 480 of its own units; the deck's outside is 506 × 178, 24 in from its bottom right.
     let left = 1280 - 24 - 506, top = 1080 + 480 - 24 - 178;
@@ -941,6 +968,30 @@ async function placedPart() {
     await sleep(250);
     got = await during(() => pointer.click(key().x + 41, key().y + 20));
     check('a right-click shows Turn off, and a click on that turns the deck off', await until(() => power.isOff(KEY), 1500), [got, deck.logged.slice(-6)]);
+
+    // Beside the dock, which is not there while GNOME is locked: GNOME, logind, the daemon and the helper, each in its own time.
+    const byTheDock = await deck.start(BESIDE);
+    await gnome.ask(`(() => {
+      global.test.seen = [];
+      global.test.watch = global.stage.connect('after-paint', () => {
+        const at = global.get_window_actors().map((a) => a.meta_window).find((w) => w.title === 'Deckhand panel' && w.get_frame_rect().y < 1080)?.get_frame_rect();
+        if (at) global.test.seen.push([at.x + ',' + at.y, Main.layoutManager.getWorkAreaForMonitor(0).x, Date.now()]);
+      });
+    })()`);
+    await until(async () => (await gnome.ask('global.test.seen.length')) > 0);
+    await sleep(300);
+    await gnome.ask('(global.test.seen = []) && null');
+    for (let i = 0; i < 2; i++) {
+      await gnome.lock(true);
+      await sleep(400);
+      await gnome.lock(false);
+      await sleep(1800);
+    }
+    const seen = await gnome.ask('(() => { global.stage.disconnect(global.test.watch); return global.test.seen; })()');
+    const steps = seen.filter(([at, room], i) => i === 0 || at !== seen[i - 1][0] || room !== seen[i - 1][1]);
+    if (gnome.ubuntu) check('locked and unlocked twice, the dock gone meanwhile', new Set(seen.map(([, room]) => room)).size > 1, steps);
+    check('…and the deck beside it at one place in every frame', new Set(seen.map(([at]) => at)).size === 1, steps);
+    await byTheDock?.session.close();
     check('nothing X11 refused', !deck.logged.some((l) => /X11 refused/.test(l)), deck.logged);
   } finally {
     await deck.close();
@@ -1004,6 +1055,18 @@ async function touchscreenPart() {
     check('three fingers at once, each its own, at the pixels under them', got.map((e) => `${e.contact} ${e.edge} ${e.x ?? ''},${e.y ?? ''}`).join('; ') === '0 down 192,72; 1 down 960,360; 2 down 1728,648; 1 move 998.4,288; 2 up ,; 0 up ,; 1 up ,', got);
     got = await deck.during(() => pointer.click(600, 1080 + 200));
     check('the mouse on it does nothing', got.length === 0, got);
+    // Turned upside down it is the size it was, and the touchscreen on it is turned with it.
+    for (const [what, turned, at] of [['its screen turned upside down: a finger is where it is seen to be', 2, '1728,648'], ['…and turned back', 0, '192,72']]) {
+      await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 1.5, turned }]);
+      await sleep(300);
+      got = await deck.during(async () => {
+        send(ev(3, SLOT, 0), ev(3, TRACKING, 60 + turned), ev(3, X, 100), ev(3, Y, 100));
+        await sleep(30);
+        send(ev(3, SLOT, 0), ev(3, TRACKING, -1));
+      });
+      const down = got.find((e) => e.edge === 'down');
+      check(what, down && `${Math.round(down.x)},${Math.round(down.y)}` === at, got);
+    }
 
     // See-through, dimmed, and dark: against the desktop as it was with no deck on it.
     const like = (f, wanted, by) => {
@@ -1027,7 +1090,7 @@ async function touchscreenPart() {
     check('its screen gone: it says so, stays, and is on no other', (await until(() => deck.said('output-lost').length === 1)) && deck.proc.exitCode === null && !near(await nowOn(MAIN), (500 * 1920 + 900) * 4, BLUE));
     send(ev(3, SLOT, 0), ev(3, TRACKING, 50), ev(3, X, 500), ev(3, Y, 500));
     send(ev(3, SLOT, 0), ev(3, TRACKING, -1));
-    check('…its touchscreen still read', await until(() => deck.said('touch').filter((e) => e.edge === 'down').length === 4), deck.said('touch'));
+    check('…its touchscreen still read', await until(() => deck.said('touch').filter((e) => e.edge === 'down').length === 6), deck.said('touch'));
     await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 1.5 }]);
     await deck.ready(n + 1);
     deck.show(filled(BLUE));

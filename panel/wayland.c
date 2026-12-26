@@ -457,16 +457,23 @@ static int real_pixels(void) { return on_desktop() && viewporter && fractional; 
 
 /* ---- outputs ---- */
 
+/* The target is another size, or, for a window through X11, has another mode or is turned: a surface is told that by events of its own. */
+static int output_resized;
+
 static void output_geometry(void *data, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t subpixel,
                             const char *make, const char *model, int32_t transform) {
-  (void)o; (void)x; (void)y; (void)pw; (void)ph; (void)subpixel; (void)make; (void)model;
-  ((struct output *)data)->transform = transform;
+  (void)x; (void)y; (void)pw; (void)ph; (void)subpixel; (void)make; (void)model; (void)o;
+  struct output *out = data;
+  if (on_x11 && out == target && out->transform != transform) output_resized = 1;
+  out->transform = transform;
 }
 static void output_mode(void *data, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t refresh) {
   (void)o; (void)refresh;
   if (!(flags & WL_OUTPUT_MODE_CURRENT)) return;
-  ((struct output *)data)->mode_w = w;
-  ((struct output *)data)->mode_h = h;
+  struct output *out = data;
+  if (on_x11 && out == target && (out->mode_w != w || out->mode_h != h)) output_resized = 1;
+  out->mode_w = w;
+  out->mode_h = h;
 }
 static void output_done(void *data, struct wl_output *o) { (void)data; (void)o; }
 static void output_scale(void *data, struct wl_output *o, int32_t factor) {
@@ -481,7 +488,6 @@ static void xdg_output_position(void *data, struct zxdg_output_v1 *x, int32_t at
   ((struct output *)data)->logical_x = at_x;
   ((struct output *)data)->logical_y = at_y;
 }
-static int output_resized;
 static void xdg_output_size(void *data, struct zxdg_output_v1 *x, int32_t w, int32_t h) {
   (void)x;
   struct output *o = data;

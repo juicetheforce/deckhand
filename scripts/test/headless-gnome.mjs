@@ -17,10 +17,11 @@
  * The object it gives:
  *   env                      what a program needs to be on it: Wayland, X11, both buses, the runtime directory
  *   ubuntu                   whether it is Ubuntu's own session, with its dock; false where that is not installed
- *   screens()                [{ connector, x, y, width, height, scale, primary }] as it has them now: x and y in the
+ *   screens()                [{ connector, x, y, width, height, scale, turned, primary }] as it has them now: x and y in the
  *                            desktop's own units, width and height the screen's real pixels
- *   layout(list)             the screens, first the primary: [{ connector, scale, x, y }], one under the other where no
- *                            x and y are said. A screen left out is turned off, as one unplugged is to a window
+ *   layout(list)             the screens, first the primary: [{ connector, scale, x, y, turned }], one under the other
+ *                            where no x and y are said; turned as Wayland counts it, 2 upside down. A screen left out
+ *                            is turned off, as one unplugged is to a window
  *   pointer                  as fake-pointer.mjs's, positions in the desktop's own units: move(x, y), down(button),
  *                            up(button), click(x, y, button), touch(id, x, y), drag(id, x, y), lift(id), tap(x, y, id);
  *                            and wheel(notches), down above 0, each a real wheel's; key(code, down), Linux's own codes
@@ -329,7 +330,7 @@ export async function startGnome({ dir = os.tmpdir(), screens = [{ width: 1920, 
     const screensNow = async () => {
       const [, monitors, logical] = await config.GetCurrentState();
       const size = new Map(monitors.map(([[connector], modes]) => [connector, modes.find((m) => is(m, 'is-current'))]));
-      return logical.map(([x, y, scale, , primary, [[connector]]]) => ({ connector, x, y, scale, primary, width: size.get(connector)[1], height: size.get(connector)[2] }));
+      return logical.map(([x, y, scale, turned, primary, [[connector]]]) => ({ connector, x, y, scale, turned, primary, width: size.get(connector)[1], height: size.get(connector)[2] }));
     };
     const layout = async (list) => {
       const [serial, monitors] = await config.GetCurrentState();
@@ -341,13 +342,14 @@ export async function startGnome({ dir = os.tmpdir(), screens = [{ width: 1920, 
         // Mutter's own number for a scaling: 1.25 may be 1.2500000298.
         const scale = mode[5].reduce((best, s) => (Math.abs(s - (want.scale ?? 1)) < Math.abs(best - (want.scale ?? 1)) ? s : best));
         const at = { x: want.x ?? 0, y: want.y ?? below };
-        below = Math.max(below, at.y + Math.round(mode[2] / scale));
-        return [at.x, at.y, scale, 0, i === 0, [[want.connector, mode[0], {}]]];
+        const turned = want.turned ?? 0;
+        below = Math.max(below, at.y + Math.round(mode[turned % 2 ? 1 : 2] / scale));
+        return [at.x, at.y, scale, turned, i === 0, [[want.connector, mode[0], {}]]];
       });
       await config.ApplyMonitorsConfig(serial, 1, wanted, {});
       const same = async () => {
         const now = await screensNow();
-        return now.length === wanted.length && wanted.every(([x, y, scale, , , [[connector]]]) => now.some((s) => s.connector === connector && s.x === x && s.y === y && Math.abs(s.scale - scale) < 0.001));
+        return now.length === wanted.length && wanted.every(([x, y, scale, turned, , [[connector]]]) => now.some((s) => s.connector === connector && s.x === x && s.y === y && s.turned === turned && Math.abs(s.scale - scale) < 0.001));
       };
       if (!(await until(same, 5000)) || !(await until(() => ask(`Main.layoutManager.monitors.length === ${wanted.length}`), 5000))) throw new Error('the screens did not come to be as asked');
       return screensNow();
