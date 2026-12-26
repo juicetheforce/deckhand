@@ -97,7 +97,7 @@ console.log(`${part} (GNOME${gnome.ubuntu ? ', Ubuntu\'s own session' : ''}, up 
 Object.assign(process.env, gnome.env);
 
 const load = (file) => import(path.join(REPO, 'dist', file));
-const { brightnessFrame, canvasFrame, followFrame, groundFrame, lockFrame, placeFrame, quitFrame, touchFrame, whereFrame } = await load('drivers/panel-frames.js');
+const { brightnessFrame, canvasFrame, followFrame, groundFrame, imageFrame, lockFrame, placeFrame, quitFrame, touchFrame, whereFrame } = await load('drivers/panel-frames.js');
 const { pixels } = await load('deck-place.js');
 
 /** The real helper by itself, everything it says kept. */
@@ -322,8 +322,26 @@ async function windowPart() {
     await shows(MAIN, (f) => boxOf(f, BLUE)?.[3] === 1080);
     check('one that hangs over the edge of its screen is not on the next', boxOf(await nowOn(OTHER), BLUE) === null);
 
+    // Cut at its left and its top, by a part of a step: one key drawn again, and a click, are where they should be all the same.
+    deck.send(whereFrame(OTHER));
+    deck.send(placeFrame('top-left,5,3,200,100,29,17,29,41,0,1'));
+    const cut = await until(() => deck.said('ready').at(-1).output === OTHER) && deck.said('ready').at(-1);
+    deck.show(shadowed({ left: pixels(29, 1.5), top: pixels(17, 1.5), right: cut.width - pixels(29, 1.5) - pixels(200, 1.5), bottom: cut.height - pixels(17, 1.5) - pixels(100, 1.5) }), cut);
+    const [x0, y0] = [pixels(5, 1.5), pixels(3, 1.5)];
+    check('at a corner of the other screen, its shadow cut at both edges', (await shows(OTHER, (f) => boxOf(f, BLUE, EDGE)?.join() === [x0, y0, x0 + 300, y0 + 150].join())) !== false, boxOf(await nowOn(OTHER), BLUE, EDGE));
+    deck.send(imageFrame(pixels(29, 1.5) + 31, pixels(17, 1.5) + 40, 50, 30, filled(GREEN)(50, 30)));
+    check('…a key drawn on it is where it was put', (await shows(OTHER, (f) => boxOf(f, GREEN, EDGE)?.join() === [x0 + 31, y0 + 40, x0 + 81, y0 + 70].join())) !== false, boxOf(await nowOn(OTHER), GREEN, EDGE));
+    const hit = (await deck.during(() => pointer.click((x0 + 40.5) / 1.5, 1080 + (y0 + 50.5) / 1.5))).find((e) => e.edge === 'down');
+    check('…and a click on that is told at it', hit && Math.abs(hit.x - (pixels(29, 1.5) + 40)) <= 1.5 && Math.abs(hit.y - (pixels(17, 1.5) + 50)) <= 1.5, hit);
+    deck.send(whereFrame(MAIN));
+    await until(() => deck.said('ready').at(-1).output === MAIN);
+    deck.show(filled(BLUE));
+
     // On the lock screen there is no dock, and it comes back in steps after: a deck beside it is not to be seen to move.
+    const readies = deck.said('ready').length + 1;
     deck.send(placeFrame('top-left,24,24,200,100,0,0,0,0,0,1'));
+    await deck.ready(readies);
+    deck.show(filled(BLUE));
     await shows(MAIN, (f) => boxOf(f, BLUE)?.join() === [bar[0] + 24, bar[1] + 24, bar[0] + 224, bar[1] + 124].join());
     await gnome.ask(`(() => {
       global.test.seen = [];
@@ -345,7 +363,7 @@ async function windowPart() {
     // The dock put away for good is another matter: the deck has that room.
     if (gnome.ubuntu) {
       await gnome.ask(`(() => { const e = Main.extensionManager.lookup('ubuntu-dock@ubuntu.com'); return Main.extensionManager.disableExtension(e.uuid); })()`);
-      check('a dock that goes while it is not locked: the deck moves to its room', (await shows(MAIN, (f) => boxOf(f, BLUE)?.join() === [24, bar[1] + 24, 224, bar[1] + 124].join())) !== false && deck.said('ready').length === 2, [boxOf(await nowOn(MAIN), BLUE), deck.said('ready').length]);
+      check('a dock that goes while it is not locked: the deck moves to its room', (await shows(MAIN, (f) => boxOf(f, BLUE)?.join() === [24, bar[1] + 24, 224, bar[1] + 124].join())) !== false && deck.said('ready').length === readies, [boxOf(await nowOn(MAIN), BLUE), deck.said('ready').length]);
       await gnome.ask(`Main.extensionManager.enableExtension('ubuntu-dock@ubuntu.com')`);
       check('…and back out of its way', (await shows(MAIN, (f) => boxOf(f, BLUE)?.join() === [bar[0] + 24, bar[1] + 24, bar[0] + 224, bar[1] + 124].join())) !== false, boxOf(await nowOn(MAIN), BLUE));
     }
@@ -585,6 +603,7 @@ async function daemonSide(configOf, { key }) {
   };
   const side = {
     logged,
+    driver,
     device: null,
     session: null,
     said: () => linesOf(SAID),
@@ -758,6 +777,10 @@ async function placedPart() {
     await pointer.wheel(-1);
     await sleep(150);
     check('the wheel over it: a notch up is its step up', deck.session.currentBrightness() === 55, deck.session.currentBrightness());
+    // Three in one movement, as a wheel turned fast or a touchpad's flick gives them.
+    await gnome.ask(`(() => { const { Clutter } = imports.gi; for (let i = 0; i < 3; i++) global.test.mouse.notify_discrete_scroll(0, Clutter.ScrollDirection.UP, Clutter.ScrollSource.WHEEL); })()`);
+    await sleep(150);
+    check('…and one movement is one step, however many it counts', deck.session.currentBrightness() === 60, deck.session.currentBrightness());
     await deck.session.setBrightness(100);
 
     /** From the first page of two, changes to and fro: what was asked, and every frame the screen was given. */
@@ -814,6 +837,10 @@ async function placedPart() {
     const [h0, s0] = [ticks(helper), ticks(server)];
     await sleep(3000);
     check(`at rest for 3 s: no CPU time used by the helper (${ticks(helper) - h0} ticks), nor by Xwayland for it (${ticks(server) - s0})`, ticks(helper) === h0 && ticks(server) - s0 <= 1);
+
+    check('the driver says a deck can be placed on this desktop', (await deck.driver.canPlace()) === true);
+    const refused = await deck.driver.place().then(() => 'placed', (err) => err.code);
+    check('…though not moved by hand yet: that is refused, and the deck is as it was', refused === 'unplaceable' && (await shows(OTHER, (f) => pageOf(f) === 'red', 4000, { area })) !== false && (await since(() => pointer.click(key().x, key().y))) === 'TAP', refused);
 
     await pointer.click(key().x, key().y, 0x111);
     await sleep(250);
