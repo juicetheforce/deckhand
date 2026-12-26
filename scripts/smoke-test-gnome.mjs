@@ -42,8 +42,10 @@ async function until(fn, ms = 5000) {
   return false;
 }
 const settings = path.join(os.homedir(), '.config/dconf/user');
-const written = () => (fs.existsSync(settings) ? `${fs.statSync(settings).mtimeMs} ${fs.readFileSync(settings).toString('base64')}` : 'none');
-const before = written();
+/** Of what the test GNOME is set to, something no desktop is: whether it is in the desktop's own settings, which others there may write to meanwhile. */
+const MARK = 'snapd-prompting@canonical.com';
+const marked = () => fs.existsSync(settings) && fs.readFileSync(settings).includes(MARK);
+const before = marked();
 /** The processes whose environment names a directory. */
 const usersOf = (dir) =>
   fs.readdirSync('/proc').filter((pid) => {
@@ -57,13 +59,14 @@ const usersOf = (dir) =>
 const started = Date.now();
 const gnome = await startGnome({ screens: [{ width: 1920, height: 1080, scale: 1.25 }, { width: 1920, height: 720, scale: 1.5 }] });
 const run = gnome.env.XDG_RUNTIME_DIR;
+const ownMark = await gnome.ask(`global.settings.get_strv('disabled-extensions').includes('${MARK}')`);
 console.log(`a headless GNOME${gnome.ubuntu ? ', Ubuntu\'s own session' : ''}, up in ${((Date.now() - started) / 1000).toFixed(1)} s`);
 try {
   const bus = usersOf(run).find((pid) => fs.readFileSync(`/proc/${pid}/cmdline`, 'latin1').startsWith('dbus-daemon'));
   const its = new Map(fs.readFileSync(`/proc/${bus}/environ`, 'latin1').split('\0').map((v) => [v.split('=')[0], v.slice(v.indexOf('=') + 1)]));
   const dir = path.dirname(run);
   check('its bus was started with directories of its own', ['HOME', 'XDG_CONFIG_HOME', 'XDG_RUNTIME_DIR', 'XDG_DATA_HOME'].every((k) => its.get(k)?.startsWith(`${dir}/`)), [...its]);
-  check('…and nothing of the desktop\'s', its.get('DBUS_SESSION_BUS_ADDRESS') === `unix:path=${run}/bus` && !its.has('DISPLAY') && !its.has('WAYLAND_DISPLAY'), [...its]);
+  check('…and nothing of the desktop\'s', ['SESSION', 'SYSTEM'].every((bus) => its.get(`DBUS_${bus}_BUS_ADDRESS`) === `unix:path=${run}/bus` && gnome.env[`DBUS_${bus}_BUS_ADDRESS`] === `unix:path=${run}/bus`) && !its.has('DISPLAY') && !its.has('WAYLAND_DISPLAY'), [...its]);
 
   if (gnome.ubuntu) {
     const on = await gnome.ask('[...Main.extensionManager._extensions.values()].filter((e) => e.state === 1).map((e) => e.uuid)');
@@ -186,6 +189,6 @@ try {
   await gnome.stop();
 }
 check('stopped, it leaves no process and no directory', usersOf(run).length === 0 && !fs.existsSync(path.dirname(run)), usersOf(run));
-check('and the desktop\'s settings are as they were, not written at all', written() === before);
+check('and none of its settings are in the desktop\'s', ownMark && marked() === before, [ownMark, before]);
 console.log(failures === 0 ? '\ntest-gnome: all checks passed' : `\n${failures} check(s) failed`);
 process.exit(failures === 0 ? 0 : 1);

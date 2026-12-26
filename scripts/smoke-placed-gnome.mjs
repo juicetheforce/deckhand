@@ -31,7 +31,7 @@
  *   DECKHAND_GNOME=container for the container
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, openSync, readFileSync, writeSync } from 'node:fs';
+import { existsSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,17 +43,21 @@ const HELPER = path.join(REPO, 'panel/deckhand-panel');
 const PARTS = ['window', 'placed', 'touchscreen'];
 const part = process.argv[2];
 
+if (part && !PARTS.includes(part)) {
+  console.error(`placed-gnome: no part "${part}": ${PARTS.join(', ')}`);
+  process.exit(2);
+}
+if (!existsSync(HELPER)) {
+  console.log('placed-gnome: skipped — no helper built (make -C panel)');
+  process.exit(0);
+}
+const ran = await inside(import.meta.url);
+if (ran?.skipped) {
+  console.log(`placed-gnome: skipped — ${ran.skipped}`);
+  process.exit(0);
+}
+if (ran) process.exit(ran.code);
 if (!part) {
-  if (!existsSync(HELPER)) {
-    console.log('placed-gnome: skipped — no helper built (make -C panel)');
-    process.exit(0);
-  }
-  const ran = await inside(import.meta.url);
-  if (ran?.skipped) {
-    console.log(`placed-gnome: skipped — ${ran.skipped}`);
-    process.exit(0);
-  }
-  if (ran) process.exit(ran.code);
   // Two at a time: more GNOMEs than that at once are given too little of a small machine to keep time.
   const waiting = [...PARTS];
   let failed = 0;
@@ -90,7 +94,13 @@ async function until(fn, ms = 5000) {
 const TMP = await fs.mkdtemp(path.join(os.tmpdir(), `dh-gnome-${part}-`));
 const began = Date.now();
 const SCREENS = [{ width: 1920, height: 1080, scale: 1 }, { width: 1920, height: 720, scale: 1.5 }];
-const gnome = await startGnome({ dir: TMP, screens: part === 'window' ? [...SCREENS, SCREENS[0]] : SCREENS });
+const cleared = () => rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+const gnome = await startGnome({ dir: TMP, screens: part === 'window' ? [...SCREENS, SCREENS[0]] : SCREENS }).catch((err) => {
+  cleared();
+  throw err;
+});
+// However it ends, and after GNOME, whose own is asked for first.
+process.on('exit', cleared);
 const { pointer } = gnome;
 /** The upper screen, with the top bar and the dock, and the lower, at a scaling of its own; and one like the first, off but where it is asked for. */
 const [MAIN, OTHER, TWIN] = (await gnome.screens()).map((s) => s.connector);
@@ -332,8 +342,8 @@ async function windowPart() {
     deck.send(placeFrame('top-left,0,970,200,100,0,0,0,0,0,1'));
     await deck.ready(2);
     deck.show(filled(BLUE));
-    await shows(MAIN, (f) => boxOf(f, BLUE)?.[3] === 1080);
-    check('one that hangs over the edge of its screen is not on the next', boxOf(await nowOn(OTHER), BLUE) === null);
+    check('one that hangs over the edge of its screen is cut there', (await shows(MAIN, (f) => boxOf(f, BLUE)?.[3] === 1080)) !== false, boxOf(await nowOn(MAIN), BLUE));
+    check('…and not on the next', boxOf(await nowOn(OTHER), BLUE) === null);
 
     // As large again as it was with its shadow, and none now: the picture is the same size, and another one all the same.
     let asked = deck.said('ready').length + 1;
@@ -541,11 +551,12 @@ async function windowPart() {
     await below.quit();
 
     const wide = await openWindow('a fullscreen window', { fullscreen: true });
-    check('it is above a fullscreen window', (await shows(MAIN, (f) => at(f, left + 200, top + 50, RED) && !at(f, 20, 10, [0, 0, 0]))) !== false || at(await nowOn(MAIN), left + 200, top + 50, RED));
+    const full = await until(() => gnome.ask(`global.display.focus_window?.title === 'a fullscreen window' && global.display.focus_window.is_fullscreen() && global.display.focus_window.get_monitor() === 0`));
+    check('it is above a fullscreen window', full && at(await nowOn(MAIN), left + 200, top + 50, RED), full);
     await wide.close();
-    const lists = await gnome.ask(`(() => { const { Meta, Shell } = imports.gi; return {
-      tabs: global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null).map((w) => w.title), apps: Shell.AppSystem.get_default().get_running().map((a) => a.get_name()) }; })()`);
-    check('it is in no list of windows, and no app', !JSON.stringify(lists).includes('Deckhand'), lists);
+    // Nothing else is open now; GNOME would call an app made of it "Unknown".
+    const lists = () => gnome.ask(`(() => { const { Meta, Shell } = imports.gi; return [...global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null).map((w) => w.title), ...Shell.AppSystem.get_default().get_running().map((a) => a.get_name())]; })()`);
+    check('it is in no list of windows, and no app', await until(async () => (await lists()).length === 0), await lists());
     check('it is not in the overview', (await gnome.overview(true)) && (await shows(MAIN, (f) => boxOf(f, RED) === null)) !== false);
     check('…and is back after', (await gnome.overview(false)) && (await shows(MAIN, (f) => at(f, left + 200, top + 50, RED))) !== false);
     await gnome.ask('global.workspace_manager.append_new_workspace(true, global.get_current_time()) && null');
@@ -636,8 +647,7 @@ async function windowPart() {
     const deck = new Helper(['--output', OTHER, '--place', 'top-left,100,100,300,200,0,0,0,0,0,1'], { LD_LIBRARY_PATH: dir });
     await deck.ready();
     deck.show(filled(GREEN));
-    await shows(OTHER, (f) => boxOf(f, GREEN, EDGE) !== null);
-    check('it is shown, and libXi was not loaded', !readFileSync(`/proc/${deck.proc.pid}/maps`, 'utf8').includes('libXi.so'));
+    check('it is shown, and libXi was not loaded', (await shows(OTHER, (f) => boxOf(f, GREEN, EDGE) !== null)) !== false && !readFileSync(`/proc/${deck.proc.pid}/maps`, 'utf8').includes('libXi.so'));
     let got = await deck.during(() => pointer.tap(200, 1080 + 200));
     check('one finger works', got.map((e) => e.edge).join() === 'down,up' && Math.abs(got[0].x - 150) <= 2 && Math.abs(got[0].y - 150) <= 2, got);
     got = await deck.during(async () => {
@@ -776,6 +786,7 @@ async function placedPart() {
     check('attached', await deck.attach());
     check('its first page', (await before.shows((f) => pageOf(f) === 'red')) !== false);
     const first = (await before.frames()).map(pageOf).filter(Boolean);
+    await before.close();
     check(`…is whole from its first frame (${first.length})`, first.length > 0 && first.every((p) => p === 'red'), first);
     const ready = (await deck.said()).filter((e) => e.ev === 'ready');
     check('its picture at the screen\'s real pixels, right the first time', ready.length === 1 && ready[0].surface === 'x11-window' && ready[0].scale === 1.5 && ready[0].width === 846 && ready[0].height === 354, ready);
@@ -831,7 +842,9 @@ async function placedPart() {
     await go('faint');
     check('a background at 5% stops it', (await through([left + 12 + 77, key().y])) === '1,0', got);
     await go('fingers');
-    check('a finger beside the deck goes to what is behind', (await since(() => pointer.tap(left - 60, top + 60))) === '');
+    const taps = behind.heard.filter((l) => l === 'pressed').length;
+    got = await during(() => pointer.tap(left - 10, top + 90));
+    check('a finger on the shadow goes to what is behind', got.length === 0 && (await until(() => behind.heard.filter((l) => l === 'pressed').length === taps + 1, 1000)), [got, behind.heard.length]);
     const hold = { x: key().x + 82, y: key().y };
     check('two fingers at once: one key tapped while another is held', (got = await since(async () => {
       await pointer.touch(1, hold.x, hold.y);
@@ -845,14 +858,13 @@ async function placedPart() {
     const atLock = async (press, let_go) => since(async () => {
       await press();
       await sleep(150);
-      if (!(await gnome.lock(true))) check('it locks', false);
+      await gnome.lock(true);
       await sleep(300);
       await let_go();
       await pointer.tap(key().x, key().y, 3);
       await pointer.click(key().x, key().y);
     });
     check('a lock lets go of what a finger holds, and the next does nothing', (got = await atLock(() => pointer.touch(1, hold.x, hold.y), () => pointer.lift(1))) === 'DOWN,UP', got);
-    check('…nor is the deck on the lock screen', pageOf(await nowOn(OTHER, { area })) === null);
     await gnome.lock(false);
     check('…until it is unlocked', await until(async () => (await since(() => pointer.tap(key().x, key().y))) === 'TAP'));
     check('…and of what the mouse holds', (got = await atLock(async () => {
@@ -862,6 +874,12 @@ async function placedPart() {
     await gnome.lock(false);
     await sleep(300);
     check('…and works after', (await since(() => pointer.click(key().x, key().y))) === 'TAP');
+    await go('red');
+    const seenBefore = pageOf(await nowOn(OTHER, { area }));
+    await gnome.lock(true);
+    check('nor is the deck on the lock screen', seenBefore === 'red' && (await shows(OTHER, (f) => samples(f).every((s) => s !== COLOURS.red.key && s !== COLOURS.red.ground), 3000, { area })) !== false, [seenBefore, pageOf(await nowOn(OTHER, { area }))]);
+    await gnome.lock(false);
+    check('…and is after', (await shows(OTHER, (f) => pageOf(f) === 'red', 4000, { area })) !== false);
 
     await go('slider');
     const slide = async (down, move, up) => {
@@ -882,8 +900,8 @@ async function placedPart() {
     await pointer.wheel(-1);
     await sleep(150);
     check('the wheel over it: a notch up is its step up', deck.session.currentBrightness() === 55, deck.session.currentBrightness());
-    // Three in one movement, as a wheel turned fast or a touchpad's flick gives them.
-    await gnome.ask(`(() => { const { Clutter } = imports.gi; for (let i = 0; i < 3; i++) global.test.mouse.notify_discrete_scroll(0, Clutter.ScrollDirection.UP, Clutter.ScrollSource.WHEEL); })()`);
+    // Three in one movement, as a wheel turned fast or a touchpad's flick gives them: 10 to a notch.
+    await gnome.ask(`(() => { const { Clutter } = imports.gi; global.test.mouse.notify_scroll_continuous(0, 0, -30, Clutter.ScrollSource.WHEEL, Clutter.ScrollFinishFlags.NONE); })()`);
     await sleep(150);
     check('…and one movement is one step, however many it counts', deck.session.currentBrightness() === 60, deck.session.currentBrightness());
     await deck.session.setBrightness(100);
@@ -1148,7 +1166,6 @@ try {
   check(`${part} (threw)`, false, err.stack ?? String(err));
 } finally {
   await gnome.stop();
-  await fs.rm(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 console.log(failures === 0 ? `${part}: passed in ${((Date.now() - began) / 1000).toFixed(0)} s` : `${part}: ${failures} check(s) failed`);
 process.exit(failures === 0 ? 0 : 1);

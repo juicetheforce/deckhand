@@ -25,14 +25,14 @@
  *   pointer                  as fake-pointer.mjs's, positions in the desktop's own units: move(x, y), down(button),
  *                            up(button), click(x, y, button), touch(id, x, y), drag(id, x, y), lift(id), tap(x, y, id);
  *                            and wheel(notches), down above 0, each a real wheel's; key(code, down), Linux's own codes
- *   lock(on)                 GNOME locks or unlocks itself; true once it has said so to logind
+ *   lock(on)                 GNOME locks or unlocks itself; true once it has said so to logind, and it throws if it does not
  *   logind                   lock(on) and activate(on): what logind says alone, no lock screen
  *   record(connector, opts)  every frame that screen, where it is now, is given from now on, pixel for pixel: await
  *                            frames() since last asked (the last 1000), shows(test, ms) once the screen shows what
  *                            test(frame) is true of, latest() once no more come; clear() and close(). opts: area, [x, y, w, h] of the screen's pixels, kept
  *                            small: each frame is a picture; cursor: true, the pointer drawn in. A frame is
  *                            { width, height, data, at }: data red, green, blue and alpha, at when it was painted
- *   overview(on)             its overview opened or closed; true once it is
+ *   overview(on)             its overview opened or closed; true once it is, and it throws if it does not
  *   focused()                the title of the window that has the keyboard, or null
  *   ask(js)                  anything of GNOME Shell's own, from inside it: ask('Main.layoutManager.monitors.length')
  *   log()                    what it has written, its own words about X11 and windows included
@@ -524,15 +524,18 @@ export async function startGnome({ dir = os.tmpdir(), screens = [{ width: 1920, 
       pointer,
       logind: login,
       async lock(on) {
-        return (await login.ask(on)) && (await until(() => ask(`Main.screenShield.locked === ${on} && Main.screenShield.active === ${on}`), 5000));
+        if ((await login.ask(on)) && (await until(() => ask(`Main.screenShield.locked === ${on} && Main.screenShield.active === ${on}`), 5000))) return true;
+        throw new Error(`GNOME did not ${on ? 'lock' : 'unlock'}`);
       },
       record,
       async overview(on) {
         await ask(`Main.overview.${on ? 'show' : 'hide'}()`);
-        return until(async () => {
+        const done = await until(async () => {
           const { shown, moving } = await overviewShown();
           return shown === on && !moving;
         }, 5000);
+        if (done) return true;
+        throw new Error(`the overview did not ${on ? 'open' : 'close'}`);
       },
       focused: () => ask('global.display.focus_window?.title ?? null'),
       ask,

@@ -1063,11 +1063,16 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
       check('an X server on it', await until(() => existsSync(`/tmp/.X11-unix/X${display}`)));
       for (const [what, args] of [['placed', ['--place', 'top-left,3,0,333,98,0,0,0,0,0,1']], ['over its whole screen', []]]) {
         const alone = spawn(HELPER, ['--output', 'Virtual-0', ...args], { env: { ...desk, DISPLAY: `:${display}` }, stdio: ['pipe', 'pipe', 'inherit'] });
-        const line = await new Promise((resolve) => alone.stdout.once('data', (chunk) => resolve(chunk.toString())));
-        const loaded = readFileSync(`/proc/${alone.pid}/maps`, 'utf8');
+        const line = await Promise.race([
+          new Promise((resolve) => alone.stdout.once('data', (chunk) => resolve(chunk.toString()))),
+          new Promise((resolve) => alone.once('exit', (code, signal) => setTimeout(() => resolve(`it ended, ${signal ?? code}, saying nothing`), 200))),
+          sleep(8000).then(() => 'nothing said'),
+        ]);
+        const loaded = alone.exitCode === null && alone.signalCode === null ? readFileSync(`/proc/${alone.pid}/maps`, 'utf8') : '';
         check(`with X11 there, one ${what} is a layer surface all the same, and no X11 library is loaded`, /"surface":"layer-shell"/.test(line) && !/"pixels"/.test(line) && !/libX|libxcb/.test(loaded), line);
+        alone.stdin.on('error', () => undefined);
         alone.stdin.end();
-        await new Promise((resolve) => alone.once('exit', resolve));
+        if (alone.exitCode === null && alone.signalCode === null) await new Promise((resolve) => alone.once('exit', resolve));
       }
       server.kill();
     }
