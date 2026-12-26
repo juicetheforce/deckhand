@@ -846,11 +846,10 @@ through Xwayland, which GNOME starts by itself. What is different there:
   touchscreen deck reads its own touchscreen and has no such limit. More than one
   finger on a placed deck needs `libXi` (`libxi6` on Ubuntu), which every GNOME
   desktop has; without it one works.
-- **A game that holds the mouse.** Most games there run through X11, as everything
-  under Wine and Proton does. While one holds the mouse, as many do for looking
-  around, it is given the finger on a placed deck too: the finger clicks in the game,
-  and the deck does nothing. A touchscreen paired as a deck of its own works all the
-  same, and so does a Stream Deck.
+- **A game that holds the mouse.** Many games there run through X11. While one holds
+  the mouse, as for looking around, it is given the finger on a placed deck too: the
+  finger clicks in the game, and the deck does nothing. A touchscreen paired as a
+  deck of its own works all the same, and so does a Stream Deck.
 - **GNOME's own screens.** A deck is not shown in the Activities overview or on the lock
   screen, and is back after. It is on every workspace.
 

@@ -411,7 +411,7 @@ list. GNOME hides it with all windows in the overview and on the lock screen.
   press nobody made; the server marks it as sent, and it is not heard. And a deck
   taken down with a finger on it gives the finger up first: Xwayland never ends a
   touch whose window went, and every X11 program is then told the left button is held.
-- **An X11 program that holds the mouse (a pointer grab, as most games take) gets the
+- **An X11 program that holds the mouse (a pointer grab, as many games take) gets the
   first finger on a placed deck, as a click.** X11 gives it to the holder before it
   looks at any window; only a second one reaches the deck. Reading X11's raw touches
   would give the deck its finger and the game the click as well. A deck that fills
