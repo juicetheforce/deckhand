@@ -501,6 +501,34 @@ await settle('own pixels', async () => {
   check('…and it has no scale of its own to tell the editor, as only a placed deck does', m.pixelScale === undefined, String(m.pixelScale));
   const o = await drawnAs('own', { color: '#804020' });
   check('a page laid out at the screen\'s own pixels is drawn one to one', o.canvas?.width === 1920 && o.images.includes('40,20,240,240') && o.geometry.scale === undefined && o.geometry.outline === undefined, JSON.stringify([o.canvas, o.images, o.geometry.scale]));
+  {
+    // Two pages whose keys come to the same pixels, one of them laid out at twice the size: its labels are still its own.
+    config.decks['output-DP-6'] = { virtual: { output: 'DP-6' } };
+    await plug('DP-6', 'connected');
+    process.env.FAKE_PANEL_RGBA_MAX = String(240 * 240 * 4);
+    const pages = { once: { panel: layouts.own, ...page() }, twice: { panel: panel({ width: 3840, height: 1440 }, 2), ...page() } };
+    const faceAfter = async (...order) => {
+      const dev = await (await driver.list()).find((f) => f.id === 'output-DP-6').open();
+      const session = new DeckSession(dev, { serial: 'output-DP-6', hardware: config.decks['output-DP-6'], layout: { startPage: order[0], panel: layouts.own, pages }, defaults: {}, switchProfile: async () => {}, failures: new KeyFailures(), profileOf: () => 'p', onActionNeeded: () => {} });
+      const drawn = async (fn) => {
+        const from = (await frames()).length;
+        const faces = async () => (await frames()).slice(from).filter((f) => f.type === 'I');
+        await fn();
+        await until(async () => (await faces()).length >= 2);
+        return (await faces()).findLast((f) => f.x === 40 && f.y === 20)?.rgba;
+      };
+      let face = await drawn(() => session.start());
+      for (const next of order.slice(1)) face = await drawn(() => session.goToPage(next));
+      const { scale, outline } = session.geometry;
+      await session.close();
+      await driver.list();
+      return { face, scale, outline };
+    };
+    const [first, after, back] = [await faceAfter('twice'), await faceAfter('once', 'twice'), await faceAfter('twice', 'once')];
+    check('one laid out at twice the size, its keys on the same pixels: drawn at its own scale after the other page too', first.face !== undefined && after.face === first.face && after.scale === 0.5 && after.outline === first.outline, JSON.stringify([first.scale, after.scale, after.outline, after.face === first.face]));
+    check('…and that one at its own, after this', back.scale === undefined && back.outline === undefined && back.face !== undefined && back.face !== first.face, JSON.stringify([back.scale, back.outline]));
+    delete process.env.FAKE_PANEL_RGBA_MAX;
+  }
   const t = await drawnAs('tall');
   check('one of another shape is fitted into them, centred', t.canvas?.width === 1920 && t.images.includes('520,20,240,240'), JSON.stringify(t.images));
   const picture = path.join(TMP, 'own-pixels.png');

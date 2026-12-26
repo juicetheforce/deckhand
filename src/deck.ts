@@ -1408,7 +1408,11 @@ function scaledLabel(display: Display, scale: number | undefined): Display {
 /** Nothing on it at all, as the editor says it of a key (model.ts keyKind). */
 const emptyKey = (button: ButtonDef | undefined): boolean => !button || Object.keys(button).length === 0;
 
-/** Whether two sets of controls are the same, key for key: where each is, its size and its shape. */
+/**
+ * Whether two pages' controls are drawn the same, key for key: where each is, its size and its shape,
+ * and the scale of its label and its outline, which two pages laid out at different sizes do not share.
+ */
 function sameControls(a: DeckGeometry, b: DeckGeometry): boolean {
-  return JSON.stringify(a.keys) === JSON.stringify(b.keys) && JSON.stringify(a.canvas ?? null) === JSON.stringify(b.canvas ?? null);
+  const drawn = ({ keys, canvas, scale, outline }: DeckGeometry): string => JSON.stringify([keys, canvas ?? null, scale ?? null, outline ?? null]);
+  return drawn(a) === drawn(b);
 }
