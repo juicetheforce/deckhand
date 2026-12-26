@@ -776,10 +776,11 @@ int platform_open(const char *name, const struct panel_place *at, struct panel_o
     if (x11_open(place.on ? &pressed : NULL)) {
       int code = open_x11(info, err, errlen);
       if (code != 3 || place.on) return code;
-      /* X11 is there and cannot show it. A deck that fills its output has another way. */
+      /* X11 is there and cannot show it. A deck that fills its output has another way, if that has not gone meanwhile. */
       x11_close();
       on_x11 = 0;
       info->pixels_w = info->pixels_h = 0;
+      if (!target) { snprintf(err, errlen, "no output named %s", name); return 2; }
     }
   }
   if (!layer_shell && !wm_base) { snprintf(err, errlen, "the compositor has neither layer-shell nor xdg-shell"); return 4; }
@@ -1347,14 +1348,18 @@ int platform_move(const struct panel_place *at) {
   int above = place.above;
   struct panel_place was = place;
   place = *at;
-  if (on_x11) return x11_there && put_x11() == 1;
+  int other_size = was.w != place.w || was.h != place.h || was.shadow_left != place.shadow_left || was.shadow_top != place.shadow_top ||
+                   was.shadow_right != place.shadow_right || was.shadow_bottom != place.shadow_bottom;
+  if (on_x11) {
+    x11_owed |= other_size;
+    return x11_there && put_x11() == 1;
+  }
   /* No surface yet, or no output: it is made at the new place. */
   if (!surface || !layer_surface || !place.on) return 0;
   spilled = 0;
   if (above != place.above && zwlr_layer_surface_v1_get_version(layer_surface) >= ZWLR_LAYER_SURFACE_V1_SET_LAYER_SINCE_VERSION)
     zwlr_layer_surface_v1_set_layer(layer_surface, place.above ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_TOP);
-  int changed = apply_place() || was.w != place.w || was.h != place.h || was.shadow_left != place.shadow_left || was.shadow_top != place.shadow_top ||
-                was.shadow_right != place.shadow_right || was.shadow_bottom != place.shadow_bottom;
+  int changed = apply_place() || other_size;
   wl_surface_commit(surface);
   /* Another size comes with the compositor's configure; the same size showing another part of the picture does not. */
   char err[128];

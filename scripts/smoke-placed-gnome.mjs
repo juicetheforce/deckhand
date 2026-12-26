@@ -259,6 +259,15 @@ async function windowPart() {
       await helper.quit();
       await sleep(150);
       check('…and the server lives', !crashed());
+      if (args.length === 0) {
+        // Its screen unplugged while it still waits for one: it ends, and says why, as when there is none to begin with.
+        const unplugged = new Helper(['--output', OTHER], { DISPLAY: `:${display}`, XAUTHORITY: '' });
+        await sleep(600);
+        await gnome.layout([{ connector: MAIN, scale: 1 }]);
+        const code = await Promise.race([unplugged.gone, sleep(6000)]);
+        check('…and its screen unplugged meanwhile: it says there is no such screen', code === 2 && /no output named/.test(unplugged.events[0]?.message ?? ''), [code, unplugged.proc.signalCode, unplugged.events]);
+        await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 1.5 }]);
+      }
       server.kill();
       await until(crashed);
     }
@@ -323,6 +332,14 @@ async function windowPart() {
     deck.show(filled(BLUE));
     await shows(MAIN, (f) => boxOf(f, BLUE)?.[3] === 1080);
     check('one that hangs over the edge of its screen is not on the next', boxOf(await nowOn(OTHER), BLUE) === null);
+
+    // As large again as it was with its shadow, and none now: the picture is the same size, and another one all the same.
+    let asked = deck.said('ready').length + 1;
+    deck.send(placeFrame('top-left,300,200,200,100,29,17,29,41,0,1'));
+    await deck.ready(asked);
+    deck.show(filled(BLUE));
+    deck.send(placeFrame('top-left,300,200,258,158,0,0,0,0,0,1'));
+    check('its shadow gone and as much larger: it asks for its picture again', (await deck.ready(++asked, 2000)) !== undefined, deck.said('ready').length);
 
     // Cut at its left and its top, by a part of a step: one key drawn again, and a click, are where they should be all the same.
     deck.send(whereFrame(OTHER));
