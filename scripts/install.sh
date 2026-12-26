@@ -179,6 +179,10 @@ UINPUT_SYSFS=/sys/class/misc/uinput     # present only once the uinput module is
 UINPUT_HEADER=/usr/include/linux/uinput.h
 # The virtual-deck display helper (panel/) is built against libwayland-client.
 WAYLAND_HEADER=/usr/include/wayland-client.h
+# And compiled against four X11 headers: where the compositor has no layer-shell
+# (GNOME) its window is an X11 one. It loads the X11 libraries there, as it
+# starts, and is linked to none of them, so only a build asks for anything.
+X11_HEADERS_DIR=/usr/include/X11
 LOGIND_SEATS_DIR=/run/systemd/seats
 SYSCTL_DIR=/proc/sys
 OS_RELEASE=/etc/os-release
@@ -194,6 +198,14 @@ missing() { PREFLIGHT_MISSING_KEYS+=("$1"); PREFLIGHT_MISSING+=("$2"); }
 caution() { PREFLIGHT_WARNINGS+=("$1"); }
 
 has_command() { command -v "$1" >/dev/null 2>&1; }
+
+# One of those X11 headers. Each comes from a package of its own, named after
+# its library.
+x11_header() {   # x11_header <file in X11_HEADERS_DIR> <key> <library>
+  local package="${3,,}"   # libXext: libxext on Debian and Arch
+  [ -f "$X11_HEADERS_DIR/$1" ] && return 0
+  missing "$2" "$X11_HEADERS_DIR/$1: the virtual-deck display helper is compiled against $3. Install its development files ($3-devel on Fedora, $package-dev on Debian and Ubuntu, $package on Arch)."
+}
 
 # Whether gio has `gio launch`, which came in GLib 2.72: an older gio prints
 # its general usage instead. Read into a variable, not piped into grep -q.
@@ -327,6 +339,10 @@ preflight_checks() {
       || missing uinput-header "$UINPUT_HEADER: the helper is built against the kernel's uinput header. Install your distribution's kernel headers for userspace (kernel-headers on Fedora, linux-libc-dev on Debian and Ubuntu)."
     [ -f "$WAYLAND_HEADER" ] \
       || missing wayland-header "$WAYLAND_HEADER: the virtual-deck display helper is built against libwayland-client. Install its development files (wayland-devel on Fedora, libwayland-dev on Debian and Ubuntu, wayland on Arch)."
+    x11_header Xlib.h               x11-header    libX11
+    x11_header extensions/shape.h   xext-header   libXext
+    x11_header extensions/Xrandr.h  xrandr-header libXrandr
+    x11_header extensions/XInput2.h xi-header     libXi
   fi
 
   # The virtual keyboard. Whether it is writable is the udev rule's business,
@@ -487,9 +503,9 @@ release_checks() {
 #
 # Checked against a real machine, and marked "checked" per cell: every dnf
 # cell (Fedora 44, `dnf list` / `dnf provides`), apt's pactl, node and npm
-# (Ubuntu 26.04), and every gio cell (containers, below). The rest, including
-# every other pacman cell, are unchecked; the guard makes a wrong one print
-# nothing rather than a wrong name.
+# (Ubuntu 26.04), and every gio and X11 cell (containers, below). The rest,
+# including every other pacman cell, are unchecked; the guard makes a wrong one
+# print nothing rather than a wrong name.
 pkg_candidates() {   # pkg_candidates <manager> <key> -> candidate names, best first
   case "$1:$2" in
     apt:pactl)             echo "pulseaudio-utils" ;;          # checked: Ubuntu 26.04
@@ -517,6 +533,22 @@ pkg_candidates() {   # pkg_candidates <manager> <key> -> candidate names, best f
     apt:wayland-header)    echo "libwayland-dev" ;;
     dnf:wayland-header)    echo "wayland-devel" ;;             # checked: Fedora 44 (rpm -qf)
     pacman:wayland-header) echo "wayland" ;;
+
+    # The X11 headers, one package each. Checked in containers, 2026-12-25: the
+    # packages installed, each header owned by its own, and the four enough to
+    # compile against.
+    apt:x11-header)        echo "libx11-dev" ;;                # checked: Ubuntu 26.04, Debian 12
+    dnf:x11-header)        echo "libX11-devel" ;;              # checked: Fedora 45
+    pacman:x11-header)     echo "libx11" ;;                    # checked: Arch
+    apt:xext-header)       echo "libxext-dev" ;;               # checked: Ubuntu 26.04, Debian 12
+    dnf:xext-header)       echo "libXext-devel" ;;             # checked: Fedora 45
+    pacman:xext-header)    echo "libxext" ;;                   # checked: Arch
+    apt:xrandr-header)     echo "libxrandr-dev" ;;             # checked: Ubuntu 26.04, Debian 12
+    dnf:xrandr-header)     echo "libXrandr-devel" ;;           # checked: Fedora 45
+    pacman:xrandr-header)  echo "libxrandr" ;;                 # checked: Arch
+    apt:xi-header)         echo "libxi-dev" ;;                 # checked: Ubuntu 26.04, Debian 12
+    dnf:xi-header)         echo "libXi-devel" ;;               # checked: Fedora 45
+    pacman:xi-header)      echo "libxi" ;;                     # checked: Arch
 
     # Fedora has no unversioned nodejs package; /usr/bin/node comes from
     # nodejsNN-bin. Newest first, so the floor of 22.12 is cleared by whichever
@@ -598,7 +630,7 @@ install_command() {   # install_command <manager> <package>...
 # them; the offer only the missing ones.
 package_keys() {
   if is_release; then echo "libusb curl xz pactl gio apparmor-parser"
-  else echo "node npm make cc uinput-header wayland-header pactl gio apparmor-parser"
+  else echo "node npm make cc uinput-header wayland-header x11-header xext-header xrandr-header xi-header pactl gio apparmor-parser"
   fi
 }
 
