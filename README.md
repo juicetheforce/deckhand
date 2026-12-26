@@ -443,11 +443,11 @@ And what it doesn't do well yet:
   until then. Changes made from VTube Studio's own window go through the
   model's hotkeys and are seen. Its beta has an event for every expression
   change, which Deckhand uses when it's there.
-- **Virtual decks need Wayland**, and have only been tried on KDE Plasma.
-  On GNOME the panel is a fullscreen window instead, which hasn't been
-  tried: it should take the keyboard focus once when it appears, and show in
-  the window list, and a see-through background may not show through there.
-  X11 isn't supported.
+- **Virtual decks need Wayland**, and have been tried on KDE Plasma and on
+  Ubuntu's GNOME. On GNOME they are shown through Xwayland, which it brings.
+  Without that, a touchscreen deck is a fullscreen window, which takes the
+  keyboard each time it appears and shows in the window list, and a deck
+  placed on a screen isn't shown. An X11 desktop isn't supported.
 - **A touch on a virtual deck whose screen has gone to sleep** presses the
   key under it.
 - **A rotated touchscreen** hasn't been tried.

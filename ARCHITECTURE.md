@@ -46,7 +46,7 @@ editor (Electron/React) — config producer only
   has to just work does not take that risk. A release carries its own Node for
   the daemon, as it carries its own Electron for the editor.
 - **The display helper** (`panel/`, C, linking only libc and
-  `libwayland-client`) shows a virtual deck: a touchscreen used as a deck, or
+  `libwayland-client`; on GNOME it loads X11's libraries as it starts) shows a virtual deck: a touchscreen used as a deck, or
   a panel placed on any screen and pressed with the mouse (below).
   One runs per connected virtual deck's screen, started by the daemon, and
   talks to it over its own pipes, never the socket. It composes the images
@@ -149,10 +149,12 @@ is added, for every page made without a choice.
   (`src/geometry.ts`), not written to the config, so the deck and the editor
   draw the same; a custom page's controls keep the shape each was given.
 - **The screen is drawn on a Wayland layer-shell surface on the `overlay`
-  layer** that never takes keyboard focus, on the chosen output; where the
-  compositor has no layer-shell (GNOME), a fullscreen window on it — a path not
-  yet tried on a real GNOME desktop. Two standard protocols and one fallback: no
-  per-desktop code, and no portal.
+  layer** that never takes keyboard focus, on the chosen output. **Where the
+  compositor has no layer-shell (GNOME), it is an X11 window** through Xwayland
+  ("On GNOME", below); and where there is no X11 either, a fullscreen Wayland
+  window, which takes the keyboard whenever it appears and is in the window
+  list. Which is decided as the helper starts, by what is there and never by the
+  desktop's name; and there is no portal.
 - **Touch is read from the touchscreen directly and grabbed**, below the
   compositor, so the desktop never sees it and nothing depends on which
   display the desktop thinks the touchscreen belongs to — which KDE Plasma
@@ -311,9 +313,9 @@ driver, session, pages and hit test; what differs is below them.
   from it, a size, whether it stays above fullscreen apps. The helper turns
   that into a layer-shell surface of its own, anchored to the corner, on the
   `overlay` layer or `top`; another platform's helper would make its own kind
-  of window from the same words. On a desktop without layer-shell it exits
-  saying so, and the daemon does not try again: an ordinary Wayland window cannot
-  be placed, and takes the keyboard.
+  of window from the same words, as GNOME's does (below). On a desktop with neither
+  layer-shell nor X11 it exits saying so, and the daemon does not try again: an
+  ordinary Wayland window cannot be placed, and takes the keyboard.
 - **The stored size is the page's area.** The frame's padding, the border inside
   it, the strip with the deck's name and the shadow around it are added, so changing
   the frame never touches a page.
@@ -356,6 +358,54 @@ driver, session, pages and hit test; what differs is below them.
   opened once the one before it on that screen is there; one turned back on, or
   whose screen comes back, comes up on top. Putting it back under the others would
   mean showing each of those again.
+
+**On GNOME a deck is an X11 window the window manager is told to leave alone**
+(override-redirect; `panel/x11.c`), a placed one and one that fills its screen
+alike. mutter has no layer-shell, and an ordinary Wayland window there cannot say
+where it goes, takes the keyboard each time it appears, letters typed meanwhile
+going nowhere, and is an app of its own in the dock. This one is where it asks to
+be, never has the keyboard, is above every other window, a fullscreen app's too (so
+"Above fullscreen apps" cannot be turned off there), on every workspace and in no
+list. GNOME hides it with all windows in the overview and on the lock screen.
+
+- **`wayland.c` goes on following the screens and keeping the canvas**; `x11.c` is the
+  window alone. X11 knows a screen's place in its own pixels and Wayland its size in
+  units and its real pixels, and it takes both to draw sharply.
+- **The X11 libraries are loaded, never linked** (`dlopen`), and only once there is
+  no layer-shell, so no other desktop needs them, the helper's linked libraries are
+  what they were, and a release still runs where glibc is 2.28. `libXi` alone may be
+  missing: a placed deck then takes one finger.
+- **Nothing is shown before the window manager has answered.** Xwayland starts with
+  the first X11 program there is, which at a login can be the deck, and lets
+  programs in a moment before mutter has their windows redirected to it. A window
+  shown in that moment has no surface behind it, and the first thing drawn there
+  crashes Xwayland, and GNOME with it: the whole session. mutter answers a question
+  put to its selection only from its main loop, by when all that is done.
+- **Drawn from the screen's own pixels.** mutter gives X11 one scale for all the
+  screens, the largest rounded up, and makes each window smaller to fit its screen,
+  with a linear filter. So the screen's own pixels are drawn, and given to X11 as the
+  picture that filter turns back into them: exact at 100% and 200%, and at 125% and
+  150% but for the darkest beside the brightest, where a sixth of the step is lost.
+  At any other scaling X11's own pixels are drawn. The pixels to a unit are worked
+  out from the two sizes of the screen, never assumed. A deck that fills its screen
+  is drawn so too, whatever size it is laid out at, while the size the editor is told
+  stays what it was, so no layout comes to be one made for another screen.
+- **A frame is seen whole**: what changed goes into a pixmap, however many requests
+  that takes, and from there to the window in one. The next waits until the server
+  has taken the last, so a burst of changes is shown as the last of them.
+- **It follows its screen.** Such a window keeps its place on the desktop, not on its
+  screen, so when the screens change it is moved after its own, and it is down while
+  that is away, or it would be on whichever took the place. (For one frame it is:
+  mutter paints before it can be told.) The window holds the deck's whole picture,
+  so a move draws nothing again.
+- **It keeps clear of the top bar and a dock** by the room mutter says they leave on each
+  screen. **Through a lock it keeps the room it had**, which is why the daemon tells
+  the helper of one: Ubuntu's dock is not there on the lock screen and comes back in
+  steps after, and a deck beside it would be seen to jump aside at every unlock.
+- **A finger GNOME takes away is lifted at once; a mouse button held is not told of**
+  until the pointer is over an X11 window again. The lock does not depend on it, the
+  daemon letting go of everything itself; a key held with the mouse as the overview
+  opens stays held until the pointer is back.
 
 **Decks are moved and resized on the screens themselves**, never by dragging one in
 normal use: Reposition… in the editor, the one way in, starts it, over the socket
@@ -714,15 +764,13 @@ headless, software-rendered KWin skipped it behind an opaque deck and spent
 29–30% against 3–5% with a see-through one. So on a desktop drawing without a
 GPU, see-through belongs on screens where nothing moves behind the deck.
 Deckhand itself spends the same in every case, and nothing of it runs on a
-clock. Where the compositor
-has no layer-shell (GNOME) the deck is a full-screen window, which may not
-show through; the editor says so there. Not yet tried on GNOME.
+clock. On GNOME it shows through as well.
 
 **A texture is a small image repeated at the screen's own pixels**, from the
 deck's top left corner, never scaled with the deck or the desktop's scaling: a
 weave is the same on a small deck and a large one, and never blurred. A deck that fills a
 touchscreen at a fractional scaling is the one exception, since the desktop
-resizes that whole deck. It is one layer with the image, so a page has
+resizes that whole deck (not on GNOME). It is one layer with the image, so a page has
 one or the other. **The three built-in ones are drawn by a script**
 (`scripts/make-textures.mjs`) from a description of the material — a twill of
 tows that catch the light, thousands of single scratches all one way — that is
@@ -919,6 +967,11 @@ is here so the test is not "fixed" instead.
 | `src/label-fit.ts`, Settings' Label font (`editor/src/main/fonts.ts`) | **measured label widths are kept per font**, or a font change would cut labels by another face's widths; a font that is not installed falls back to the default in the style itself. **The installed fonts are asked of fontconfig only when Settings opens**, never kept, watched or polled. A font or key colour change is a config reload: each key drawn once. Held by `smoke-appearance`, `appearance.test.ts` and `check:settings` |
 | an action's `active()`, `DeckSession.liveFaces()`, `editor/src/renderer/model.ts`'s `faceIcon` | **the editor's grid draws a key with states as the deck draws it**: the daemon's status reports each shown key's state — its built-in's, and whether its active icon applies, two answers because they can differ (Input mode's built-in calls voice activity active; the key calls push-to-talk its active state) — and the grid draws by the deck's rules, only while it shows the page the deck is on. `active()` is the one definition: `describe()` draws by it. A redraw in another state tells the editor — no timer of its own. Before, every such key showed its default state in the grid whatever the deck showed. Held by `smoke-live-faces` and the editor's unit tests |
 | `src/deck-place.ts`, `src/deck-frame.ts`, `panel/wayland.c`'s placed surface | **the size in the config is the page's area, and lengths become pixels by one rounding in both languages** (`pixels()`), so the deck's edge is at the same pixel for both; **the surface is always a whole number of pixels** (`whole_pixels`), or KWin stretches it and every key blurs; the shadow is only outside the outline, and cut at the screen's edge. Held by `smoke-placed` |
+| `panel/x11.c`'s `ask_manager`, `managed` | **no window is shown through X11 before the window manager has answered**: one shown before mutter has the root's windows redirected crashes Xwayland, and GNOME's session with it, and at a login the deck can be what starts Xwayland. Its name, its properties and its selection are all there too early; only an answer comes after. Held by `smoke-placed-gnome`, on an X server with no window manager |
+| `panel/x11.c`'s `work_out`, `enlarge` | **the window starts and ends on a whole pixel of its screen** (every 2 units at 150%, every 4 at 125%), or everything in it is shifted by part of one; the clear room that adds is outside the deck, which is at the pixel its place says; **the pixels to a unit come of X11's size for the screen and Wayland's, both, and while they disagree the window is down**. `enlarge`'s answers are mutter's filter undone: 3 pixels as 4, 5 as 8. Held by `smoke-placed-gnome`, by the screens' own pixels |
+| `panel/x11.c`'s `find_room`, the `L` frame, `PanelDevice.tellLock()` | **a placed deck keeps the room it has while the session is locked and for half a second after**, and reads it again otherwise once it has been still for a moment: mutter says it in two steps after a change of screens. Only a helper that shows an X11 window is told of the lock. Held by `smoke-placed-gnome`, by the window's place in every frame of an unlock, and `smoke-placed` |
+| `panel/x11.c`'s `load`, `panel/Makefile`'s `-pie` | **no X11 library is linked, and none is loaded where there is a layer-shell**. `dlopen` is asked for weakly, since before glibc 2.34 it was in a library of its own, and `-pie` is what leaves that to the loader: without it the release's linker answers "not there" for good. Held by `smoke-placed`, `smoke-placed-gnome` and the release's `check_links` |
+| `src/geometry.ts`'s `geometryAt`, the helper's `"pixels"` | **a deck that fills its screen is drawn at the pixels the helper gives, and laid out, paired and reported at the size it gives beside them**: the first is what is sharp, the second what every layout on that screen was made for. Where the helper gives none, on every desktop with a layer-shell, nothing is scaled. Held by `smoke-virtual`, `smoke-virtual-touch` and `smoke-placed-gnome` |
 | `src/drivers/virtual.ts`'s `drawPlaced` / `sendPlaced`, `DeckSession.renderPage()`'s `pageDrawn` | **a placed deck's page is sent whole**: nothing until its background and every key are drawn, then all of it between "hold" and "let go"; the canvas frame clears nothing. A page, a resize, a wake or a sleep that comes meanwhile starts it again, and the older one is dropped. Held by `smoke-placed`, frame by frame with the real helper |
 | `panel/panel.c`'s `update_clickable`, `dim_drawn`, `panel/wayland.c`'s pointer | **a placed deck takes clicks only where something is drawn inside its outline**, so a background at 0% lets them through and one at 1% does not; **it dims its own pixels and never its alpha**; **the pointer leaving is a lift**, as no button-up comes after a lock; only the left button is a touch, and a move is told only for a contact the daemon follows. Held by `smoke-placed` |
 | `src/deck-place.ts`'s `around()`, `src/name-strip.ts` | **what a frame adds to a page is worked out in one place**, the strip's height with it: the daemon, placing's rules, the editor's picture, the dialog's and Settings' sizes all ask it. A deck's height is never its page's and twice the padding. **The editor and the deck draw the strip from the same numbers**, and the letters' tone is the deck's to say. Held by `smoke-placed`, `smoke-placing-rules` and `check:frame` |
@@ -1011,7 +1064,8 @@ everything after the app directory is staged:
   is not in a commit. The two binaries Deckhand compiles, the input and
   display helpers, are compiled on AlmaLinux 8 (glibc 2.28); every other
   native file is an upstream prebuild. Then every binary in the package is read, and the release is
-  refused if any needs a newer glibc or libstdc++ than the floor — a failure on
+  refused if any needs a newer glibc or libstdc++ than the floor, or if either of those two is linked to
+  anything beyond what it should be — a failure on
   the maintainer's machine instead of a stranger's. Before publishing, the
   package is loaded in containers of the distributions it claims, installed
   the way a user installs it, and the tests are run against that install.

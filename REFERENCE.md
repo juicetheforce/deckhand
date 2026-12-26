@@ -126,10 +126,15 @@ nothing. On top of the release's requirements (bar curl and xz), it needs:
   `/usr/bin/node` — the service runs the Node the install was built with —
   plus `npm`. If your distribution's Node is older, you need nvm or a
   third-party repository; the installer will not replace it.
-- `gcc` and `make`, your distribution's kernel headers, and Wayland's
+- `gcc` and `make`, your distribution's kernel headers, Wayland's
   client development files (`wayland-devel` on Fedora, `libwayland-dev` on
-  Debian and Ubuntu, `wayland` on Arch), to build the two helpers: key
-  injection, and the virtual decks' display.
+  Debian and Ubuntu, `wayland` on Arch) and four of X11's (`libX11-devel`,
+  `libXext-devel`, `libXrandr-devel` and `libXi-devel` on Fedora; `libx11-dev`,
+  `libxext-dev`, `libxrandr-dev` and `libxi-dev` on Debian and Ubuntu; `libx11`,
+  `libxext`, `libxrandr` and `libxi` on Arch), to build the two helpers: key
+  injection, and the virtual decks' display. X11 is for GNOME; its libraries
+  are loaded there and nowhere else, so a desktop that needs none only has to
+  build against the headers.
 - Network access during the install, for `npm ci` and the editor's Electron.
 
 To follow releases from source, clone a tag instead
@@ -144,7 +149,8 @@ For maintainers. `scripts/release.sh build <vX.Y.Z>` builds only from a clean
 checkout at that annotated tag, from `git archive` of the tag. It uses the
 official Node, compiles the two helpers on AlmaLinux 8 (glibc 2.28),
 and refuses the release if any binary in the package needs a newer glibc or
-libstdc++, or if a shipped package carries no licence.
+libstdc++, if either helper is linked to a library it should not need, or if a
+shipped package carries no licence.
 `bash scripts/test/release-ships.sh <vX.Y.Z>` then tests what ships: it loads
 the package in containers of the distributions above, pipes its installer,
 installs it on the machine, and runs the tests against that install.
@@ -268,7 +274,7 @@ are two ways to size it:
 can draw, move, resize, Place and Cancel there; taking a grid to another screen needs
 the mouse. Decks you already have are left alone meanwhile. The deck goes into the
 profile in use, on top of any it overlaps, and the editor shows it. Where the desktop
-can't place one (GNOME), Any screen says "Not on this desktop".
+can't place one, it says "Not on this desktop".
 
 **Its frame.** A deck placed on a screen is drawn in the editor as it is there, at its
 own size, with the space round its keys. **Frame**, the second icon in its top bar, opens
@@ -283,7 +289,8 @@ what that looks like, for the deck, so the same on every page:
   **Padding**, the space round the keys; and **Shadow**.
 - **Hide empty keys**: a key with nothing on it isn't drawn on the deck. The editor
   still shows its place, dashed.
-- **Above fullscreen apps**: on unless you turn it off.
+- **Above fullscreen apps**: on unless you turn it off. On GNOME a deck is always above
+  them.
 
 What fills the frame is the page's background, as on any virtual deck. A deck narrower than
 its top bar has a shorter one: no size, and icons in place of words.
@@ -417,10 +424,7 @@ see-through or opaque (22.6% and 24.2%). A desktop that draws without a GPU is
 different — there see-through made a video behind it about ten times dearer
 for the compositor than an opaque deck — so on such a machine, keep
 see-through backgrounds to screens where nothing moves behind the deck.
-Deckhand's own share is the same either way. See-through needs the
-compositor's layer-shell, as on KDE Plasma; where the deck is a full-screen
-window instead, as on GNOME, the panel says it may not show through. Virtual
-decks have not been tried on GNOME at all.
+Deckhand's own share is the same either way.
 **Tap again** pairs the
 screen with its touchscreen again, on the screen the deck is shown on now,
 and keeps everything else: needed when a touchscreen without a serial number
@@ -795,7 +799,7 @@ never a screen's, so a screen can hold several, and it has no touchscreen:
       "corner": "bottom-right",                // top-left, top-right, bottom-left or bottom-right
       "offset": { "x": 24, "y": 24 },          // in from that corner's two edges; a taskbar moves them in
       "size": { "width": 482, "height": 154 }, // the page's area: the frame's padding, and its name's strip, are added to it
-      "aboveFullscreen": true                  // on unless false; best effort
+      "aboveFullscreen": true                  // on unless false; best effort, and always on GNOME
     },
     "frame": {                                 // each optional; these are what you get without it
       "border": { "width": 1, "color": "#3a4066" }, // 1 to 8, inside the padding; null for none
@@ -811,7 +815,8 @@ never a screen's, so a screen can hold several, and it has no touchscreen:
 ```
 
 Everything is in the screen's own units, whatever its scaling, and is drawn at
-the screen's real pixels, so it is as sharp at 125% as at 100%. A page whose
+the screen's real pixels, so it is as sharp at 125% as at 100% (on GNOME nearly:
+below). A page whose
 `panel` has another size is scaled to fit the deck's area, centred. A left click
 is a touch, and so is each finger; a right click shows **Turn off** on the deck for a few
 seconds, and does nothing else; a click never takes the keyboard from the window you are in. A click between the keys does nothing and
@@ -824,9 +829,25 @@ decks overlap, the one shown last is on top: they are shown in the order of
 `decks` when Deckhand starts, and one turned back on, or whose screen comes
 back, comes up on top. A deck whose screen is
 not connected is not shown, and comes back with it. It needs a desktop with
-the layer-shell protocol (KDE Plasma and most others on Wayland, not GNOME);
+the layer-shell protocol (KDE Plasma and most others on Wayland), or GNOME;
 elsewhere it is not shown, and the log says so once. Adding one in the editor
 writes all of this for you.
+
+**On GNOME** virtual decks, these and the ones that fill a touchscreen, are shown
+through Xwayland, which GNOME starts by itself. What is different there:
+
+- **Sharpness at a fractional scaling.** GNOME makes such a window smaller to fit the
+  screen's scaling. Deckhand allows for that, so at 100% and 200% every pixel is
+  exact, and at 125% and 150% nearly: the edge of a very light letter on a very dark
+  key is a little softer than on KDE Plasma. At any other scaling (133%, 167%) a deck
+  is as sharp as other programs shown this way.
+- **Fingers.** Several at once work on a deck, but not on two decks placed on a screen
+  at the same time: the second hears nothing until every finger is off the first. A
+  touchscreen deck reads its own touchscreen and has no such limit. More than one
+  finger on a placed deck needs `libXi` (`libxi6` on Ubuntu), which every GNOME
+  desktop has; without it one works.
+- **GNOME's own screens.** A deck is not shown in the Activities overview or on the lock
+  screen, and is back after. It is on every workspace.
 
 **`icon`** is left out for the action's built-in icon (a key with no action
 stays blank), `null` for no icon, a path to an image file, or
@@ -1534,9 +1555,10 @@ screen is off: ignored` in the journal: the deck's screen is off, or, if you can
 lit, its graphics driver is telling the kernel that it is.
 
 **A deck placed on a screen does not appear.** `deckhand status` says whether
-its screen is connected. On a desktop without layer-shell, such as GNOME, it
+its screen is connected. On a desktop with neither layer-shell nor X11 it
 cannot be placed, and the log has `this desktop cannot place a deck on a
-screen`.
+screen`. On GNOME, `X11 has no window manager, or no screen named …` means
+Xwayland did not answer in time: turn the deck off and on, or restart Deckhand.
 
 **A virtual deck shows nothing.** `deckhand status` says `turned off` if a
 Virtual deck on/off key (or Settings, the tray, a right-click on the deck, or `deckhand virtual off`) turned it
@@ -1631,8 +1653,9 @@ output lookup alone and holds its table to the daemon's. The fake panel logs a f
 its contact, and a test says the moves itself, as it says the touches; with
 `FAKE_PANEL_RGBA_MAX` it logs larger images whole. The fake panel logs a background frame by its
 colour, opacity, size and a few pixels, and with `FAKE_PANEL_SURFACE_FILE`
-reports the surface that file names when it says it is ready (a full-screen
-window, as on GNOME). Started with `--place`, it reports the picture's size
+reports the surface that file names when it says it is ready (an X11
+window, as on GNOME), and with `FAKE_PANEL_PIXELS_FILE` the screen's own pixels
+beside its size. Started with `--place`, it reports the picture's size
 for that place, at the scaling `FAKE_PANEL_SCALE_FILE` names, and logs holds
 (`H`) and moves (`P`, `W`). Started with `--overlay`, it stands for a screen's
 placing overlay: `FAKE_PANEL_DESKS` says where each screen is, its frames are
@@ -1648,7 +1671,17 @@ driver and session against the stand-in helper, then against the real one under
 a headless KWin at 125%, pressed with a mouse and a finger that exist only
 there (`scripts/test/fake-pointer.mjs`, KWin's fake-input protocol, which KWin
 allows with `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`); `scripts/test/fake-taskbar.mjs`
-puts a taskbar there. Placing one by hand is
+puts a taskbar there. **`scripts/smoke-placed-gnome.mjs` is the same on a real GNOME**, for
+a placed deck and one that fills its screen: the helper alone, then the driver and
+session, at 100%, 125% and 150%, judged by what the screens show, frame by frame.
+`scripts/test/headless-gnome.mjs` gives it that GNOME: `gnome-shell --headless` with
+Xwayland, screens of any size and scaling that can go and come back, a mouse and
+fingers, a lock that really locks, and every frame its screens are given; its
+directories, buses and settings are its own, and nothing of it reaches your desktop.
+It runs on the machine's own GNOME, or, on one without, whole in an Ubuntu container
+(`scripts/test/gnome/Containerfile`, built once, rootless `podman`):
+`DECKHAND_GNOME=container` asks for that, and with neither it says "skipped".
+`scripts/smoke-test-gnome.mjs` checks that GNOME itself. Placing one by hand is
 `scripts/smoke-placing-rules.mjs`, the rules alone, and `scripts/smoke-placing.mjs`,
 the driver on stand-in overlays, adding one included; the editor's side is `check:placing`, and of adding and
 removing one `check:add-deck`. `scripts/smoke-brightness-drag.mjs`
@@ -1702,8 +1735,8 @@ The checks:
   (against a local origin), `uninstaller.test.sh`, `pipe.test.sh` (the script
   piped into bash, as `curl … | bash` runs it, at a terminal and without one),
   `release-install.test.sh` (a release's download, checksum and unpack, every
-  way it can be wrong), `release-glibc.test.sh` (the release build's glibc
-  check), `release-notes.test.sh` (a release's notes always end with the
+  way it can be wrong), `release-glibc.test.sh` (the release build's checks of what
+  its binaries need: glibc, and the libraries the helpers are linked to), `release-notes.test.sh` (a release's notes always end with the
   install-or-update line), `install-finish.test.sh` (the last line an install
   prints: about an open editor after an update, not after a first install),
   `udev-trigger.test.sh` (re-applying the rule,
