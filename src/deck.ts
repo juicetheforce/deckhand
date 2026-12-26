@@ -1026,7 +1026,7 @@ export class DeckSession implements DeckHandle {
     // inside its edge (render.ts OUTLINE_PX). A Stream Deck's key is
     // drawn exactly as before: square, filled out to a screen that is not.
     const buffer = this.geometry.units === 'pixels'
-      ? await renderFace(scaledLabel(display, this.geometry.scale), { ...screen, outline: true, ...placedOutline(this.geometry.scale) }, strictIcon)
+      ? await renderFace(scaledLabel(display, this.geometry.scale), { ...screen, outline: true, ...(this.geometry.outline ? { outlinePx: this.geometry.outline } : {}) }, strictIcon)
       : await fillScreen(await renderButton(display, side, strictIcon), side, screen.width, screen.height, display.background);
 
     this.lastRenderAt.set(index, Date.now());
@@ -1400,21 +1400,13 @@ export class DeckSession implements DeckHandle {
   }
 }
 
-/** A face's label at a placed deck's scale: its size is in the page's units, the face in the screen's pixels. */
+/** A face's label at the scale its page is drawn at: its size is in the page's units, the face in the screen's pixels. */
 function scaledLabel(display: Display, scale: number | undefined): Display {
   return scale ? { ...display, labelSize: display.labelSize * scale } : display;
 }
 
 /** Nothing on it at all, as the editor says it of a key (model.ts keyKind). */
 const emptyKey = (button: ButtonDef | undefined): boolean => !button || Object.keys(button).length === 0;
-
-/**
- * A placed deck's key outline: one of its page's units, in whole pixels — on its
- * small keys, the share of a key that OUTLINE_PX is of a touchscreen's.
- */
-function placedOutline(scale: number | undefined): { outlinePx?: number } {
-  return scale ? { outlinePx: Math.max(1, Math.round(scale)) } : {};
-}
 
 /** Whether two sets of controls are the same, key for key: where each is, its size and its shape. */
 function sameControls(a: DeckGeometry, b: DeckGeometry): boolean {

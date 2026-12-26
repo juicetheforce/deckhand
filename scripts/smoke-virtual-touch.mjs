@@ -558,6 +558,20 @@ await settle('pairing', async () => {
   check('every touchscreen refused: says why, at once', /Permission denied/.test(refused), refused);
   check('a connector with no screen: not found', (await driver.pair('DP-9').catch((err) => err.code)) === 'not_found');
 
+  // GNOME, through X11: drawn at the screen's own pixels, and the deck still made for the size it is laid out at.
+  const PIXELS = path.join(TMP, 'pixels'), SIZE = path.join(TMP, 'size');
+  Object.assign(process.env, { FAKE_PANEL_PIXELS_FILE: PIXELS, FAKE_PANEL_SIZE_FILE: SIZE });
+  await fs.writeFile(PIXELS, '1920x720');
+  await fs.writeFile(SIZE, '2560x960');
+  const before = (await frames()).length;
+  const own = driver.pair('DP-6');
+  await helperSays('DP-6', { ev: 'tap', device: `${DEVI}/event256` });
+  const made = await own;
+  const words = (await frames()).slice(before).find((f) => f.type === 'I');
+  check('a helper that gives the screen\'s own pixels: the words drawn at those, the deck to be laid out at the size it says', words?.w === 1920 && words?.h === 720 && made.width === 2560 && made.height === 960, JSON.stringify([words?.w, words?.h, made.width, made.height]));
+  delete process.env.FAKE_PANEL_PIXELS_FILE;
+  delete process.env.FAKE_PANEL_SIZE_FILE;
+
   // The deck's own screen: its session closes for the tap and comes back.
   const pairDeck = driver.pair('DP-4');
   check('pairing the deck\'s own screen closes the deck first (its grab would hide the tap)', await until(() => session === null), String(session));

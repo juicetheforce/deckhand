@@ -1,4 +1,4 @@
-import type { DeckGeometry } from './geometry.js';
+import { drawnAt, type DeckGeometry } from './geometry.js';
 import { STRIP } from './name-strip.js';
 import type { FrameDef, PlaceDef } from './types.js';
 
@@ -97,7 +97,7 @@ export interface Picture {
   scale: number;
 }
 
-/** A length in the screen's own units as its pixels, rounded exactly as the display helper rounds it (panel/wayland.c pixels()). */
+/** A length in the screen's own units as its pixels, rounded exactly as the display helper rounds it (panel/wayland.c pixels(), panel/x11.c to_pixels()). */
 export function pixels(units: number, scale: number): number {
   return Math.floor((units * Math.round(scale * 120) + 60) / 120);
 }
@@ -115,19 +115,8 @@ export function placedGeometry(page: DeckGeometry, place: PlaceDef, frame: Frame
   const left = pixels(room.left, picture.scale) + (frame.padding + (place.size.width - canvas.width * fit) / 2) * picture.scale;
   const top = pixels(room.top, picture.scale) + (frame.padding + stripOf(frame) + (place.size.height - canvas.height * fit) / 2) * picture.scale;
   const scale = fit * picture.scale;
-  const keys = page.keys.map((k) => {
-    const w = Math.max(1, Math.round(k.w * scale));
-    const h = Math.max(1, Math.round(k.h * scale));
-    return {
-      ...k,
-      x: Math.round(left + k.x * scale),
-      y: Math.round(top + k.y * scale),
-      w,
-      h,
-      width: w,
-      height: h,
-      ...(k.radius ? { radius: k.radius * scale } : {}),
-    };
-  });
-  return { ...page, canvas: { width: picture.width, height: picture.height }, iconSize: keys[0]?.width ?? null, iconHeight: keys[0]?.height ?? null, keys, scale };
+  const keys = drawnAt(page.keys, left, top, scale);
+  // Its outline: one of the page's units, in whole pixels — on its small keys, the share of a key that a touchscreen deck's is.
+  const outline = Math.max(1, Math.round(scale));
+  return { ...page, canvas: { width: picture.width, height: picture.height }, iconSize: keys[0]?.width ?? null, iconHeight: keys[0]?.height ?? null, keys, scale, outline };
 }

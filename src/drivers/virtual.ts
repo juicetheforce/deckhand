@@ -3,9 +3,9 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import type { ControlInput, DeckDevice, DeckDriver, FoundDevice, TouchState } from '../devices.js';
-import { geometryOfPanel, type DeckGeometry } from '../geometry.js';
+import { geometryAt, geometryOfPanel, type DeckGeometry } from '../geometry.js';
 import { controlAt, type HitControl } from '../hit-test.js';
-import { renderMessage } from '../render.js';
+import { OUTLINE_PX, renderMessage } from '../render.js';
 import { findScreen, isScreenOff, listScreens, type Screen } from '../screens.js';
 import * as sessionLock from '../services/session-lock.js';
 import * as power from '../services/virtual-power.js';
@@ -24,7 +24,7 @@ import { remakeGrid } from '../placing.js';
 import { NewDeck } from './new-deck.js';
 import { MOST_DECKS, NEW_DECK_OFFSET, Placing, PlacingError, type PlacedOn, type PlacingScreen, type PreviewDevice } from './placing.js';
 import { boxesOverlap, composeBox, type PlacedFace } from './panel-compose.js';
-import { brightnessFrame, canvasFrame, clearFrame, followFrame, groundFrame, imageFrame, imageFrameParts, holdFrame, placeFrame, quitFrame, touchFrame, whereFrame } from './panel-frames.js';
+import { brightnessFrame, canvasFrame, clearFrame, followFrame, groundFrame, imageFrame, imageFrameParts, holdFrame, lockFrame, placeFrame, quitFrame, touchFrame, whereFrame } from './panel-frames.js';
 
 /**
  * Virtual decks: a screen the config names as one — `decks["<screen key>"]`
@@ -107,7 +107,12 @@ interface Ready {
   scale: number;
   transform: number;
   surface: string;
+  /** What a deck that fills its screen is drawn at, where that is not width × height: the screen's own pixels (GNOME). */
+  pixels?: [width: number, height: number];
 }
+
+/** The pixels a deck is drawn at. */
+const drawnSize = ({ width, height, pixels }: Ready): { width: number; height: number } => (pixels ? { width: pixels[0], height: pixels[1] } : { width, height });
 
 /** A placed deck: where it is and its frame, with its name, and the same as the helper takes it. */
 interface Placed {
@@ -162,6 +167,8 @@ class PanelDevice implements DeckDevice, PreviewDevice {
   /** The helper's output went away with the screen still plugged in (a wake, on KWin); "ready" says it is back. */
   private outputLost = false;
   private generatedSaid = false;
+  /** The helper was told the session is locked (tellLock). */
+  private lockTold = false;
   private closing = false;
   readonly gone: Promise<void>;
   /** Each contact down, and the control it started on (null: it started on none). */
@@ -277,7 +284,9 @@ class PanelDevice implements DeckDevice, PreviewDevice {
       onExit(this.closing, code);
     });
     sessionLock.acquire();
+    this.tellLock();
     this.stopLock = sessionLock.onLockChange((state) => {
+      this.tellLock();
       this.touchChanged();
       if (state === 'open') {
         this.refusalSaid = null;
@@ -293,6 +302,14 @@ class PanelDevice implements DeckDevice, PreviewDevice {
       console.log(`[virtual] ${this.id}: the session is ${state === 'unknown' ? 'in an unknown state' : state}; ${this.placed ? 'clicks' : 'touches'} do nothing`);
       this.letGoAll(`the session being ${state === 'unknown' ? 'unreadable' : state}`);
     });
+  }
+
+  /** Through X11 the helper itself keeps a placed deck clear of the desktop's panels, and the lock screen has other ones, or none. */
+  private tellLock(): void {
+    const locked = sessionLock.lockState() === 'locked';
+    if (!this.placed || this.ready.surface !== 'x11-window' || locked === this.lockTold) return;
+    this.lockTold = locked;
+    this.write(lockFrame(locked));
   }
 
   private onLine(line: string): void {
@@ -324,7 +341,8 @@ class PanelDevice implements DeckDevice, PreviewDevice {
         for (const listener of this.redrawListeners) listener();
         // A picture is drawn for the screen's size: a new size, a new picture — and a new generation,
         // so one still being drawn for the old size is dropped when it finishes (Codex, PR #10).
-        if (this.groundSize !== `${this.ready.width}x${this.ready.height}` && pictureOf(backgroundOf(this.background))) void this.drawGround(++this.groundToken);
+        const { width, height } = drawnSize(this.ready);
+        if (this.groundSize !== `${width}x${height}` && pictureOf(backgroundOf(this.background))) void this.drawGround(++this.groundToken);
         break;
       case 'touch':
         this.onTouch(event);
@@ -686,7 +704,8 @@ class PanelDevice implements DeckDevice, PreviewDevice {
         console.log(`[virtual] ${this.id}: no panel in the config for it; showing a Medium grid for its screen`);
       }
     }
-    return geometryOfPanel(panel, this.productName);
+    const made = geometryOfPanel(panel, this.productName);
+    return this.ready.pixels ? geometryAt(made, drawnSize(this.ready), OUTLINE_PX) : made;
   }
 
   showGeometry(geometry: DeckGeometry): void {
@@ -966,7 +985,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
 
   /** Draw the background's picture for the screen as it is, then show it; dropped if another background came since. */
   private async drawGround(token: number): Promise<void> {
-    const size = { width: this.ready.width, height: this.ready.height };
+    const size = drawnSize(this.ready);
     await testGroundDelay(size);
     const ground = await renderGround(this.background, size.width, size.height);
     if (token !== this.groundToken || this.exited) return;
@@ -1447,7 +1466,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
             const started = await startHelper(id, screen.connector, placed?.text);
             if (started === 'unplaceable') {
               unplaceable = true;
-              console.error(`[virtual] ${id}: this desktop cannot place a deck on a screen (it has no layer-shell); decks with a "place" are not shown on it`);
+              console.error(`[virtual] ${id}: this desktop cannot place a deck on a screen (it has neither layer-shell nor X11); decks with a "place" are not shown on it`);
               return null;
             }
             if (!started) {
@@ -1677,10 +1696,12 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
         const started = await startHelper(`pairing ${connector}`, connector);
         if (!started || started === 'unplaceable') throw new PairingError('action_failed', `the panel could not be shown on ${connector}`);
         proc = started.proc;
+        // The deck is laid out at the one size, and this drawn at the other.
         const { width, height } = started.ready;
-        const message = await renderMessage(['Tap this screen', 'to use it as a deck'], width, height);
-        proc.stdin.write(canvasFrame(width, height));
-        proc.stdin.write(imageFrame(0, 0, width, height, message));
+        const drawn = drawnSize(started.ready);
+        const message = await renderMessage(['Tap this screen', 'to use it as a deck'], drawn.width, drawn.height);
+        proc.stdin.write(canvasFrame(drawn.width, drawn.height));
+        proc.stdin.write(imageFrame(0, 0, drawn.width, drawn.height, message));
         proc.stdin.write(touchFrame(2, touchscreens.map((n) => ['t', n.devnode] as ['t', string])));
 
         const helper = proc;

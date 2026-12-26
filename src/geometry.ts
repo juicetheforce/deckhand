@@ -97,11 +97,14 @@ export interface DeckGeometry {
   /** A virtual deck's canvas, in pixels; absent on a Stream Deck. */
   canvas?: { width: number; height: number };
   /**
-   * A placed deck's (src/deck-place.ts): how many pixels one unit of its
-   * page's canvas is drawn at. What is counted in pixels on a face — its
-   * label, its outline — is drawn that much larger. Absent: 1.
+   * How many pixels one unit of the page's canvas is drawn at: a placed deck's
+   * (src/deck-place.ts), or that of one drawn at other pixels than it is laid
+   * out in (geometryAt). A label, counted in pixels, is drawn that much larger.
+   * Absent: 1.
    */
   scale?: number;
+  /** With `scale`: how wide a key's outline is, in pixels drawn. Absent: render.ts's OUTLINE_PX. */
+  outline?: number;
   /** Width in pixels of the keys' screens, or null if no key has one. Each key's own size is in `keys`. */
   iconSize: number | null;
   /** Height in pixels of the keys' screens, or null: differs from iconSize where they are not square. */
@@ -228,4 +231,37 @@ export function geometryOfPanel(panel: PanelSource | undefined, productName: str
     keys,
     unsupported: [],
   };
+}
+
+/** A page's controls in the pixels they are drawn at: `scale` to a unit, the page's corner at left, top. */
+export function drawnAt(keys: KeyPosition[], left: number, top: number, scale: number): KeyPosition[] {
+  return keys.map((k) => {
+    const w = Math.max(1, Math.round(k.w * scale));
+    const h = Math.max(1, Math.round(k.h * scale));
+    return {
+      ...k,
+      x: Math.round(left + k.x * scale),
+      y: Math.round(top + k.y * scale),
+      w,
+      h,
+      width: w,
+      height: h,
+      ...(k.radius ? { radius: k.radius * scale } : {}),
+    };
+  });
+}
+
+/**
+ * A deck that fills its screen, where the display helper gives the screen's own
+ * pixels and they are not what the page is laid out in (panel/panel.c, "pixels":
+ * GNOME): the page fitted into them, centred, as the helper fits one, so every
+ * face is drawn at the pixels it is shown at. outlinePx: a key's outline, in the
+ * page's pixels.
+ */
+export function geometryAt(page: DeckGeometry, pixels: { width: number; height: number }, outlinePx: number): DeckGeometry {
+  const canvas = page.canvas ?? { width: 0, height: 0 };
+  if (canvas.width <= 0 || canvas.height <= 0 || (canvas.width === pixels.width && canvas.height === pixels.height)) return page;
+  const scale = Math.min(pixels.width / canvas.width, pixels.height / canvas.height);
+  const keys = drawnAt(page.keys, (pixels.width - canvas.width * scale) / 2, (pixels.height - canvas.height * scale) / 2, scale);
+  return { ...page, canvas: { ...pixels }, iconSize: keys[0]?.width ?? null, iconHeight: keys[0]?.height ?? null, keys, scale, outline: Math.max(1, Math.round(outlinePx * scale)) };
 }
