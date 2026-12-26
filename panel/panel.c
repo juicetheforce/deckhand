@@ -39,7 +39,7 @@
  * measured in. Every press is followed. It exits 6 as --place does.
  *
  * deckhand-panel --can-place says {"ev":"can-place"} or {"ev":"unplaceable"},
- * whether this desktop can do either, and exits.
+ * whether this desktop can show a deck with --place, and exits.
  *
  * stdin, from the daemon — binary frames, little-endian:
  *   u32 length (of everything after it), u8 type, then the body
@@ -98,13 +98,19 @@
  *                Seen at once. One picture may be shown in several places.
  *   'P' place    a PLACE as above: moves or resizes the deck. "ready" follows
  *                when its picture has a new size, or must be drawn again.
+ *   'L' lock     u8 1 while the session is locked, 0 once it is not: a placed
+ *                deck then keeps its place, through X11, whatever room the
+ *                desktop's own panels leave meanwhile (x11.c).
  *   'Q' quit
  *
  * stdout, to the daemon — one JSON object per line:
  *   {"ev":"ready","output":…,"width":…,"height":…,"scale":…,"transform":…,"surface":…}
  *        once the surface is shown, and again after a resize or once the
  *        output is back: the canvas is then blank, and the daemon draws
- *        everything again.
+ *        everything again. With "pixels":[w,h], the canvas is to be that size:
+ *        a whole screen's own pixels, where width and height are others (X11).
+ *        With "screenScale":s, a placed deck's screen is scaled by s, and what
+ *        is drawn, at "scale", is made that size by the desktop (X11, at 133%).
  *   {"ev":"output-lost"}  the output went away with its screen still plugged
  *        in (KWin does so when a screen wakes): nothing is shown, touches are
  *        still read, and "ready" follows when an output of the same name is
@@ -281,9 +287,11 @@ static void emit_ready(void) {
     emit(line);
     return;
   }
-  snprintf(line, sizeof line,
-           "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%.10g,\"transform\":%d,\"surface\":\"%s\"}",
-           out.name, place.on ? out.picture_w : out.width, place.on ? out.picture_h : out.height, out.scale, out.transform, out.surface_kind);
+  int n = snprintf(line, sizeof line, "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%.10g,\"transform\":%d,\"surface\":\"%s\"",
+                   out.name, place.on ? out.picture_w : out.width, place.on ? out.picture_h : out.height, out.scale, out.transform, out.surface_kind);
+  if (out.pixels_w > 0) n += snprintf(line + n, sizeof line - (size_t)n, ",\"pixels\":[%d,%d]", out.pixels_w, out.pixels_h);
+  if (place.on && out.screen_scale > 0) n += snprintf(line + n, sizeof line - (size_t)n, ",\"screenScale\":%.10g", out.screen_scale);
+  snprintf(line + n, sizeof line - (size_t)n, "}");
   emit(line);
 }
 
@@ -908,6 +916,10 @@ static int handle_frames(void) {
         held = body[0] != 0;
         platform_hold(held || (place.on && !ground_given));
         break;
+      case 'L':
+        if (body_len != 1) { emit_error("bad lock frame"); return 5; }
+        platform_locked(body[0] != 0);
+        break;
       case 'P': {
         char text[256];
         struct panel_place next;
@@ -1058,15 +1070,17 @@ int main(int argc, char **argv) {
 
   int exit_code = 0;
   for (;;) {
-    platform_prepare();
-    struct pollfd fds[2 + MAX_TOUCH_SOURCES] = { { .fd = 0, .events = POLLIN }, { .fd = platform_fd(), .events = POLLIN } };
-    for (int i = 0; i < MAX_TOUCH_SOURCES; i++) fds[2 + i] = (struct pollfd){ .fd = touch_fd(i), .events = POLLIN };
-    if (poll(fds, 2 + MAX_TOUCH_SOURCES, -1) < 0) {
+    int wait = platform_prepare(), desktop[2];
+    platform_fds(desktop);
+    struct pollfd fds[3 + MAX_TOUCH_SOURCES] = { { .fd = 0, .events = POLLIN }, { .fd = desktop[0], .events = POLLIN }, { .fd = desktop[1], .events = POLLIN } };
+    for (int i = 0; i < MAX_TOUCH_SOURCES; i++) fds[3 + i] = (struct pollfd){ .fd = touch_fd(i), .events = POLLIN };
+    int came = poll(fds, 3 + MAX_TOUCH_SOURCES, wait);
+    if (came < 0) {
       if (errno == EINTR) continue;
       exit_code = 4;
       break;
     }
-    if (fds[1].revents) {
+    if (wait == 0 || came == 0 || fds[1].revents || fds[2].revents) {
       int resized = 0, lost = 0;
       int c = platform_dispatch(&resized, &lost);
       if (c) { exit_code = c; emit_error(c == 3 ? "the compositor would not show the panel" : "lost the windowing system"); break; }
@@ -1077,7 +1091,7 @@ int main(int argc, char **argv) {
       }
     }
     for (int i = 0; i < MAX_TOUCH_SOURCES; i++) {
-      if (fds[2 + i].fd < 0 || !fds[2 + i].revents) continue;
+      if (fds[3 + i].fd < 0 || !fds[3 + i].revents) continue;
       char path[256];
       snprintf(path, sizeof path, "%s", touch_path(i));
       if (touch_read(i, on_contact) < 0) emit_device("touch-gone", path, NULL);

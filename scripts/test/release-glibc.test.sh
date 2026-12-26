@@ -4,6 +4,9 @@
 # failed build here, so it must refuse anything over the floor and anything it
 # cannot read, and must not pass a package it found nothing in.
 #
+# And check_links, beside it: what the two helpers compiled for a release are
+# linked to, and nothing more.
+#
 # Uses the official Node from release.sh's cache (release/cache/node) as the
 # binary at the floor, fetching it the way release.sh does if it is not there;
 # the others are this machine's: the helper compiled with its cc, and an
@@ -72,5 +75,71 @@ p="$(package empty)"; echo 'nothing native' > "$p/README"
 out="$(scan empty)"
 grep -q 'rc=1$' <<<"$out" && grep -q 'no binaries found' <<<"$out" \
   && ok "a package with no binaries at all is refused (the scan is looking in the wrong place)" || no "empty — got: $out"
+
+# --- What the helpers are linked to ---------------------------------------------
+
+# links <label> — runs check_links on $S/<label>/deckhand, prints output and rc=N
+links() {
+  ( WORK="$S/$1"; check_links ) 2>&1
+  echo "rc=$?"
+}
+# helpers <label> [<more for the display helper's link>] — a package with both
+# helpers where a release has them: the real input helper, and for the display
+# helper a program linked as it is, to libc and libwayland-client.
+helpers() {
+  local p; p="$(package "$1")"; mkdir -p "$p/helper" "$p/panel"
+  cc -O2 -o "$p/helper/deckhand-input" "$REPO/helper/deckhand-input.c" \
+    && echo 'int main(void) { return 0; }' | cc -x c -o "$p/panel/deckhand-panel" - -Wl,--no-as-needed -l:libwayland-client.so.0 ${2:-} \
+    || { echo "FAIL  could not build the helpers to test with"; exit 1; }
+  echo "$p"
+}
+
+p="$(helpers linked)" || { echo "$p"; exit 1; }
+out="$(links linked)"
+grep -q 'rc=0$' <<<"$out" && ! grep -q 'linked to lib' <<<"$out" \
+  && ok "the two helpers linked to libc, and one to libwayland-client: passes" || no "as linked — got: $out"
+
+helpers onemore -lm >/dev/null
+out="$(links onemore)"
+grep -q 'rc=1$' <<<"$out" && grep -q '  linked to libm.so.6: panel/deckhand-panel' <<<"$out" && [ "$(grep -c '  linked to' <<<"$out")" = 1 ] \
+  && ok "a display helper linked to one library more is refused, the library named and no other" || no "one more library — got: $out"
+
+p="$(helpers inputmore)"; cp "$p/panel/deckhand-panel" "$p/helper/deckhand-input"
+out="$(links inputmore)"
+grep -q 'rc=1$' <<<"$out" && grep -q '  linked to libwayland-client.so.0: helper/deckhand-input' <<<"$out" \
+  && ok "each helper by its own list: the input helper is refused the display helper's library" || no "the input helper's list — got: $out"
+
+for gone in helper/deckhand-input panel/deckhand-panel; do
+  p="$(helpers gone)"; rm "$p/$gone"
+  out="$(links gone)"
+  grep -q 'rc=1$' <<<"$out" && grep -q "$gone is missing from the package" <<<"$out" \
+    && ok "a package without $gone is refused" || no "without $gone — got: $out"
+done
+
+p="$(helpers cut)"; head -c 64 "$p/panel/deckhand-panel" > "$p/cut-short"; mv "$p/cut-short" "$p/panel/deckhand-panel"
+out="$(links cut)"
+grep -q 'rc=1$' <<<"$out" && grep -q 'cannot read: panel/deckhand-panel' <<<"$out" \
+  && ok "a helper objdump cannot read is refused" || no "unreadable helper — got: $out"
+
+# -nostdlib, so that it needs no static libc on this machine.
+echo 'int main(void) { return 0; }' | cc -x c -static -nostdlib -Wl,-e,main -o "$S/linked-to-nothing" -
+p="$(helpers nothing)"; cp "$S/linked-to-nothing" "$p/panel/deckhand-panel"
+out="$(links nothing)"
+grep -q 'rc=1$' <<<"$out" && grep -q 'cannot read: panel/deckhand-panel' <<<"$out" \
+  && ok "a helper that names no library at all is refused (it was not read, or is not the helper)" || no "no library at all — got: $out"
+
+# The build runs every check once nothing more changes the package, and before
+# it is packed: cmd_build with each of its steps only saying its name.
+out="$(
+  OUT_ROOT="$S/build"
+  for step in check_tools check_tagged_checkout fetch_node build_stage build_helper finish_stage check_glibc check_links check_licences pack; do
+    eval "$step() { echo 'step $step'; }"
+  done
+  git() { :; }; tar() { :; }
+  cmd_build v9.9.9 2>&1
+)"
+steps="$(sed -n 's/^step //p' <<<"$out" | tail -n 5 | tr '\n' ' ')"
+[ "$steps" = "finish_stage check_glibc check_links check_licences pack " ] \
+  && ok "a build runs all three checks after its last change to the package, then packs it" || no "a build's last steps — got: $steps"
 
 exit $fail

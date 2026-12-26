@@ -24,6 +24,8 @@
  * - a right-click shows Turn off on it, over its keys, whole on the deck: pressed,
  *   the deck is off; a click anywhere else, a few seconds, a page change or a lock
  *   puts it away, and what was under it is as it was; locked, it is not shown;
+ * - through X11 (GNOME), whose lock screen has no dock, the helper is told of the
+ *   lock, to keep the deck's place; on any other desktop it is told nothing;
  * - moved and resized in the config while shown, by the same helper; a move to
  *   another screen; its screen gone and back; a desktop that cannot place one
  *   is said once and not asked again.
@@ -31,6 +33,7 @@
  * With the real helper under a headless KWin at 125% (skipped, saying so,
  * without kwin_wayland or the helper's build), pressed with KWin's own fake
  * mouse and finger (scripts/test/fake-pointer.mjs):
+ * - it is a layer surface though X11 is there, and loads nothing of X11's;
  * - it is drawn at 1.25 pixels a unit; a click and a tap reach the key under
  *   them, the right and middle buttons nothing but Turn off, which a click turns the deck off by; a click outside the rounded
  *   outline, on the shadow, or on a background at 0% never reaches the deck; one
@@ -89,6 +92,7 @@ const TMP = await fs.mkdtemp(path.join(os.tmpdir(), 'dh-placed-'));
 const PANEL_LOG = path.join(TMP, 'panel.log');
 const INPUT_LOG = path.join(TMP, 'input.log');
 const SCALE_FILE = path.join(TMP, 'scale');
+const SURFACE_FILE = path.join(TMP, 'surface');
 const { edid, fakeSysfs } = await import('./test/fake-sysfs.mjs');
 const { startFakeLogind } = await import('./test/fake-logind.mjs');
 const sysfs = fakeSysfs(TMP);
@@ -111,7 +115,7 @@ const useHelper = async (line) => {
   await fs.writeFile(`${process.env.DECKHAND_PANEL_BIN}.new`, `#!/bin/sh\n${line}\n`, { mode: 0o755 });
   await fs.rename(`${process.env.DECKHAND_PANEL_BIN}.new`, process.env.DECKHAND_PANEL_BIN);
 };
-const FAKE = `FAKE_PANEL_LOG='${PANEL_LOG}' FAKE_PANEL_INPUT_DIR='${TMP}' FAKE_PANEL_SCALE_FILE='${SCALE_FILE}' FAKE_PANEL_RGBA_MAX=200000 exec '${path.join(REPO, 'scripts/test/fake-panel.mjs')}' "$@"`;
+const FAKE = `FAKE_PANEL_LOG='${PANEL_LOG}' FAKE_PANEL_INPUT_DIR='${TMP}' FAKE_PANEL_SCALE_FILE='${SCALE_FILE}' FAKE_PANEL_SURFACE_FILE='${SURFACE_FILE}' FAKE_PANEL_RGBA_MAX=200000 exec '${path.join(REPO, 'scripts/test/fake-panel.mjs')}' "$@"`;
 await useHelper(FAKE);
 await fs.writeFile(INPUT_LOG, '');
 const logind = await startFakeLogind(process.env.DBUS_SYSTEM_BUS_ADDRESS);
@@ -970,6 +974,39 @@ console.log('two on one screen');
   check('both are shown on it, the second started once the first is there', opened.length === 2 && order.slice(0, 3).join() === 'start,G,start', order);
   for (const s of opened) await s.close();
 }
+console.log('told of the lock');
+{
+  /** What the helper is told of a lock, and of its end: opened before one, and in the middle of another. */
+  const told = async (surface) => {
+    await fs.writeFile(SURFACE_FILE, `${surface}\n`);
+    const at = (await frames()).length;
+    const locks = async () => (await frames()).slice(at).filter((f) => f.type === 'L').map((f) => Number(f.on)).join('');
+    await attach();
+    logind.lock(true);
+    await until(() => device.touchState() === 'locked');
+    await sleep(100);
+    const during = await locks();
+    logind.lock(false);
+    await until(() => device.touchState() === 'ready');
+    await sleep(100);
+    const after = await locks();
+    await session.close();
+    logind.lock(true);
+    await sleep(100);
+    await attach();
+    await sleep(100);
+    const started = await locks();
+    logind.lock(false);
+    await until(() => device.touchState() === 'ready');
+    await session.close();
+    await fs.rm(SURFACE_FILE);
+    return [during, after, started];
+  };
+  const x11 = await told('x11-window');
+  check('through X11: that it is locked, that it is no longer, and as it starts in a locked session', x11.join() === '1,10,101', x11);
+  const layer = await told('layer-shell');
+  check('on any other desktop: nothing', layer.join() === ',,', layer);
+}
 console.log('a desktop that cannot place one');
 await useHelper(`FAKE_PANEL_FAIL=unplaceable ${FAKE}`);
 {
@@ -1016,15 +1053,38 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
     const SHOT = path.join(TMP, 'shot.ppm');
     const PID = path.join(TMP, 'helper.pid');
     const SAID = path.join(TMP, 'said.log');
+    /** What a helper by itself says first; one that dies without a word, or says none, is not waited for. */
+    const firstWord = (proc) => Promise.race([
+      new Promise((resolve) => proc.stdout.once('data', (chunk) => resolve(chunk.toString()))),
+      new Promise((resolve) => proc.once('exit', (code, signal) => setTimeout(() => resolve(`it ended, ${signal ?? code}, saying nothing`), 200))),
+      sleep(8000).then(() => 'nothing said'),
+    ]);
     // The helper itself, its frames logged, what it says kept, and its picture written when it quits.
     await useHelper(`echo $$ > '${PID}'\nWAYLAND_DISPLAY='${SOCKET}' '${HELPER}' "$@" --present-log '${PRESENTS}' --dump '${SHOT}' | tee -a '${SAID}'`);
     const said = async () => (await linesOf(SAID)).map((l) => JSON.parse(l));
+    if (which('Xwayland')) {
+      // X11 is there for the asking on KDE too: an X server of its own on this KWin, which a window shown there would crash, having no window manager.
+      const display = 90 + (process.pid % 100);
+      const server = spawn('Xwayland', [`:${display}`, '-rootless', '-noreset', '-ac'], { env: desk, stdio: 'ignore' });
+      check('an X server on it', await until(() => existsSync(`/tmp/.X11-unix/X${display}`)));
+      for (const [what, args] of [['placed', ['--place', 'top-left,3,0,333,98,0,0,0,0,0,1']], ['over its whole screen', []]]) {
+        const alone = spawn(HELPER, ['--output', 'Virtual-0', ...args], { env: { ...desk, DISPLAY: `:${display}` }, stdio: ['pipe', 'pipe', 'inherit'] });
+        const line = await firstWord(alone);
+        const loaded = alone.exitCode === null && alone.signalCode === null ? readFileSync(`/proc/${alone.pid}/maps`, 'utf8') : '';
+        check(`with X11 there, one ${what} is a layer surface all the same, and no X11 library is loaded`, /"surface":"layer-shell"/.test(line) && !/"pixels"/.test(line) && !/libX|libxcb/.test(loaded), line);
+        alone.stdin.on('error', () => undefined);
+        alone.stdin.end();
+        if (alone.exitCode === null && alone.signalCode === null) await new Promise((resolve) => alone.once('exit', resolve));
+      }
+      server.kill();
+    }
     {
       // A surface is always a whole number of the screen's pixels, or KWin stretches it: at 125%, of 5 to every 4 units.
       const sizes = [];
       for (const place of ['bottom-right,24,24,505,177,29,17,29,41,16,1', 'top-left,3,0,333,98,0,0,0,0,0,1', 'top-right,0,0,250,101,29,17,29,41,0,0']) {
         const alone = spawn(HELPER, ['--output', 'Virtual-0', '--place', place, '--dump', SHOT], { env: desk, stdio: ['pipe', 'pipe', 'inherit'] });
-        await new Promise((resolve) => alone.stdout.once('data', resolve));
+        const said = await firstWord(alone);
+        if (!said.startsWith('{')) throw new Error(`the helper alone: ${said}`);
         alone.stdin.end();
         await new Promise((resolve) => alone.once('exit', resolve));
         sizes.push((await fs.readFile(SHOT)).subarray(0, 20).toString('latin1').match(/^P6\n(\d+) (\d+)/).slice(1).map(Number));

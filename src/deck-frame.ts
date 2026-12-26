@@ -100,7 +100,8 @@ async function nameSvg(title: Title, frame: Frame, at: ReturnType<typeof outside
  */
 export async function renderFramed(bg: PageBackgroundDef | undefined, place: PlaceDef, frame: Frame, picture: Picture, title: Title): Promise<Ground & { name?: NameLook }> {
   const at = outside(place, frame, picture);
-  const ground = await renderGround(bg, at.w, at.h);
+  // A repeated image is drawn at the screen's pixels.
+  const ground = await renderGround(bg, at.w, at.h, picture.scale / (picture.screenScale ?? picture.scale));
   const [r, g, b] = ground.color;
   const page = ground.picture?.rgba ?? Buffer.alloc(at.w * at.h * 4, Buffer.from([r, g, b, ground.alpha]));
   const body = await sharp(page, { raw: { width: at.w, height: at.h, channels: 4 } })

@@ -4,13 +4,16 @@
  * The surface is a layer-shell surface on the overlay layer, anchored to every
  * edge of the chosen output, with keyboard interactivity "none": it never
  * takes the keyboard (confirmed by the stage 0 probe on KWin). Where the
- * compositor has no layer-shell (GNOME), a fullscreen xdg_toplevel on that
- * output instead — it takes focus once, when it appears.
+ * compositor has no layer-shell (GNOME), the window is made through X11
+ * (x11.c), and this file follows the outputs and keeps the canvas as it always
+ * does. Where there is no X11 either, a deck that fills its output is a
+ * fullscreen xdg_toplevel, which takes the keyboard whenever it appears, and one
+ * that is placed is not shown.
  *
  * The output is found by the name xdg-output gives it, which every compositor
- * Deckhand has met sets to the DRM connector's ("DP-4"). Only
- * libwayland-client is linked; the protocols' code is generated and committed
- * (protocol/).
+ * Deckhand has met sets to the DRM connector's ("DP-4"), or its own spelling
+ * of it (output-name.h). Only libwayland-client is linked; the protocols' code
+ * is generated and committed (protocol/).
  *
  * Buffers: two shared-memory buffers the size of the surface in pixels. The
  * canvas is drawn in memory of its own; presenting copies it into a buffer the
@@ -77,10 +80,12 @@
 
 #define _GNU_SOURCE
 #include <errno.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
@@ -92,6 +97,7 @@
 #include "protocol/wlr-layer-shell-unstable-v1-client.h"
 #include "protocol/xdg-output-unstable-v1-client.h"
 #include "protocol/xdg-shell-client.h"
+#include "x11.h"
 
 #define MAX_OUTPUTS 16
 
@@ -167,6 +173,8 @@ static struct xdg_popup *ask_popup;
 static int start_x, start_y;
 /* The surface is taken down until platform_show() names an output. */
 static int hidden;
+/* The window is made through X11 instead of a surface here; and it is on the output now. */
+static int on_x11, x11_there;
 
 static void (*entered_fn)(int dimmed, double x, double y);
 static void (*esc_fn)(void);
@@ -209,10 +217,6 @@ static struct wp_cursor_shape_device_v1 *cursor_device;
 static void (*contact_fn)(int contact, int what, double x, double y);
 void platform_on_contact(void (*fn)(int contact, int what, double x, double y)) { contact_fn = fn; }
 
-/* The mouse's left button, and then each finger: ids of their own, apart from a grabbed touchscreen's. */
-#define POINTER_CONTACT 9000
-#define FINGER_CONTACT 9001
-#define MAX_FINGERS 16
 static double pointer_x, pointer_y;
 static int pointer_down, pointer_moved;
 /* The surface the pointer is on is the one drawn on, not the dimming behind it. */
@@ -453,16 +457,23 @@ static int real_pixels(void) { return on_desktop() && viewporter && fractional; 
 
 /* ---- outputs ---- */
 
+/* The target is another size, or, for a window through X11, has another mode or is turned: a surface is told that by events of its own. */
+static int output_resized;
+
 static void output_geometry(void *data, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t subpixel,
                             const char *make, const char *model, int32_t transform) {
-  (void)o; (void)x; (void)y; (void)pw; (void)ph; (void)subpixel; (void)make; (void)model;
-  ((struct output *)data)->transform = transform;
+  (void)x; (void)y; (void)pw; (void)ph; (void)subpixel; (void)make; (void)model; (void)o;
+  struct output *out = data;
+  if (on_x11 && out == target && out->transform != transform) output_resized = 1;
+  out->transform = transform;
 }
 static void output_mode(void *data, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t refresh) {
   (void)o; (void)refresh;
   if (!(flags & WL_OUTPUT_MODE_CURRENT)) return;
-  ((struct output *)data)->mode_w = w;
-  ((struct output *)data)->mode_h = h;
+  struct output *out = data;
+  if (on_x11 && out == target && (out->mode_w != w || out->mode_h != h)) output_resized = 1;
+  out->mode_w = w;
+  out->mode_h = h;
 }
 static void output_done(void *data, struct wl_output *o) { (void)data; (void)o; }
 static void output_scale(void *data, struct wl_output *o, int32_t factor) {
@@ -477,7 +488,6 @@ static void xdg_output_position(void *data, struct zxdg_output_v1 *x, int32_t at
   ((struct output *)data)->logical_x = at_x;
   ((struct output *)data)->logical_y = at_y;
 }
-static int output_resized;
 static void xdg_output_size(void *data, struct zxdg_output_v1 *x, int32_t w, int32_t h) {
   (void)x;
   struct output *o = data;
@@ -518,7 +528,7 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
     wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
   } else if (!strcmp(interface, zxdg_output_manager_v1_interface.name)) {
     output_manager = wl_registry_bind(r, name, &zxdg_output_manager_v1_interface, min_u32(version, 3));
-  } else if (on_desktop() && !strcmp(interface, wl_seat_interface.name) && !seat) {
+  } else if (on_desktop() && !on_x11 && !strcmp(interface, wl_seat_interface.name) && !seat) {
     seat = wl_registry_bind(r, name, &wl_seat_interface, min_u32(version, 8));
     seat_global = name;
     wl_seat_add_listener(seat, &seat_listener, NULL);
@@ -693,7 +703,7 @@ static int make_buffers(int w, int h, char *err, size_t errlen) {
   if (!canvas) { snprintf(err, errlen, "out of memory"); return 5; }
   canvas_w = w;
   canvas_h = h;
-  return make_shm_buffers(w, h, err, errlen);
+  return on_x11 ? 0 : make_shm_buffers(w, h, err, errlen);
 }
 
 /* The output's units as its pixels, at its scaling. */
@@ -746,6 +756,7 @@ static struct panel_output *current;
 static void make_surface(struct panel_output *info);
 static void start_surface(struct panel_output *info);
 static void end_measure(void);
+static int open_x11(struct panel_output *info, char *err, size_t errlen);
 
 int platform_open(const char *name, const struct panel_place *at, struct panel_output *info, char *err, size_t errlen) {
   place = *at;
@@ -766,8 +777,20 @@ int platform_open(const char *name, const struct panel_place *at, struct panel_o
   target = find_output(name);
   if (!target) { snprintf(err, errlen, "no output named %s", name); return 2; }
 
+  if (!layer_shell && !place.overlay) {
+    const struct x11_input pressed = { contact_fn, wheel_fn, menu_fn };
+    if (x11_open(place.on ? &pressed : NULL)) {
+      int code = open_x11(info, err, errlen);
+      if (code != 3 || place.on) return code;
+      /* X11 is there and cannot show it. A deck that fills its output has another way, if that has not gone meanwhile. */
+      x11_close();
+      on_x11 = 0;
+      info->pixels_w = info->pixels_h = 0;
+      if (!target) { snprintf(err, errlen, "no output named %s", name); return 2; }
+    }
+  }
   if (!layer_shell && !wm_base) { snprintf(err, errlen, "the compositor has neither layer-shell nor xdg-shell"); return 4; }
-  if (on_desktop() && !layer_shell) { snprintf(err, errlen, "this desktop has no way to place a deck on a screen (no layer-shell)"); return 6; }
+  if (on_desktop() && !layer_shell) { snprintf(err, errlen, "this desktop has no way to place a deck on a screen (neither layer-shell nor X11)"); return 6; }
   if (wm_base) xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
   start_surface(info);
   while (!configured && !closed_by_compositor) {
@@ -1105,11 +1128,133 @@ static void drop_surface(void) {
   surface_new = 0;
 }
 
-int platform_fd(void) { return wl_display_get_fd(display); }
+/* ---- the window through X11 (x11.c) ---- */
 
-void platform_prepare(void) { wl_display_flush(display); }
+/* "ready" is owed whatever is drawn: the window is new, or is back. */
+static int x11_owed = 1;
+/* platform_show() named an output: it is for the next dispatch, which nothing else may bring. */
+static int x11_shown;
+
+/* Put the window on the output as it is now. Returns 1 when the canvas is new and blank, or an exit code below 0. */
+static int put_x11(void) {
+  int turned = target->transform & 1;
+  const struct x11_screen screen = { target_name, target->logical_x, target->logical_y, target->logical_w, target->logical_h,
+                                     turned ? target->mode_h : target->mode_w, turned ? target->mode_w : target->mode_h };
+  enum x11_fit fit = x11_fit(&screen, &place, current);
+  x11_there = fit != X11_NOWHERE;
+  if (!x11_there) return 0;
+  int w = current->width, h = current->height;
+  current->transform = target->transform;
+  if (!place.on) {
+    /* The size a deck here is laid out for stays what the full-screen window gives it; what it is drawn at is the screen's own. */
+    int scale = target->scale > 0 ? target->scale : 1;
+    current->pixels_w = w;
+    current->pixels_h = h;
+    current->width = target->logical_w * scale;
+    current->height = target->logical_h * scale;
+    current->scale = scale;
+  } else {
+    double own = (double)screen.pixels_w / screen.units_w, was = current->screen_scale;
+    current->screen_scale = own - current->scale > 0.001 || current->scale - own > 0.001 ? own : 0;
+    /* From 133% to 167% the picture is the same size, and what the daemon is told of the screen is not. */
+    x11_owed |= current->screen_scale != was;
+  }
+  if (fit != X11_NEW && !x11_owed) return 0;
+  x11_owed = 0;
+  char err[128];
+  int code = make_buffers(w, h, err, sizeof err);
+  return code ? -code : 1;
+}
+
+/* What Wayland has, without waiting for any: the outputs alone, here. */
+static int read_wayland(void) {
+  while (wl_display_prepare_read(display) != 0)
+    if (wl_display_dispatch_pending(display) < 0) return -1;
+  struct pollfd there = { .fd = wl_display_get_fd(display), .events = POLLIN };
+  if (poll(&there, 1, 0) > 0) {
+    if (wl_display_read_events(display) < 0) return -1;
+  } else {
+    wl_display_cancel_read(display);
+  }
+  return wl_display_dispatch_pending(display);
+}
+
+static int dispatch_x11(int *resized, int *lost) {
+  x11_shown = 0;
+  if (read_wayland() < 0) return 4;
+  int changed = x11_dispatch();
+  if (target_removed) {
+    target_removed = 0;
+    x11_hide();
+    x11_there = 0;
+    waiting = x11_owed = 1;
+    *lost = 1;
+  }
+  if (waiting && announced) {
+    target = announced;
+    announced = NULL;
+    waiting = 0;
+  }
+  if (waiting || hidden || !(changed || output_resized || !x11_there)) return 0;
+  output_resized = 0;
+  int put = put_x11();
+  if (put < 0) return -put;
+  if (put) *resized = 1;
+  return 0;
+}
+
+/* How long X11 may take to have a window manager, and to agree with Wayland on the output, as the helper starts: less than the daemon waits. */
+#define X11_READY_MS 3000
+
+/* The first window through X11. All of it is there at once, but at a login, or while the screens are changing. */
+static int open_x11(struct panel_output *info, char *err, size_t errlen) {
+  on_x11 = 1;
+  current = info;
+  snprintf(info->name, sizeof info->name, "%s", target_name);
+  info->surface_kind = "x11-window";
+  /* The mouse and the fingers come through X11 too. */
+  if (seat) {
+    drop_pointer();
+    drop_touch();
+    wl_seat_destroy(seat);
+    seat = NULL;
+  }
+  struct timespec from, at;
+  clock_gettime(CLOCK_MONOTONIC, &from);
+  for (;;) {
+    int resized = 0, lost = 0, code = dispatch_x11(&resized, &lost);
+    if (code) { snprintf(err, errlen, "the window could not be made"); return code; }
+    if (resized) return 0;
+    clock_gettime(CLOCK_MONOTONIC, &at);
+    long left = X11_READY_MS - (at.tv_sec - from.tv_sec) * 1000 - (at.tv_nsec - from.tv_nsec) / 1000000;
+    if (left <= 0) { snprintf(err, errlen, "X11 has no window manager, or no screen named %s", info->name); return 3; }
+    wl_display_flush(display);
+    struct pollfd fds[2] = { { .fd = wl_display_get_fd(display), .events = POLLIN }, { .fd = x11_fd(), .events = POLLIN } };
+    int wait = x11_wait();
+    if (wait) poll(fds, 2, wait < 0 || wait > left ? (int)left : wait);
+  }
+}
+
+/* ---- events ---- */
+
+void platform_fds(int fds[2]) {
+  fds[0] = wl_display_get_fd(display);
+  fds[1] = on_x11 ? x11_fd() : -1;
+}
+
+int platform_prepare(void) {
+  wl_display_flush(display);
+  if (!on_x11) return -1;
+  int wait = x11_wait();
+  return x11_shown ? 0 : wait;
+}
+
+void platform_locked(int on) {
+  if (on_x11) x11_locked(on);
+}
 
 int platform_dispatch(int *resized, int *lost) {
+  if (on_x11) return dispatch_x11(resized, lost);
   if (wl_display_dispatch(display) < 0) return 4;
   if (target_removed) {
     /* The output went away: wait for it to be announced again. */
@@ -1171,6 +1316,9 @@ int platform_dispatch(int *resized, int *lost) {
 
 void platform_show(const char *output) {
   drop_surface();
+  if (on_x11) x11_hide();
+  x11_there = 0;
+  x11_owed = 1;
   hidden = !output;
   if (hidden) return;
   snprintf(target_name, sizeof target_name, "%s", output);
@@ -1180,7 +1328,8 @@ void platform_show(const char *output) {
   target = find_output(output);
   waiting = !target;
   output_resized = 0;
-  if (target) start_surface(current);
+  if (on_x11) x11_shown = 1;
+  else if (target) start_surface(current);
 }
 
 void platform_room_start(int *x, int *y) {
@@ -1203,20 +1352,25 @@ int platform_can_place(void) {
   registry = wl_display_get_registry(display);
   wl_registry_add_listener(registry, &registry_listener, NULL);
   wl_display_roundtrip(display);
-  return layer_shell != NULL;
+  return layer_shell != NULL || x11_open(NULL);
 }
 
 int platform_move(const struct panel_place *at) {
   int above = place.above;
   struct panel_place was = place;
   place = *at;
+  int other_size = was.w != place.w || was.h != place.h || was.shadow_left != place.shadow_left || was.shadow_top != place.shadow_top ||
+                   was.shadow_right != place.shadow_right || was.shadow_bottom != place.shadow_bottom;
+  if (on_x11) {
+    x11_owed |= other_size;
+    return x11_there && put_x11() == 1;
+  }
   /* No surface yet, or no output: it is made at the new place. */
   if (!surface || !layer_surface || !place.on) return 0;
   spilled = 0;
   if (above != place.above && zwlr_layer_surface_v1_get_version(layer_surface) >= ZWLR_LAYER_SURFACE_V1_SET_LAYER_SINCE_VERSION)
     zwlr_layer_surface_v1_set_layer(layer_surface, place.above ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_TOP);
-  int changed = apply_place() || was.w != place.w || was.h != place.h || was.shadow_left != place.shadow_left || was.shadow_top != place.shadow_top ||
-                was.shadow_right != place.shadow_right || was.shadow_bottom != place.shadow_bottom;
+  int changed = apply_place() || other_size;
   wl_surface_commit(surface);
   /* Another size comes with the compositor's configure; the same size showing another part of the picture does not. */
   char err[128];
@@ -1225,6 +1379,10 @@ int platform_move(const struct panel_place *at) {
 }
 
 void platform_clickable(const struct panel_rect *rects, int count) {
+  if (on_x11) {
+    x11_clickable(rects, count);
+    return;
+  }
   if (!surface || canvas_w <= 0 || canvas_h <= 0) return;
   struct wl_region *region = wl_compositor_create_region(compositor);
   double kx = (double)logical_w / canvas_w, ky = (double)logical_h / canvas_h;
@@ -1257,6 +1415,10 @@ void platform_translucent(int on) {
 
 void platform_damage(int x, int y, int w, int h) {
   if (w <= 0 || h <= 0) return;
+  if (on_x11) {
+    x11_damage(x, y, w, h);
+    return;
+  }
   for (int i = 0; i < 2; i++) {
     struct buffer *b = &buffers[i];
     if (!b->stale) {
@@ -1295,6 +1457,10 @@ void platform_set_copy(void (*fn)(uint32_t *dst, const uint32_t *src, size_t cou
 void platform_on_present(void (*fn)(const uint32_t *px, int width, int height, int stride)) { present_hook = fn; }
 
 void platform_present(void) {
+  if (on_x11) {
+    if (x11_there && canvas && !held_back) x11_present(canvas, copy_out, present_hook);
+    return;
+  }
   if (!damaged || frame_pending || !surface || surface_new || held_back) return;
   struct buffer *b = !buffers[0].busy ? &buffers[0] : !buffers[1].busy ? &buffers[1] : NULL;
   if (!b) return; /* shown when a buffer comes back: its release is an event, and dispatch presents again */
@@ -1323,6 +1489,7 @@ void platform_present(void) {
 }
 
 void platform_close(void) {
+  if (on_x11) x11_close();
   end_measure();
   drop_dim();
   free_buffers();

@@ -84,6 +84,8 @@ export function followFrame(contact: number): Buffer {
 export const placeFrame = (place: string): Buffer => frame('P', Buffer.from(place, 'latin1'));
 /** Show nothing new until it is let go: what is sent between the two is seen at once. */
 export const holdFrame = (on: boolean): Buffer => frame('H', Buffer.from([on ? 1 : 0]));
+/** The session is locked, or no longer: through X11 a placed deck keeps its place meanwhile (panel/x11.c). */
+export const lockFrame = (on: boolean): Buffer => frame('L', Buffer.from([on ? 1 : 0]));
 /** A placed deck's surface made on an output, above what is shown there; '' takes it down. */
 export const whereFrame = (output: string): Buffer => frame('W', Buffer.from(output, 'latin1'));
 
