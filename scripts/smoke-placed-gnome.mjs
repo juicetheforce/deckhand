@@ -19,7 +19,7 @@
  * - placed: the real driver and session. A click and a finger reach the key under
  *   them, and what is clear lets them through; two fingers; the lock; a slider by
  *   mouse and by finger, past the deck's edge; the wheel; Turn off; a page
- *   changed in one frame; dimmed; at rest, no CPU time;
+ *   changed in one frame; dimmed; asleep, and woken; at rest, no CPU time;
  * - touchscreen: a deck that fills its screen, through the same window: drawn at
  *   the screen's own pixels whatever it was laid out at, touched through its own
  *   touchscreen with several fingers, see-through, dimmed, its screen gone and back.
@@ -89,10 +89,12 @@ async function until(fn, ms = 5000) {
 
 const TMP = await fs.mkdtemp(path.join(os.tmpdir(), `dh-gnome-${part}-`));
 const began = Date.now();
-const gnome = await startGnome({ dir: TMP, screens: [{ width: 1920, height: 1080, scale: 1 }, { width: 1920, height: 720, scale: 1.5 }] });
+const SCREENS = [{ width: 1920, height: 1080, scale: 1 }, { width: 1920, height: 720, scale: 1.5 }];
+const gnome = await startGnome({ dir: TMP, screens: part === 'window' ? [...SCREENS, SCREENS[0]] : SCREENS });
 const { pointer } = gnome;
-/** The upper screen, with the top bar and the dock, and the lower, at a scaling of its own. */
-const [MAIN, OTHER] = (await gnome.screens()).map((s) => s.connector);
+/** The upper screen, with the top bar and the dock, and the lower, at a scaling of its own; and one like the first, off but where it is asked for. */
+const [MAIN, OTHER, TWIN] = (await gnome.screens()).map((s) => s.connector);
+if (TWIN) await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 1.5 }]);
 console.log(`${part} (GNOME${gnome.ubuntu ? ', Ubuntu\'s own session' : ''}, up in ${((Date.now() - began) / 1000).toFixed(1)} s)`);
 Object.assign(process.env, gnome.env);
 
@@ -355,11 +357,36 @@ async function windowPart() {
     await sleep(300);
     deck.send(lockFrame(false));
     await gnome.lock(false);
-    await sleep(1000);
+    await sleep(1500);
     const seen = await gnome.ask('(() => { global.stage.disconnect(global.test.watch); return global.test.seen; })()');
     const places = [...new Set(seen.map(([, at]) => at))];
     if (gnome.ubuntu) check('the dock goes for the lock screen, and comes back', new Set(seen.map(([, , room]) => room)).size > 1, seen.map(([, , room]) => room));
     check('…and the deck beside it is at its place in every frame', places.length === 1 && places[0] === `${bar[0] + 24},${bar[1] + 24}`, places);
+    // A busy machine takes its time over those steps: here one bar goes, and comes back in two, the last late.
+    const barAt = async (height) => gnome.ask(`(() => {
+      const { St } = imports.gi;
+      if (!global.test.bar) Main.layoutManager.addChrome(global.test.bar = new St.Widget({ x: 0, y: 0, width: 1920, height: 1, opacity: 0 }), { affectsStruts: true });
+      global.test.bar.height = ${height};
+    })()`);
+    const placeNow = () => gnome.ask(`(() => { const at = global.get_window_actors().find((a) => a.meta_window.title === 'Deckhand panel')?.meta_window.get_frame_rect(); return at ? at.x + ',' + at.y : null; })()`);
+    await barAt(90);
+    check('a bar that is taller than the top bar: clear of it', await until(async () => (await placeNow()) === `${bar[0] + 24},114`), await placeNow());
+    deck.send(lockFrame(true));
+    await barAt(1);
+    await sleep(200);
+    deck.send(lockFrame(false));
+    const late = new Set();
+    const watched = (async () => {
+      for (const end = Date.now() + 1800; Date.now() < end; await sleep(20)) late.add(await placeNow());
+    })();
+    await sleep(300);
+    await barAt(60);
+    await sleep(400);
+    await barAt(90);
+    await watched;
+    check('…back in two steps after a lock, the last of them late: the deck has not moved', [...late].join(' ') === `${bar[0] + 24},114`, [...late]);
+    await gnome.ask('(() => { Main.layoutManager.removeChrome(global.test.bar); global.test.bar.destroy(); global.test.bar = null; })()');
+    check('…and has that room when it is gone for good', await until(async () => (await placeNow()) === `${bar[0] + 24},${bar[1] + 24}`), await placeNow());
     // The dock put away for good is another matter: the deck has that room.
     if (gnome.ubuntu) {
       await gnome.ask(`(() => { const e = Main.extensionManager.lookup('ubuntu-dock@ubuntu.com'); return Main.extensionManager.disableExtension(e.uuid); })()`);
@@ -368,6 +395,18 @@ async function windowPart() {
       check('…and back out of its way', (await shows(MAIN, (f) => boxOf(f, BLUE)?.join() === [bar[0] + 24, bar[1] + 24, bar[0] + 224, bar[1] + 124].join())) !== false, boxOf(await nowOn(MAIN), BLUE));
     }
     await deck.quit();
+
+    // Two screens of one size, one of them with the bar and the dock: the room is each one's own.
+    await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: TWIN, scale: 1 }]);
+    const moved = new Helper(['--output', TWIN, '--place', 'top-left,10,12,200,100,0,0,0,0,0,1']);
+    for (const [n, what, screen, x, y] of [[1, 'on a screen with neither: at its offset', TWIN, 10, 12], [2, '…moved to one of the same size that has both: clear of them', MAIN, bar[0] + 10, bar[1] + 12], [3, '…and back', TWIN, 10, 12]]) {
+      if (n > 1) moved.send(whereFrame(screen));
+      await moved.ready(n);
+      moved.show(filled(BLUE));
+      check(what, (await shows(screen, (f) => boxOf(f, BLUE)?.join() === [x, y, x + 200, y + 100].join(), 2000)) !== false, boxOf(await nowOn(screen), BLUE));
+    }
+    await moved.quit();
+    await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 1.5 }]);
   }
 
   console.log('it follows its screen');
@@ -475,6 +514,7 @@ async function windowPart() {
       await fn();
       const before = where.keys();
       await type();
+      await until(() => where.keys() > before, 1500);
       check(what, where.keys() === before + 1 && (await gnome.focused())?.startsWith('the window') === true, [where.keys() - before, await gnome.focused()]);
     };
     const args = ['--output', OTHER];
@@ -525,7 +565,11 @@ async function windowPart() {
       });
       check('  (which reached it)', got.length === 4, got);
     });
-    await lands('the window in front closed: it goes to the one behind', () => front.close(), behind);
+    await lands('the window in front closed: it goes to the one behind', async () => {
+      await front.close();
+      // GNOME gives it on a moment after.
+      await until(async () => (await gnome.focused()) === 'the window behind', 2000);
+    }, behind);
     await behind.close();
     await until(async () => !(await gnome.focused())?.startsWith('the window'));
     await pointer.click(200, 1080 + 200);
@@ -831,6 +875,23 @@ async function placedPart() {
     check('…and the desktop beside it is not', (await beside()) === was);
     await deck.session.setBrightness(100);
     await sleep(300);
+
+    // Asleep it is a dark shape with nothing drawn on it, and what wakes it presses nothing.
+    const { sleep: decksAsleep } = await load('sleep.js');
+    // Of the 96 places, those on the deck and not on a corner of it: its ground and its keys, told apart by next to nothing.
+    const dark = (f) => pageOf(f) === null && samples(f).filter((s) => ['05', '06', '0a', '0b'].includes(s.slice(0, 2)) && parseInt(s.slice(4), 16) <= 24).length >= 60;
+    for (const [what, touch] of [['a click', () => pointer.click(key().x, key().y)], ['a finger', () => pointer.tap(key().x, key().y)]]) {
+      const recorder = await gnome.record(OTHER, { area });
+      decksAsleep.toggleAll({ mode: 'off' });
+      check(`put to sleep: dark all over, the desktop beside it as it was`, (await recorder.shows(dark)) !== false && (await beside()) === was, [...new Set(samples(await recorder.latest()))]);
+      await sleep(200);
+      const typed = await since(touch);
+      check(`${what} on a key wakes it, and does not press the key`, typed === '' && !decksAsleep.allActive() && (await recorder.shows((f) => pageOf(f) === 'red')) !== false, [typed, decksAsleep.allActive()]);
+      const passed = (await recorder.frames()).map((f) => (dark(f) ? 'dark' : pageOf(f)));
+      check(`…and in every frame it is dark, or its whole page (${passed.length})`, passed.every((p) => p === 'dark' || p === 'red'), passed);
+      await recorder.close();
+      check('…the next one does', (await since(touch)) === 'TAP');
+    }
 
     const helper = await deck.helperPid();
     const server = Number(execFileSync('pgrep', ['-P', String(gnome.pid), 'Xwayland']).toString().trim().split('\n')[0]);

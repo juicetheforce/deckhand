@@ -253,16 +253,17 @@ static int find_monitor(const struct x11_screen *s, XRectangle *at) {
 /*
  * The room the top bar and a dock leave on that monitor, in the screen's units
  * from its corner; all of it where the desktop does not say. It is read when the
- * deck is first put on a screen of that size, and again (look_again) once nothing
- * more has come of it for SETTLE_MS: after a change of screens it is said a moment
- * later than they are, in two steps. **Not while the session is locked**: Ubuntu's
- * dock is not there then, and comes back in two steps after, so a deck beside it
- * would be seen to jump there and back at every unlock.
+ * deck is first put on a screen, or on one of another size, and again (look_later)
+ * once nothing more has come of it for SETTLE_MS: after a change of screens it is
+ * said a moment later than they are, in two steps. **Not while the session is
+ * locked**: Ubuntu's dock is not there then, and comes back in two steps after,
+ * further apart the busier the machine, so a deck beside it would be seen to jump
+ * there and back at every unlock. After one, nothing is to have come for UNLOCKED_MS.
  */
 #define SETTLE_MS 60
 #define UNLOCKED_MS 500
-static struct { int full_w, full_h, left, top, w, h; } room;
-static int locked, look_again;
+static struct { char on[64]; int full_w, full_h, left, top, w, h; } room;
+static int locked, unlocked, look_again; /* unlocked: and not looked at since */
 static long look_at; /* when to, by the clock; 0: not */
 
 static long clock_ms(void) {
@@ -271,10 +272,16 @@ static long clock_ms(void) {
   return t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-static void find_room(const XRectangle *on, int factor) {
+static void look_later(void) {
+  long at = clock_ms() + (unlocked ? UNLOCKED_MS : SETTLE_MS);
+  if (!locked && look_at < at) look_at = at;
+}
+
+static void find_room(const char *name, const XRectangle *on, int factor) {
   int full_w = on->width / factor, full_h = on->height / factor;
-  if (room.full_w == full_w && room.full_h == full_h && !look_again) return;
+  if (!strcmp(room.on, name) && room.full_w == full_w && room.full_h == full_h && !look_again) return;
   look_again = 0;
+  snprintf(room.on, sizeof room.on, "%s", name);
   room.full_w = room.w = full_w;
   room.full_h = room.h = full_h;
   room.left = room.top = 0;
@@ -346,7 +353,7 @@ static int work_out(const struct x11_screen *s, const struct panel_place *p, con
   f->shown_h = f->picture_h = full_h;
   f->left = f->top = 0;
   if (p->on) {
-    find_room(on, factor);
+    find_room(s->name, on, factor);
     fit_axis(p->right, room.left, room.w, p->x, p->w, p->shadow_left, p->shadow_right, full_w, step_drawn, f->scale120, &left, &f->shown_w, &f->left, &f->picture_w);
     fit_axis(p->bottom, room.top, room.h, p->y, p->h, p->shadow_top, p->shadow_bottom, full_h, step_drawn, f->scale120, &top, &f->shown_h, &f->top, &f->picture_h);
   }
@@ -780,9 +787,9 @@ int x11_dispatch(void) {
     x.XNextEvent(dpy, &e);
     if (e.type == randr_event + RRScreenChangeNotify || e.type == randr_event + RRNotify) {
       changed = 1;
-      if (pressable && !locked) look_at = clock_ms() + SETTLE_MS;
+      if (pressable) look_later();
     } else if (e.type == PropertyNotify) {
-      if (e.xproperty.atom == work_areas && !locked && look_at < clock_ms() + SETTLE_MS) look_at = clock_ms() + SETTLE_MS;
+      if (e.xproperty.atom == work_areas) look_later();
     } else if (e.type == SelectionNotify) {
       /* With no property, there is none, or it was asked before there was: told of the next (below). */
       if (e.xselection.property != None && !managed) managed = changed = 1;
@@ -809,7 +816,7 @@ int x11_dispatch(void) {
   }
   if (pressable) tell_moves();
   if (look_at && clock_ms() >= look_at) {
-    look_at = 0;
+    look_at = unlocked = 0;
     look_again = changed = 1;
   }
   return changed;
@@ -825,7 +832,9 @@ int x11_wait(void) {
 
 void x11_locked(int on) {
   locked = on;
-  look_at = on ? 0 : clock_ms() + UNLOCKED_MS;
+  unlocked = !on;
+  look_at = 0;
+  look_later();
 }
 
 void x11_hide(void) {
