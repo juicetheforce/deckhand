@@ -1153,6 +1153,11 @@ static int put_x11(void) {
     current->width = target->logical_w * scale;
     current->height = target->logical_h * scale;
     current->scale = scale;
+  } else {
+    double own = (double)screen.pixels_w / screen.units_w, was = current->screen_scale;
+    current->screen_scale = own - current->scale > 0.001 || current->scale - own > 0.001 ? own : 0;
+    /* From 133% to 167% the picture is the same size, and what the daemon is told of the screen is not. */
+    x11_owed |= current->screen_scale != was;
   }
   if (fit != X11_NEW && !x11_owed) return 0;
   x11_owed = 0;

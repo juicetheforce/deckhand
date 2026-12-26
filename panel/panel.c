@@ -109,6 +109,8 @@
  *        output is back: the canvas is then blank, and the daemon draws
  *        everything again. With "pixels":[w,h], the canvas is to be that size:
  *        a whole screen's own pixels, where width and height are others (X11).
+ *        With "screenScale":s, a placed deck's screen is scaled by s, and what
+ *        is drawn, at "scale", is made that size by the desktop (X11, at 133%).
  *   {"ev":"output-lost"}  the output went away with its screen still plugged
  *        in (KWin does so when a screen wakes): nothing is shown, touches are
  *        still read, and "ready" follows when an output of the same name is
@@ -288,6 +290,7 @@ static void emit_ready(void) {
   int n = snprintf(line, sizeof line, "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%.10g,\"transform\":%d,\"surface\":\"%s\"",
                    out.name, place.on ? out.picture_w : out.width, place.on ? out.picture_h : out.height, out.scale, out.transform, out.surface_kind);
   if (out.pixels_w > 0) n += snprintf(line + n, sizeof line - (size_t)n, ",\"pixels\":[%d,%d]", out.pixels_w, out.pixels_h);
+  if (place.on && out.screen_scale > 0) n += snprintf(line + n, sizeof line - (size_t)n, ",\"screenScale\":%.10g", out.screen_scale);
   snprintf(line + n, sizeof line - (size_t)n, "}");
   emit(line);
 }

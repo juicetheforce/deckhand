@@ -109,6 +109,8 @@ interface Ready {
   surface: string;
   /** What a deck that fills its screen is drawn at, where that is not width × height: the screen's own pixels (GNOME). */
   pixels?: [width: number, height: number];
+  /** A placed deck's screen's own scaling, where what is drawn, at `scale`, is made that size by the desktop (GNOME at 133%). */
+  screenScale?: number;
 }
 
 /** The pixels a deck is drawn at. */
@@ -820,8 +822,8 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     const asleep = this.brightness === 0;
     this.asleepWaiting = asleep && placed.frame.hideEmpty && this.pagesDrawing > 0;
     if (this.asleepWaiting) return;
-    const { width, height, scale } = this.ready;
-    const key = JSON.stringify([this.backgroundKey, placed.key, width, height, scale]);
+    const { width, height, scale, screenScale } = this.ready;
+    const key = JSON.stringify([this.backgroundKey, placed.key, width, height, scale, screenScale]);
     const kept = !asleep && this.framed?.key === key ? this.framed : null;
     let ground = kept?.frame;
     if (ground) this.setLook(kept?.look);
@@ -986,12 +988,14 @@ class PanelDevice implements DeckDevice, PreviewDevice {
   /** Draw the background's picture for the screen as it is, then show it; dropped if another background came since. */
   private async drawGround(token: number): Promise<void> {
     const size = drawnSize(this.ready);
+    // From here on: the size is told again before this is drawn, and one that is then asked for is to be drawn, even the last.
+    this.groundSize = `${size.width}x${size.height}`;
     await testGroundDelay(size);
-    const ground = await renderGround(this.background, size.width, size.height);
+    // A repeated image is as large against the keys as they are laid out, at whatever pixels both are drawn.
+    const ground = await renderGround(this.background, size.width, size.height, size.width / this.ready.width);
     if (token !== this.groundToken || this.exited) return;
     this.sayRefused(ground);
     this.ground = this.groundFrameOf(ground);
-    this.groundSize = `${size.width}x${size.height}`;
     this.repaintAll();
   }
 
@@ -1105,7 +1109,7 @@ class PanelDevice implements DeckDevice, PreviewDevice {
 
   /** How many of its screen's pixels one unit of a placed deck is; undefined for one that fills its screen, laid out in pixels. */
   pixelScale(): number | undefined {
-    return this.placed ? this.ready.scale : undefined;
+    return this.placed ? this.ready.screenScale ?? this.ready.scale : undefined;
   }
 
   /** The screen as the helper last reported it. */

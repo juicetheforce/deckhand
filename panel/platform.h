@@ -42,6 +42,9 @@ struct panel_output {
   /* Buffer pixels for each of the screen's own units: whole for a whole
    * screen, and the screen's real scaling (1.25) for a placed deck. */
   double scale;
+  /* A placed deck through X11: its screen's own scaling, where what is drawn is
+   * not at that (133%); else 0. */
+  double screen_scale;
   /* A placed deck: the picture of it, its shadow's room included, is picture_w
    * × picture_h pixels, and the surface shows the part of it that starts at
    * cut_x, cut_y — a shadow is cut at the screen's edge, or it would be drawn

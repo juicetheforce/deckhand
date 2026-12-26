@@ -20,9 +20,11 @@
  *   Wayland's, and is never assumed. mutter then shows the window at the
  *   screen's own pixels, making it smaller with a linear filter.
  * - **What is drawn is the screen's own pixels**, made into the picture that
- *   filter turns back into them (enlarge): exactly at 100% and 200%, as nearly
- *   as can be at 125% and 150%. At any other scaling X11's pixels are drawn, and
- *   the desktop makes them smaller.
+ *   filter turns back into them (enlarge): exactly where each is one or two of
+ *   X11's, as at 100% and 200%; as nearly as can be where 5 are 8, 3 are 4 or 1
+ *   is 3, as at 125%, at 150%, and at 100% beside a screen above 200%. At any
+ *   other scaling (133%, 167%) X11's pixels are drawn, and the desktop makes
+ *   them smaller.
  * - **The window starts and ends on a whole pixel of the screen**, or everything
  *   in it would be shifted by part of one: every 2 units at 150%, every 4 at
  *   125%. What that adds around the deck is clear.
@@ -339,13 +341,14 @@ static int work_out(const struct x11_screen *s, const struct panel_place *p, con
   if (same > 0 && (long)s->pixels_h * s->units_w == (long)s->units_h * s->pixels_w) {
     int units = s->units_w / same, pixels = s->pixels_w / same, both = gcd(pixels, units * factor);
     int own = pixels / both, theirs = units * factor / both;
-    /* Those enlarge() can make; else X11's own pixels are drawn. */
-    if ((own == 1 && theirs <= 2) || (own == 3 && theirs == 4) || (own == 5 && theirs == 8)) {
-      f->own = own;
-      f->theirs = theirs;
+    /* Repeated, or those enlarge() can make; else X11's own pixels are drawn. */
+    if (own == 1 || (own == 3 && theirs == 4) || (own == 5 && theirs == 8)) {
+      int by = theirs == 3 ? 2 : 1; /* one as three: two at a time */
+      f->own = own * by;
+      f->theirs = theirs * by;
       f->scale120 = pixels * 120 / units;
-      step_units = units;
-      step_drawn = pixels;
+      step_units = units * by;
+      step_drawn = pixels * by;
     }
   }
   int full_w = s->units_w / step_units * step_drawn, full_h = s->units_h / step_units * step_drawn, left = 0, top = 0;
@@ -561,6 +564,19 @@ static inline void line_5_as_8(const int *p, int *t) {
   end_5_as_8(p[4], p[3], &t[7], &t[6], &t[5]);
 }
 
+/*
+ * Two pixels as six, beside a screen above 200%, for which X11 has three to a unit.
+ * mutter makes a window less than half its size from a copy half as large, so what
+ * it samples between are three, each of two of X11's: 3/4 a + 1/4 b, 1/4 b + 3/4 c.
+ */
+static inline void line_2_as_6(const int *p, int *t) {
+  int l = p[0], r = p[1];
+  int m = nearest((l + r) / 2, most(0, 4 * most(l, r) - 765), least(255, 4 * least(l, r)), 0, 255);
+  t[0] = t[1] = part(4 * l - m, 3);
+  t[2] = t[3] = m;
+  t[4] = t[5] = part(4 * r - m, 3);
+}
+
 /* A block of the picture, `own` pixels square, at `at` in each of its rows, as X11's, `theirs` square. Made for each pair of sizes (enlarge). */
 static inline __attribute__((always_inline)) void block(uint32_t *const *rows, int at, uint32_t *out, size_t stride, const int own, const int theirs,
                                                         void (*const line)(const int *, int *)) {
@@ -595,7 +611,8 @@ static inline __attribute__((always_inline)) void block(uint32_t *const *rows, i
 
 static void enlarge(uint32_t *const *rows, int at, uint32_t *out, size_t stride) {
   if (now.own == 3) block(rows, at, out, stride, 3, 4, line_3_as_4);
-  else block(rows, at, out, stride, 5, 8, line_5_as_8);
+  else if (now.own == 5) block(rows, at, out, stride, 5, 8, line_5_as_8);
+  else block(rows, at, out, stride, 2, 6, line_2_as_6);
 }
 
 /* How many blocks high a part is made and sent at a time. */

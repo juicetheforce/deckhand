@@ -93,8 +93,10 @@ export function placeText(place: PlaceDef, frame: Frame): string {
 export interface Picture {
   width: number;
   height: number;
-  /** Pixels to one of the screen's own units. */
+  /** Pixels to one of the screen's own units, as drawn. */
   scale: number;
+  /** The screen's own scaling, where that is another (GNOME at 133%, which makes the picture smaller itself). */
+  screenScale?: number;
 }
 
 /** A length in the screen's own units as its pixels, rounded exactly as the display helper rounds it (panel/wayland.c pixels(), panel/x11.c to_pixels()). */

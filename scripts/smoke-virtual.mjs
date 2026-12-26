@@ -446,6 +446,18 @@ await settle('background', async () => {
     from = (await frames()).length;
     process.kill(pid4, 'SIGHUP');
     await until(async () => (await since(from)).some((f) => f.type === 'G' && f.w === 1920), 3000);
+    // Another size for a moment, as a monitor can have on waking, and its own again before the picture for that is drawn.
+    process.env.DECKHAND_TEST_GROUND_DELAY = '1024x768:400';
+    from = (await frames()).length;
+    await fs.writeFile(SIZE_FILE, '1024x768');
+    process.kill(pid4, 'SIGHUP');
+    await sleep(80);
+    await fs.rm(SIZE_FILE);
+    process.kill(pid4, 'SIGHUP');
+    await sleep(1000);
+    delete process.env.DECKHAND_TEST_GROUND_DELAY;
+    const flapped = (await since(from)).filter((f) => f.type === 'G').map((f) => `${f.w}x${f.h}`);
+    check('another size for a moment, and back before its picture is drawn: the picture of that size does not stay', flapped.at(-1) === '1920x720', JSON.stringify(flapped));
     await visit('tinted');
 
     // An edit to the page's background reaches the deck on the reload; the same again sends nothing.
@@ -537,6 +549,12 @@ await settle('own pixels', async () => {
   const p = await drawnAs('made', { image: picture, fit: 'fill' });
   const ground = p.sent.findLast((f) => f.type === 'G');
   check('its background picture is drawn at them too', ground?.w === 1920 && ground?.h === 720, JSON.stringify([ground?.w, ground?.h]));
+  // A tile 1600 pixels wide, red and then blue: on a page 2560 wide it is one and a half times over, and so it is on the screen.
+  const wide = path.join(TMP, 'wide-tile.png');
+  await sharp(Buffer.from(Array.from({ length: 1600 * 8 }, (_, i) => (i % 1600 < 800 ? [200, 40, 30] : [30, 60, 190])).flat()), { raw: { width: 1600, height: 8, channels: 3 } }).png().toFile(wide);
+  const w = (await drawnAs('made', { image: wide, fit: 'tile' })).sent.findLast((f) => f.type === 'G');
+  const hues = [10, 480, 960, 1440, 1909].map((x) => (w?.samples[`${x},360`]?.[0] > 115 ? 'red' : 'blue')).join(' ');
+  check('…and a repeated one as large against the keys as on the page', hues === 'red red blue red blue', hues);
   check('a key smaller than a pixel there is still one', geometryAt(geometryOfPanel({ size: { width: 4000, height: 10 }, preset: 'free', controls: [{ id: 'a', x: 0, y: 0, w: 1, h: 1 }] }, 'x'), { width: 40, height: 10 }, OUTLINE_PX).keys[0].width === 1);
   await fs.rm(PIXELS_FILE);
   const plain = await drawnAs('made');

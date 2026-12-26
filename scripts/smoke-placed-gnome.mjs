@@ -33,6 +33,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -95,16 +96,19 @@ const TMP = await fs.mkdtemp(path.join(os.tmpdir(), `dh-gnome-${part}-`));
 const began = Date.now();
 const SCREENS = [{ width: 1920, height: 1080, scale: 1 }, { width: 1920, height: 720, scale: 1.5 }];
 const cleared = () => rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-const gnome = await startGnome({ dir: TMP, screens: part === 'window' ? [...SCREENS, SCREENS[0]] : SCREENS }).catch((err) => {
+/** Off but where they are asked for: one like the first, and one that can be scaled above 200%, which only a larger one can. */
+const MORE = { window: [SCREENS[0], { width: 2560, height: 1440, scale: 1 }], placed: [], touchscreen: [{ width: 2560, height: 1440, scale: 1 }] }[part];
+const gnome = await startGnome({ dir: TMP, screens: [...SCREENS, ...MORE] }).catch((err) => {
   cleared();
   throw err;
 });
 // However it ends, and after GNOME, whose own is asked for first.
 process.on('exit', cleared);
 const { pointer } = gnome;
-/** The upper screen, with the top bar and the dock, and the lower, at a scaling of its own; and one like the first, off but where it is asked for. */
-const [MAIN, OTHER, TWIN] = (await gnome.screens()).map((s) => s.connector);
-if (TWIN) await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 1.5 }]);
+/** The upper screen, with the top bar and the dock, and the lower, at a scaling of its own. */
+const [MAIN, OTHER, ...more] = (await gnome.screens()).map((s) => s.connector);
+const [TWIN, LARGE] = [more[0], more.at(-1)];
+if (more.length > 0) await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 1.5 }]);
 console.log(`${part} (GNOME${gnome.ubuntu ? ', Ubuntu\'s own session' : ''}, up in ${((Date.now() - began) / 1000).toFixed(1)} s)`);
 Object.assign(process.env, gnome.env);
 
@@ -211,6 +215,14 @@ const type = async (code = 30) => {
   await sleep(120);
 };
 
+/** A tile of two stripes side by side, `stripe` pixels each; and how often a row of a frame goes from one to the other. */
+async function stripedTile(name, stripe) {
+  const sharp = createRequire(import.meta.url)('sharp');
+  const file = path.join(TMP, name);
+  await sharp(Buffer.from(Array.from({ length: stripe * 2 * 8 }, (_, i) => (i % (stripe * 2) < stripe ? [200, 40, 30] : [30, 60, 190])).flat()), { raw: { width: stripe * 2, height: 8, channels: 3 } }).png().toFile(file);
+  return file;
+}
+const turnsIn = (frame, y, from, to) => Array.from({ length: to - from - 1 }, (_, i) => (y * frame.width + from + i) * 4).filter((at) => frame.data[at] > 115 !== frame.data[at + 4] > 115).length;
 /** None of them in the desktop's own icons or background. */
 const BLUE = [41, 91, 163];
 const RED = [203, 43, 47];
@@ -314,6 +326,33 @@ async function windowPart() {
       }
       await deck.quit();
     }
+  }
+
+  console.log('beside a screen at 250%, for which X11 has three of its pixels to a unit; and at 133%');
+  for (const [scale, what, from, to, most] of [[1, 'middling colours come out as they went in', 90, 165, 2], [1, 'any colours at all, the worst within what the filter must lose', 0, 255, 64], [1.5, 'any colours at all, exactly', 0, 255, 0]]) {
+    await gnome.layout([{ connector: LARGE, scale: 2.5 }, { connector: OTHER, scale }]);
+    const deck = new Helper(['--output', OTHER, '--place', 'top-left,24,30,200,100,0,0,0,0,0,1']);
+    const ready = await deck.ready();
+    const size = [200 * scale, 100 * scale];
+    const rgba = noise(from, to)(ready.width, ready.height);
+    deck.show(rgba);
+    let off = null;
+    const area = [24 * scale, 30 * scale, ...size];
+    await shows(OTHER, (f) => (off = offBy(f, 0, 0, rgba, ...size, 2)).worst <= most, 4000, { area });
+    check(`${scale * 100}%: drawn at the screen's own pixels: ${what}`, ready.scale === scale && ready.width === size[0] && off.worst <= most, [ready, off]);
+    await deck.quit();
+  }
+  {
+    await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 4 / 3 }]);
+    const deck = new Helper(['--output', OTHER, '--place', 'top-left,24,30,201,102,0,0,0,0,0,1']);
+    const ready = await deck.ready();
+    deck.show(filled(BLUE));
+    const box = await shows(OTHER, (f) => boxOf(f, BLUE, EDGE) !== null) && boxOf(await nowOn(OTHER), BLUE, EDGE);
+    check('133%: drawn at X11\'s own, told as such, and at its place', ready.scale === 2 && Math.abs(ready.screenScale - 4 / 3) < 0.001 && box && [32, 40, 300, 176].every((n, i) => Math.abs(box[i] - n) <= 1), [ready, box]);
+    const n = deck.said('ready').length;
+    await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 5 / 3 }]);
+    check('…and at 167%, its picture the same size: told of that', Math.abs(((await deck.ready(n + 1))?.screenScale ?? 0) - 5 / 3) < 0.001, deck.said('ready'));
+    await deck.quit();
   }
 
   console.log('beside the top bar, the dock and the next screen');
@@ -752,6 +791,7 @@ async function placedPart() {
     green: { panel: grid(6, 2), background: { color: '#004000' }, buttons: all('#00ff00') },
     clear: { panel: grid(6, 2), background: { opacity: 0 }, buttons: {} },
     faint: { panel: grid(6, 2), background: { opacity: 5 }, buttons: {} },
+    striped: { panel: grid(6, 2), background: { image: await stripedTile('stripes.png', 64), fit: 'tile' }, buttons: {} },
     fingers: { panel: grid(6, 2), buttons: { k1: { action: { type: 'hotkey', keys: 'a' } }, k2: { action: { type: 'keyHold', keys: 'b', state: 'down' }, onRelease: { type: 'keyHold', keys: 'b', state: 'up' } } } },
     slider: { panel: { size: PLACE.size, preset: 'free', controls: [{ id: 's', x: 0, y: 0, w: 60, h: 154, kind: 'slider' }] }, buttons: { s: { action: { type: 'brightness' } } } },
   };
@@ -944,6 +984,18 @@ async function placedPart() {
     await pressed(1.25);
     await changes();
 
+    // At one it is not drawn at the pixels of: what the app sizes keys by is the screen's, and a repeated image is drawn at its pixels.
+    await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 4 / 3 }]);
+    check('its screen at 133%: the app is told that, and not what it is drawn at', await until(() => Math.abs((deck.device.pixelScale() ?? 0) - 4 / 3) < 0.001), deck.device.pixelScale());
+    await go('striped');
+    const [stripedLeft, betweenRows] = [Math.round(((1440 - 24 - 506) * 4) / 3), Math.round(((540 - 24 - 178 + 12 + 77) * 4) / 3)];
+    const stripedWide = Math.round((506 * 4) / 3);
+    let turned = null;
+    await shows(OTHER, (f) => (turned = turnsIn(f, 0, 14, stripedWide - 14)) === 10, 3000, { area: [stripedLeft, betweenRows, stripedWide, 1] });
+    check('…and a repeated image is there pixel for pixel, 64 to a stripe', turned === 10, turned);
+    await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 1.25 }]);
+    await until(() => deck.device.pixelScale() === 1.25);
+
     // Dimmed: what it draws, and nothing round it.
     await go('red');
     const beside = async () => (await nowOn(OTHER, { area: [area[0] - 40, area[1], 20, 20] })).data.toString('hex');
@@ -1038,12 +1090,12 @@ async function touchscreenPart() {
     };
     const frame = await shows(OTHER, (f) => same(f) <= 2);
     check('it covers its screen, every pixel as it was given', frame !== false, same(await nowOn(OTHER)));
-    for (const [scale, size] of [[1.25, '3072,1152'], [1, '1920,720'], [1.5, '2560,960']]) {
+    for (const [scale, size, beside = { connector: MAIN, scale: 1 }] of [[1.25, '3072,1152'], [1, '1920,720', { connector: LARGE, scale: 2.5 }], [1.5, '2560,960']]) {
       const n = deck.said('ready').length;
-      await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale }]);
+      await gnome.layout([beside, { connector: OTHER, scale }]);
       const again = await deck.ready(n + 1);
       deck.show(picture);
-      check(`its screen at ${scale * 100}%: the same pixels`, again?.pixels.join() === '1920,720' && [again.width, again.height].join() === size && (await shows(OTHER, (f) => same(f) <= 2)) !== false, [again, same(await nowOn(OTHER))]);
+      check(`its screen at ${scale * 100}%${beside.scale > 2 ? ', beside one at 250%' : ''}: the same pixels`, again?.pixels.join() === '1920,720' && [again.width, again.height].join() === size && (await shows(OTHER, (f) => same(f) <= 2)) !== false, [again, same(await nowOn(OTHER))]);
     }
 
     // Its own touchscreen, read by the helper itself: struct input_event on x86_64 is two longs of time, u16 type, u16 code, s32 value.
@@ -1126,7 +1178,7 @@ async function touchscreenPart() {
     const label = (text, more = {}) => ({ label: text, labelSize: 21 * k, ...more });
     return { panel, buttons: { a: label('Mic', { icon: 'builtin:mic' }), b: label('Play / Pause', { icon: 'builtin:play' }), c: label('Next track', { background: '#1f4f8a' }), d: label('Deafen', { icon: 'builtin:discord-deafen' }), e: label('SAVE', { background: '#2f6b46' }), f: label('Page 2') } };
   };
-  const pages = { own: page(1), made: page(4 / 3), texture: { ...page(4 / 3), background: { texture: 'carbon-fibre' } } };
+  const pages = { own: page(1), made: page(4 / 3), texture: { ...page(4 / 3), background: { image: await stripedTile('stripes.png', 64), fit: 'tile' } } };
   const deck = await daemonSide(() => ({ version: 2, decks: { [KEY]: { name: 'Panel', virtual: { output: OTHER, panel: pages.made.panel } } }, profiles: { p: { layouts: { [KEY]: { startPage: 'made', pages } } } } }), { key: KEY });
   try {
     check('attached', await deck.attach());
@@ -1145,13 +1197,16 @@ async function touchscreenPart() {
       return nowOn(OTHER);
     };
     const said = [];
-    for (const which of ['made', 'own', 'texture']) {
+    for (const which of ['made', 'own']) {
       // At 100% the screen shows the very pixels it is given, and they are the same at any scaling.
       const own = await pageAt(which, 1);
       const [at125, at150] = [kept(await pageAt(which, 1.25), own), kept(await pageAt(which, 1.5), own)];
       said.push(deck.session.geometry.canvas);
-      check(`${{ made: 'a page laid out at the size the app is told, 2560 × 960', own: 'one laid out at the screen\'s own pixels', texture: 'a texture behind it' }[which]}: ${at125}% of its edges on the screen at 125%, ${at150}% at 150%`, [at125, at150].every((k) => k >= 88 && k <= 105), [at125, at150]);
+      check(`${{ made: 'a page laid out at the size the app is told, 2560 × 960', own: 'one laid out at the screen\'s own pixels' }[which]}: ${at125}% of its edges on the screen at 125%, ${at150}% at 150%`, [at125, at150].every((k) => k >= 88 && k <= 105), [at125, at150]);
     }
+    // Below the keys, and left of the slider: 64 of the page's pixels to a stripe, of which it has 2560 to the screen's 1920.
+    const striped = turnsIn(await pageAt('texture', 1.5), 600, 0, 1728);
+    check('a repeated image is as large against the keys as on its page', striped === 35, striped);
     check('…each drawn at 1920 × 720, whatever it was laid out at', said.every((c) => c.width === 1920 && c.height === 720), said);
     check('the app is told the size it was laid out for', deck.device.screen().width === 2560 && deck.device.screen().height === 960, deck.device.screen());
   } finally {
