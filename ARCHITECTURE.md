@@ -386,7 +386,12 @@ list. GNOME hides it with all windows in the overview and on the lock screen.
   with a linear filter. So the screen's own pixels are drawn, and given to X11 as the
   picture that filter turns back into them: exact at 100% and 200%, and at 125% and
   150% but for the darkest beside the brightest, where a sixth of the step is lost.
-  At any other scaling X11's own pixels are drawn. The pixels to a unit are worked
+  Beside a screen above 200% X11 has three of its pixels to a unit, and a window at a
+  third of its size is sampled from a half-size copy, so there a screen at 100% has
+  its pixels made ready two at a time.
+  At any other scaling (133%, 167%) X11's own pixels are drawn, and the helper says
+  the screen's own scaling beside the one it draws at: the app sizes keys by it, and
+  a repeated image is drawn for it. The pixels to a unit are worked
   out from the two sizes of the screen, never assumed. A deck that fills its screen
   is drawn so too, whatever size it is laid out at, while the size the editor is told
   stays what it was, so no layout comes to be one made for another screen.
@@ -402,6 +407,15 @@ list. GNOME hides it with all windows in the overview and on the lock screen.
   screen. **Through a lock it keeps the room it had**, which is why the daemon tells
   the helper of one: Ubuntu's dock is not there on the lock screen and comes back in
   steps after, and a deck beside it would be seen to jump aside at every unlock.
+- **Only the person's own hand presses a key.** Any X11 program can send a window a
+  press nobody made; the server marks it as sent, and it is not heard. And a deck
+  taken down with a finger on it gives the finger up first: Xwayland never ends a
+  touch whose window went, and every X11 program is then told the left button is held.
+- **An X11 program that holds the mouse (a pointer grab, as most games take) gets the
+  first finger on a placed deck, as a click.** X11 gives it to the holder before it
+  looks at any window; only a second one reaches the deck. Reading X11's raw touches
+  would give the deck its finger and the game the click as well. A deck that fills
+  its own touchscreen reads that itself, so no other program is in it.
 - **A finger GNOME takes away is lifted at once; a mouse button held is not told of**
   until the pointer is over an X11 window again. The lock does not depend on it, the
   daemon letting go of everything itself; a key held with the mouse as the overview
@@ -969,9 +983,11 @@ is here so the test is not "fixed" instead.
 | `src/deck-place.ts`, `src/deck-frame.ts`, `panel/wayland.c`'s placed surface | **the size in the config is the page's area, and lengths become pixels by one rounding in both languages** (`pixels()`), so the deck's edge is at the same pixel for both; **the surface is always a whole number of pixels** (`whole_pixels`), or KWin stretches it and every key blurs; the shadow is only outside the outline, and cut at the screen's edge. Held by `smoke-placed` |
 | `panel/x11.c`'s `ask_manager`, `managed` | **no window is shown through X11 before the window manager has answered**: one shown before mutter has the root's windows redirected crashes Xwayland, and GNOME's session with it, and at a login the deck can be what starts Xwayland. Its name, its properties and its selection are all there too early; only an answer comes after. Held by `smoke-placed-gnome`, on an X server with no window manager |
 | `panel/x11.c`'s `work_out`, `enlarge` | **the window starts and ends on a whole pixel of its screen** (every 2 units at 150%, every 4 at 125%), or everything in it is shifted by part of one; the clear room that adds is outside the deck, which is at the pixel its place says; **the pixels to a unit come of X11's size for the screen and Wayland's, both, and while they disagree the window is down**. `enlarge`'s answers are mutter's filter undone: 3 pixels as 4, 5 as 8. Held by `smoke-placed-gnome`, by the screens' own pixels |
-| `panel/x11.c`'s `find_room`, the `L` frame, `PanelDevice.tellLock()` | **a placed deck keeps the room it has while the session is locked and for half a second after**, and reads it again otherwise once it has been still for a moment: mutter says it in two steps after a change of screens. Only a helper that shows an X11 window is told of the lock. Held by `smoke-placed-gnome`, by the window's place in every frame of an unlock, and `smoke-placed` |
+| `panel/x11.c`'s `find_room`, the `L` frame, `PanelDevice.tellLock()` | **a placed deck keeps the room it has while the session is locked, and until a second has passed after with no word of it**; otherwise it reads it again once it has been still for a moment, mutter saying it in two steps after a change of screens, and at once on another screen, of the same size too. Only a helper that shows an X11 window is told of the lock. Held by `smoke-placed-gnome`, by the window's place in every frame of an unlock, and `smoke-placed` |
 | `panel/x11.c`'s `load`, `panel/Makefile`'s `-pie` | **no X11 library is linked, and none is loaded where there is a layer-shell**. `dlopen` is asked for weakly, since before glibc 2.34 it was in a library of its own, and `-pie` is what leaves that to the loader: without it the release's linker answers "not there" for good. Held by `smoke-placed`, `smoke-placed-gnome` and the release's `check_links` |
-| `src/geometry.ts`'s `geometryAt`, the helper's `"pixels"` | **a deck that fills its screen is drawn at the pixels the helper gives, and laid out, paired and reported at the size it gives beside them**: the first is what is sharp, the second what every layout on that screen was made for. Where the helper gives none, on every desktop with a layer-shell, nothing is scaled. Held by `smoke-virtual`, `smoke-virtual-touch` and `smoke-placed-gnome` |
+| `src/geometry.ts`'s `geometryAt`, the helper's `"pixels"` | **a deck that fills its screen is drawn at the pixels the helper gives, and laid out, paired and reported at the size it gives beside them**: the first is what is sharp, the second what every layout on that screen was made for. A repeated image goes by the second too, or it is not as large against the keys as the app shows it. Where the helper gives none, on every desktop with a layer-shell, nothing is scaled. Held by `smoke-virtual`, `smoke-virtual-touch` and `smoke-placed-gnome` |
+| the helper's `"screenScale"`, `PanelDevice.pixelScale()` | **what the app is told of a placed deck's scaling is its screen's own, never what it is drawn at**, which through X11 is another at 133% and 167%: the app sizes keys in millimetres by it. Held by `smoke-placed-gnome` |
+| `panel/x11.c`'s `x11_dispatch`, `send_event`; `x11_hide`, `XIAllowTouchEvents` | **a press another program sends is not one**, since any program with X11 can send it and a press here runs a key; **a finger is given up before its window goes**. Held by `smoke-placed-gnome`, with another X11 program on its desktop |
 | `src/drivers/virtual.ts`'s `drawPlaced` / `sendPlaced`, `DeckSession.renderPage()`'s `pageDrawn` | **a placed deck's page is sent whole**: nothing until its background and every key are drawn, then all of it between "hold" and "let go"; the canvas frame clears nothing. A page, a resize, a wake or a sleep that comes meanwhile starts it again, and the older one is dropped. Held by `smoke-placed`, frame by frame with the real helper |
 | `panel/panel.c`'s `update_clickable`, `dim_drawn`, `panel/wayland.c`'s pointer | **a placed deck takes clicks only where something is drawn inside its outline**, so a background at 0% lets them through and one at 1% does not; **it dims its own pixels and never its alpha**; **the pointer leaving is a lift**, as no button-up comes after a lock; only the left button is a touch, and a move is told only for a contact the daemon follows. Held by `smoke-placed` |
 | `src/deck-place.ts`'s `around()`, `src/name-strip.ts` | **what a frame adds to a page is worked out in one place**, the strip's height with it: the daemon, placing's rules, the editor's picture, the dialog's and Settings' sizes all ask it. A deck's height is never its page's and twice the padding. **The editor and the deck draw the strip from the same numbers**, and the letters' tone is the deck's to say. Held by `smoke-placed`, `smoke-placing-rules` and `check:frame` |

@@ -838,14 +838,19 @@ through Xwayland, which GNOME starts by itself. What is different there:
 
 - **Sharpness at a fractional scaling.** GNOME makes such a window smaller to fit the
   screen's scaling. Deckhand allows for that, so at 100% and 200% every pixel is
-  exact, and at 125% and 150% nearly: the edge of a very light letter on a very dark
-  key is a little softer than on KDE Plasma. At any other scaling (133%, 167%) a deck
-  is as sharp as other programs shown this way.
+  exact, and at 125% and 150% nearly, as at 100% beside a screen above 200%: the edge
+  of a very light letter on a very dark key is a little softer than on KDE Plasma. At
+  any other scaling (133%, 167%) a deck is as sharp as other programs shown this way.
 - **Fingers.** Several at once work on a deck, but not on two decks placed on a screen
   at the same time: the second hears nothing until every finger is off the first. A
   touchscreen deck reads its own touchscreen and has no such limit. More than one
   finger on a placed deck needs `libXi` (`libxi6` on Ubuntu), which every GNOME
   desktop has; without it one works.
+- **A game that holds the mouse.** Most games there run through X11, as everything
+  under Wine and Proton does. While one holds the mouse, as many do for looking
+  around, it is given the finger on a placed deck too: the finger clicks in the game,
+  and the deck does nothing. A touchscreen paired as a deck of its own works all the
+  same, and so does a Stream Deck.
 - **GNOME's own screens.** A deck is not shown in the Activities overview or on the lock
   screen, and is back after. It is on every workspace.
 
