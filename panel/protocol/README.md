@@ -2,8 +2,9 @@
 
 The XML files are copied unchanged from upstream; the `.c` and `-client.h`
 files are generated from them by `wayland-scanner` 1.26.0 (`make protocols`
-in `panel/`), and committed so that building deckhand-panel needs only
-libwayland-client.
+in `panel/`), and committed so that building deckhand-panel needs nothing of
+them: only libwayland-client, and the headers of the X11 libraries it loads
+where there is no layer-shell (`x11.c`).
 
 | File | From | sha256 |
 | --- | --- | --- |

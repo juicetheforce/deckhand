@@ -2,7 +2,8 @@
  * What deckhand-panel's core needs from a windowing system: one surface on a
  * named output — the whole of it, or a deck placed on it — a pixel buffer to
  * draw into, a way to show what changed, and, for a placed deck, the mouse and
- * the fingers the desktop gives it. wayland.c implements it; an X11, Windows or macOS file would
+ * the fingers the desktop gives it. wayland.c implements it, with x11.c for the
+ * window where the compositor has no layer-shell; a Windows or macOS file would
  * implement the same few functions, and panel.c would not change.
  */
 #ifndef DECKHAND_PANEL_PLATFORM_H
@@ -47,9 +48,12 @@ struct panel_output {
    * on the next screen; below 0, clear pixels come first. Otherwise the
    * surface's size, and 0. */
   int picture_w, picture_h, cut_x, cut_y;
+  /* A whole screen: the pixels a deck is to be drawn at, where they are not
+   * width × height — the screen's own, through X11; else 0. */
+  int pixels_w, pixels_h;
   /* wl_output's transform: 0 normal, 1–3 rotated 90/180/270, 4–7 flipped. */
   int transform;
-  /* "layer-shell" or "fullscreen-window". */
+  /* "layer-shell", "x11-window" or "fullscreen-window". */
   const char *surface_kind;
 };
 
@@ -96,6 +100,10 @@ int platform_move(const struct panel_place *place);
  * pixels. One the desktop takes away without saying it lifted (the session
  * locked, the surface gone) is lifted. No other button does anything. */
 void platform_on_contact(void (*fn)(int contact, int what, double x, double y));
+/* The mouse's, and then each finger's: ids of their own, apart from a grabbed touchscreen's. */
+#define POINTER_CONTACT 9000
+#define FINGER_CONTACT 9001
+#define MAX_FINGERS 16
 
 /* The rectangles of a placed deck that take clicks, in buffer pixels; a click
  * anywhere else on the surface goes to what is behind it. With the next frame. */
@@ -105,8 +113,8 @@ void platform_clickable(const struct panel_rect *rects, int count);
 /* 1: show nothing new until 0 — a placed deck with nothing drawn yet. */
 void platform_hold(int on);
 
-/* The fd to poll for the windowing system's events. */
-int platform_fd(void);
+/* The fds to poll for the windowing system's events: one, or two (the other -1). */
+void platform_fds(int fds[2]);
 
 /* Read and handle pending events. Returns 0, or an exit code when the
  * surface cannot be shown (3) or the connection was lost (4). Sets *resized
@@ -115,8 +123,13 @@ int platform_fd(void);
  * an output of the same name comes back, and *resized says when it has. */
 int platform_dispatch(int *resized, int *lost);
 
-/* Flush outgoing requests; call before poll(). */
-void platform_prepare(void);
+/* Flush outgoing requests; call before poll(). Returns how long that may wait,
+ * in ms: -1 until there is an event, 0 when there is something for
+ * platform_dispatch() already, and past any other to call it with none. */
+int platform_prepare(void);
+
+/* The session is locked, or no longer. */
+void platform_locked(int on);
 
 /* The pixel buffer to draw into, 0xAARRGGBB premultiplied, width × height,
  * stride in pixels. Valid until the next resize. Shown as ARGB8888, always:
