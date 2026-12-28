@@ -1,8 +1,8 @@
 /**
  * Offline test that no suite runs on the desktop's own D-Bus buses
  * (scripts/test/no-live-buses.mjs). The daemon follows logind's lock state on
- * the system bus, and a locked or inactive session puts a Stream Deck to
- * sleep — its first press only wakes it — and refuses a virtual deck's
+ * the system bus, and a locked or inactive session darkens a Stream Deck,
+ * whose keys then do nothing, and refuses a virtual deck's
  * touches; on the session bus it finds the desktop's players and inhibitions,
  * and the editor its shortcuts. A suite on either passes or fails by the
  * state of the desktop it runs on. A test cannot lock the desktop, so this

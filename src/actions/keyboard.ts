@@ -12,7 +12,7 @@ import { HOTKEY_GAP_MS, TEXT_DELAY_MS } from '../input-timing.js';
  *   { "type": "hotkey", "keys": "f13", "repeat": 3 }
  */
 export const hotkey: ActionHandler = {
-  async execute(_ctx, params: ActionDef) {
+  async execute(ctx, params: ActionDef) {
     const raw = params.keys;
     const combos = Array.isArray(raw) ? (raw as string[]) : [String(raw ?? '')];
     if (combos.length === 0 || combos[0] === '') {
@@ -25,7 +25,7 @@ export const hotkey: ActionHandler = {
 
     for (let i = 0; i < repeat; i++) {
       for (const combo of combos) {
-        if (holdMs > 0) await input.hold(combo, holdMs);
+        if (holdMs > 0) await input.hold(combo, holdMs, ctx.source);
         else await input.tap(combo);
         if (combos.length > 1) await new Promise((r) => setTimeout(r, gapMs));
       }

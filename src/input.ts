@@ -45,8 +45,12 @@ class InputBridge {
     this.start();
   });
   private stopped = false;
-  /** Keycodes currently held with down(), per source. TAP and hold() release their own. */
+  /** Keycodes currently held with down(), hold()'s included, per source. TAP releases its own. */
   private held: Record<InputSource, Set<number>> = { deck: new Set(), socket: new Set() };
+  /** Counts releaseAllHeldBy(), per source: a hold() it let go sooner has nothing left to release. */
+  private letGoes: Record<InputSource, number> = { deck: 0, socket: 0 };
+  /** The session is locked (lockDecks): no deck's action holds a key down. */
+  private decksLocked = false;
 
   start(): void {
     if (this.proc || this.stopped) return;
@@ -149,13 +153,27 @@ class InputBridge {
     await this.send(`TAP ${parseCombo(combo).join(' ')}`);
   }
 
-  /** Press a combo and leave it held. Caller is responsible for up(). */
-  async down(combo: string, source: InputSource = 'deck'): Promise<void> {
+  /**
+   * Press a combo and leave it held. Caller is responsible for up(). Resolves
+   * whether it was pressed: not for a deck in a lock (lockDecks).
+   */
+  async down(combo: string, source: InputSource = 'deck'): Promise<boolean> {
     const codes = parseCombo(combo);
+    if (source === 'deck' && this.decksLocked) return false;
     // Recorded before sending: if the send fails part-way, some codes may be
     // down, and releasing a code that is not down does no harm.
     for (const code of codes) this.held[source].add(code);
     await this.send(`DOWN ${codes.join(' ')}`);
+    return true;
+  }
+
+  /**
+   * The session locked, or unlocked again (src/sleep.ts). In a lock no deck's
+   * action holds a key down, a step of one still running included: no press
+   * could let go of it, and a Shift left down would spoil the password.
+   */
+  lockDecks(locked: boolean): void {
+    this.decksLocked = locked;
   }
 
   /** Release a combo previously pressed with down(). */
@@ -173,6 +191,7 @@ class InputBridge {
    * be tried again. Returns the keycodes released.
    */
   async releaseAllHeldBy(source: InputSource): Promise<number[]> {
+    this.letGoes[source]++;
     const other: InputSource = source === 'socket' ? 'deck' : 'socket';
     const held = this.held[source];
     const codes = [...held].filter((code) => {
@@ -198,12 +217,13 @@ class InputBridge {
     return () => this.keyboardLostListeners.delete(listener);
   }
 
-  /** Press and hold a combo for `ms`, then release. */
-  async hold(combo: string, ms: number): Promise<void> {
-    const codes = parseCombo(combo).join(' ');
-    await this.send(`DOWN ${codes}`);
+  /** Press and hold a combo for `ms`, then release. Held as down() holds it, so a lock lets it go sooner. */
+  async hold(combo: string, ms: number, source: InputSource = 'deck'): Promise<void> {
+    const before = this.letGoes[source];
+    if (!(await this.down(combo, source))) return;
     await new Promise((r) => setTimeout(r, ms));
-    await this.send(`UP ${codes}`);
+    // Let go sooner: another press may hold the same keys by now.
+    if (before === this.letGoes[source]) await this.up(combo, source);
   }
 
   /** Type a literal string (US layout). */

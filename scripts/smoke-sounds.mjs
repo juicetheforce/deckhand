@@ -29,7 +29,7 @@ process.env.DECKHAND_SOUND_CONFIRM_MS = '150';
 
 const sounds = await import(path.join(REPO, 'dist/services/sounds.js'));
 const audio = await import(path.join(REPO, 'dist/services/audio.js'));
-const { registry, attempt, runRelease } = await import(path.join(REPO, 'dist/actions/index.js'));
+const { registry, attempt, runLetGo, runRelease } = await import(path.join(REPO, 'dist/actions/index.js'));
 const { defaultIconFor } = await import(path.join(REPO, 'dist/default-icons.js'));
 
 /** A sound file the fake plays for `ms`, or refuses ("bad"). */
@@ -160,6 +160,17 @@ console.log('Hold to play');
   await runRelease(ctx, action, 40);
   check('a quick tap: the press is not failed by its own release stopping the player', (await pressed) === null && (await ended(id)));
   check('...and nothing is logged as a failure', !errors.some((l) => l.includes('could not play')));
+  // The session locks with the key down: nobody is holding it any more, and its lift never comes.
+  await press(action);
+  await runLetGo(ctx, action);
+  check('let go by a lock: it stops too', await ended(id));
+  const other = { type: 'sound.play', file: LONG };
+  await press(other);
+  await runLetGo(ctx, other);
+  await sleep(100);
+  check('...and a sound that is not held to play goes on', sounds.isPlaying(idOf(other)));
+  sounds.stop(idOf(other));
+  await ended(idOf(other));
 }
 
 console.log('Stop all sounds');

@@ -184,6 +184,15 @@ export async function runRelease(ctx: ActionContext, action: ActionDef, heldMs: 
   }
 }
 
+/** Tell an action its key was let go with no finger lifting (ActionHandler.letGo). A failure is logged. */
+export async function runLetGo(ctx: ActionContext, action: ActionDef): Promise<void> {
+  try {
+    await registry[action.type]?.letGo?.(ctx, action);
+  } catch (err) {
+    ctx.log(`action "${action.type}" failed as it was let go: ${(err as Error).message}`);
+  }
+}
+
 /**
  * Execute an action and let its failure propagate. For the control socket,
  * which reports failures to the client; deck presses use runAction(), which

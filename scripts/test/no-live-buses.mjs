@@ -6,8 +6,8 @@
  *
  * What those buses say changes what a test sees. On the system bus, the
  * daemon follows logind's lock state (src/services/session-lock.ts): while the
- * session is locked, or is not the active one, a Stream Deck is asleep, so
- * its first press only wakes it, and a virtual deck takes no touches. On the
+ * session is locked, or is not the active one, a Stream Deck is dark and its
+ * keys do nothing, and a virtual deck takes no touches. On the
  * session bus it finds the desktop's media players and its power
  * management's inhibitions, and sends notifications. A test daemon on either
  * would pass or fail by the state of the desktop it happens to run on.
@@ -16,7 +16,8 @@
  * logind (scripts/test/fake-logind.mjs), or under dbus-run-session — and that
  * address is kept. An address left unset, or naming the desktop's own bus, is
  * pointed at a socket that does not exist. With no system bus the lock state
- * is unknown, which leaves a Stream Deck awake and refuses a virtual deck's
+ * has never been said, which leaves a Stream Deck awake with its keys working,
+ * as most suites need, and refuses a virtual deck's
  * touches, as with no logind at all; with no session bus there are no players,
  * inhibitions or notifications.
  */

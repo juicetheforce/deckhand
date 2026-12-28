@@ -313,9 +313,10 @@ export interface Defaults {
   /** Default refresh interval for buttons that render live state. */
   refreshMs?: number;
   /**
-   * Deck sleep (src/sleep.ts). `onLock`: sleep when the screen locks, on unless
-   * false. `dimAfter` and `sleepAfter`: seconds the desktop is idle before every
-   * Stream Deck dims, and goes dark; off unless set. `dimTo`: a percent, 20 unless set.
+   * Deck sleep (src/sleep.ts). `onLock`: Stream Decks dark while the session is
+   * locked, on unless false; their keys do nothing then either way. `dimAfter`
+   * and `sleepAfter`: seconds the desktop is idle before every Stream Deck dims,
+   * and goes dark; off unless set. `dimTo`: a percent, 20 unless set.
    */
   sleep?: { onLock?: boolean; dimAfter?: number; dimTo?: number; sleepAfter?: number };
 }
@@ -516,6 +517,14 @@ export interface ActionHandler {
    * the press left it — the press's own failure must not be cleared by it.
    */
   release?(ctx: ActionContext, params: ActionDef, heldMs: number): Promise<boolean>;
+  /**
+   * Optional, beside release(): the key was let go with no finger lifting,
+   * because the session locked, or a virtual deck lost its screen or its
+   * touchscreen or is being moved (DeckSession.letGo). Only for what must not go
+   * on with nobody holding it, a sound held to play; a hold that means
+   * something, obs.stream's, is dropped and does nothing.
+   */
+  letGo?(ctx: ActionContext, params: ActionDef): Promise<void>;
   /**
    * Optional: the action carries a value, so a slider or dial can take it
    * (src/value-controls.ts). Only these: Volume, Brightness and Discord's

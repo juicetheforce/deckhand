@@ -99,6 +99,11 @@ export const play: ActionHandler = {
     return true;
   },
 
+  /** Let go with no lift, by a lock say: a sound held to play stops then, for the finger's own lift no longer reaches it. */
+  async letGo(ctx, params) {
+    await play.release?.(ctx, params, 0);
+  },
+
   iconState: (params) => {
     const id = idOf(params);
     if (id === null) return { playing: false };

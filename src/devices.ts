@@ -56,10 +56,11 @@ export interface DeckDevice {
   onRedraw?(listener: () => void): void;
   /**
    * Optional: the device asks that everything held be let go now, without a
-   * release from it — a virtual deck when the session locks. The session lets
+   * release from it — a virtual deck when the session locks (a Stream Deck's
+   * session is asked by src/sleep.ts). The session lets
    * go as on any way off a page: pending releases fired, latches released,
    * holds dropped (so a Stream key held through the lock does not stop the
-   * stream).
+   * stream), an action that must not go on unheld told (ActionHandler.letGo).
    */
   onLetGo?(listener: (reason: string) => void): void;
   /**

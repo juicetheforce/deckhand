@@ -2,7 +2,7 @@
 // (scripts/smoke-test-buses.mjs is the daemon's). On the desktop's session
 // bus the editor asks for the desktop's own shortcuts and GTK starts
 // services; the daemon a check runs follows the desktop's lock state on its
-// system bus, and a locked session puts a Stream Deck to sleep. So:
+// system bus, and a locked session locks a Stream Deck. So:
 //
 // 1. A check that runs the editor (lib/run-electron-check.mjs) runs again on
 //    a private session bus before any of its own code.
