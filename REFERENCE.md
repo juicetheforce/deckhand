@@ -950,17 +950,32 @@ see the press too, as a key that types nothing, and count it as activity, which 
 its idle and wakes every Stream Deck; if the desktop stays idle, the deck goes back
 after the shorter of those two times. KDE
 Plasma offers the protocol; where a desktop doesn't, those controls are greyed out,
-and decks still sleep when the screen locks. A virtual deck is left out, since its
+and decks still go dark when the screen locks. A virtual deck is left out, since its
 monitor has its own power saving.
 
-While the session is locked or not the active one, as logind says,
-every Stream Deck goes to brightness 0, and unlocking wakes it. The first press on
-a dark deck only wakes that deck, and its release does nothing either; from a deck
-such as the Original V2 the desktop sees the press too, so at GNOME's lock screen it
-brings up the password prompt, with nothing typed. If the lock state can't be read, the decks stay awake. Virtual decks don't sleep on a lock:
-the lock screen and the monitor's power saving already cover their screens.
-**Settings › General › Sleep when the screen locks** turns it off
-(`"defaults": { "sleep": { "onLock": false } }`).
+**A locked session locks the decks.** While the session is locked or not the active
+one, as logind says, every Stream Deck is dark (brightness 0) and its keys do
+nothing: a press runs nothing and wakes nothing, however often, until the session is
+unlocked. Then each deck is as it was, and the first press works. What was held as the
+lock came is let go: a held key's **On release** runs then, once, and a combo a Toggle
+key holds down is released. A multi action already under way finishes. From a deck
+such as the Original V2 the desktop sees a press too, so at GNOME's lock screen it
+brings up the password prompt, with nothing typed, while the deck stays dark.
+**Settings › General › Sleep when the screen locks**, turned off, leaves the decks lit
+by a lock (`"defaults": { "sleep": { "onLock": false } }`), though idle dimming still dims
+them, until the desktop counts something as activity; their keys do nothing all the same. A deck put to sleep before the lock is still
+asleep after it, and its first press wakes it as ever.
+
+This needs a desktop that tells logind its session is locked, as KDE Plasma and
+GNOME do; `swaylock`, for one, doesn't, and the decks work through it. And a screen that
+has only blanked is not locked: on GNOME with **Automatic Screen Lock** off, or before its
+delay has passed, nothing asks for a password and the decks work. Locking it yourself
+always counts. Where the lock
+state can't be read, a Stream Deck goes by the last thing logind said: locked, it stays
+so until logind says otherwise, and on a machine where it has never said anything, one
+without logind say, the keys work. Virtual decks don't go
+dark on a lock, since the lock screen and the monitor's power saving already cover their
+screens; their touches do nothing, as above, and nothing while the state can't be read.
 
 **A virtual deck's brightness is drawn, not set on the screen**: its keys and
 background are drawn darker, and level 0 is pure black, so the monitor's backlight

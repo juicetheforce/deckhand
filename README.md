@@ -88,9 +88,11 @@ brighter than before, closer to how a Stream Deck dims.
   buttons. I use an XL and an Original V2 side by side. Every other model is
   checked only against the Stream Deck library's own description of it: the
   Studio, Neo and Pedal haven't been tested on real hardware.
-- **They sleep when your screen locks.** Every Stream Deck goes dark until you
-  unlock, or press a key on it; that press only wakes it. You can turn that off in
-  Settings. Your desktop may see a press on a deck as well: at GNOME's lock screen,
+- **They lock with your screen**, on a desktop that says when it is locked, as KDE
+  Plasma and GNOME do. While it is, every Stream Deck is dark
+  and its keys do nothing. Unlock, and they are back as they were. In Settings you
+  can have them stay lit; their keys still do nothing. Your desktop may see a press
+  on a deck all the same: at GNOME's lock screen,
   one on an Original V2 brings up the password prompt, with nothing typed.
   A **Sleep all decks** key dims them all, or turns them off, until
   the next press. They can also dim, then sleep, after your desktop has been idle

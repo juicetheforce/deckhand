@@ -33,10 +33,15 @@ section covers the checks and their traps) before reviewing.
   touchscreen they cannot already read, so the daemon can see which is tapped;
   this is dropped on every path, after 5 minutes at most.
 - No touch on a virtual deck acts while the session is locked or inactive;
-  failing to read the lock state fails closed. This covers touch only:
-  Stream Deck keys are not gated on the lock state. Nor does a touch that
-  begins while the deck's own screen is off, but failing to read that counts
-  as on: a lit deck must never ignore its user.
+  failing to read the lock state fails closed. No press on a Stream Deck acts
+  then either, nor wakes the deck; but failing to read the state leaves it at
+  the last thing logind said, and open where logind has never answered: a deck
+  must not be dead on a machine without it. What was held as the lock came is
+  let go, on both: its On release runs then, once, and an action already
+  running finishes.
+- No touch on a virtual deck that begins while the deck's own screen is off
+  acts, but failing to read that counts as on: a lit deck must never ignore
+  its user.
 - Credentials live in an owner-only (0600) file in the state directory
   (`~/.local/state/deckhand/credentials.json`), never in `config.json`, an
   export or a backup.

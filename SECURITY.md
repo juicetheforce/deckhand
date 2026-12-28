@@ -26,8 +26,10 @@ usually within a few days. Only the latest release is supported.
   of that user can then
   synthesise keystrokes, which is why uninstalling always removes it — but a
   way to widen it further is in scope.
-- **Virtual decks**: anything that lets a touch run an action while the
-  session is locked or not the active one; that gives access to a
+- **The lock**: anything that lets a press on a Stream Deck, or a touch on a
+  virtual deck, made while the session is locked or not the active one, run an
+  action, or that leaves a key held down through it.
+- **Virtual decks**: anything that gives access to a
   touchscreen that was not paired, or keeps the temporary access after
   pairing ends; that makes the root pairing helper do anything but write
   its own rule file and set access on touchscreens; or that leaves a
@@ -96,6 +98,21 @@ Deckhand grabs the paired touchscreen, so the desktop sees none of its
 touches. Reading the device directly bypasses the lock screen, so **touches
 do nothing while the session is locked or not the active one**, as logind
 reports it, and nothing while Deckhand cannot tell.
+
+**Nor does a press on a Stream Deck do anything in a lock**, for the same reason.
+What was held as the lock came is let go: a held key's **On release** runs then,
+once, whatever it is, and an action already running finishes.
+Where Deckhand cannot tell, a Stream Deck goes by the last thing logind said: a
+lock stays one until logind says otherwise, but on a system where logind has
+never answered the keys work at the lock screen too, or they never would at all.
+
+A lock stops keys and touches, not the control socket: an action one of your own
+programs runs over it still runs, since only programs running as you can open it.
+
+All of this rests on the desktop telling logind that the session is locked, as KDE Plasma
+and GNOME do. A screen locker that doesn't, such as `swaylock`, leaves the decks
+working. And logind forgets a lock if it is itself restarted during one: it then
+says the session is unlocked, and the decks believe it.
 
 ## Secrets
 
