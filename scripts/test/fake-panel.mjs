@@ -9,7 +9,7 @@
  *   FAKE_PANEL_ACK_MS    delay before each "drawn", so a test can pile up draws
  *   FAKE_PANEL_FAIL      "no-output": exits 2 at once, as the real one does for
  *                        an output it cannot find; "unplaceable": exits 6, as
- *                        the real one does for --place with no layer-shell
+ *                        the real one does for --place with neither layer-shell nor X11
  *   FAKE_PANEL_SCALE_FILE  file: read at each "ready" for the scaling a placed
  *                        deck (--place) is drawn at ("1.25"); absent or empty, 1
  *
@@ -25,8 +25,11 @@
  *   FAKE_PANEL_RGBA_MAX  bytes: an image this small or smaller is logged whole
  *                        (base64), 64 × 64 RGBA unless set
  *   FAKE_PANEL_SURFACE_FILE  file: read at each "ready" for the surface it
- *                        reports ("fullscreen-window", as on GNOME); absent or
- *                        empty, "layer-shell"
+ *                        reports ("x11-window", or "fullscreen-window" without
+ *                        X11, as on GNOME); absent or empty, "layer-shell"
+ *   FAKE_PANEL_PIXELS_FILE  file: read at each "ready" for the pixels a deck
+ *                        that fills its screen is to be drawn at ("1920x720"),
+ *                        as through X11; absent or empty, none said
  *
  *   FAKE_PANEL_DESKS     JSON: for a placing overlay (--overlay), each output's
  *                        { screen: [x,y,w,h], room: [w,h], start: [x,y], scale,
@@ -88,11 +91,11 @@ const surface = () => {
   const said = file ? (() => { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; } })() : '';
   return said || 'layer-shell';
 };
-const size = () => {
-  const file = process.env.FAKE_PANEL_SIZE_FILE;
+const sizeIn = (file) => {
   const said = file ? (() => { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; } })() : '';
-  return /^\d+x\d+$/.test(said) ? said.split('x').map(Number) : [width, height];
+  return /^\d+x\d+$/.test(said) ? said.split('x').map(Number) : null;
 };
+const size = () => sizeIn(process.env.FAKE_PANEL_SIZE_FILE) ?? [width, height];
 /** The placing overlay's screen: FAKE_PANEL_DESKS, as JSON, gives each output's { screen, room, scale }. */
 const ready = () => {
   if (overlay) {
@@ -102,7 +105,8 @@ const ready = () => {
     return;
   }
   const [w, h] = place ? pictureOf(place) : size();
-  say({ ev: 'ready', output, width: w, height: h, scale: place ? scaling() : 1, transform: 0, surface: surface() });
+  const pixels = place ? null : sizeIn(process.env.FAKE_PANEL_PIXELS_FILE);
+  say({ ev: 'ready', output, width: w, height: h, scale: place ? scaling() : 1, transform: 0, surface: surface(), ...(pixels ? { pixels } : {}) });
 };
 ready();
 
@@ -183,6 +187,8 @@ process.stdin.on('data', (chunk) => {
       record({ type, contact: body.readUInt32LE(0) });
     } else if (type === 'H') {
       record({ type, on: body[0] === 1, by: process.pid });
+    } else if (type === 'L') {
+      record({ type, on: body[0] === 1 });
     } else if (type === 'W') {
       // Taken down, or shown on an output: "ready" again there, as the real one.
       const where = body.toString('latin1');

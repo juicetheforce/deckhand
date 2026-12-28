@@ -74,7 +74,8 @@ for (const how of ['fake-decks.mjs', 'no-decks.mjs', 'control-harness.mjs']) {
 }
 
 console.log('every script here that starts a daemon');
-const THROUGH = /scripts\/test\/(fake-decks|no-decks)\.mjs|control-harness\.mjs|DBUS_SYSTEM_BUS_ADDRESS/;
+/** headless-gnome.mjs gives both buses of its own GNOME, which smoke-test-gnome checks. */
+const THROUGH = /scripts\/test\/(fake-decks|no-decks)\.mjs|control-harness\.mjs|headless-gnome\.mjs|DBUS_SYSTEM_BUS_ADDRESS/;
 const STARTS = /'dist\/index\.js'|drivers\/virtual\.js|services\/session-lock\.js/;
 let seen = 0;
 for (const name of readdirSync(path.join(REPO, 'scripts'))) {

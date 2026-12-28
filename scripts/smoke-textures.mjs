@@ -88,6 +88,19 @@ console.log('repeated at its own pixels');
     const { picture } = await renderGround({ texture: 'builtin:carbon-fibre' }, w, h);
     check(`${w} × ${h}: every pixel the tile's own, from the top left`, picture.width === w && picture.height === h && same(picture) === true, same(picture));
   }
+  // Drawn at other pixels than it is seen at (GNOME): the tile as much larger or smaller, from the top left, and no seam.
+  const stripes = path.join(TMP, 'stripes.png');
+  await sharp(Buffer.from(Array.from({ length: 16 * 2 }, (_, i) => (i % 16 < 8 ? [200, 40, 30] : [30, 60, 190])).flat()), { raw: { width: 16, height: 2, channels: 3 } }).png().toFile(stripes);
+  /** How often a row of it goes from one stripe to the other. */
+  const turns = ({ rgba, width }, y, from = 0, to = width) => {
+    let n = 0;
+    for (let x = from + 1; x < to; x++) if ((rgba[(y * width + x) * 4] > 115) !== (rgba[(y * width + x - 1) * 4] > 115)) n++;
+    return n;
+  };
+  for (const [scale, wanted] of [[1, 239], [0.75, 319], [0.5, 479], [1.5, 159]]) {
+    const { picture } = await renderGround({ image: stripes, fit: 'tile' }, 1920, 60, scale);
+    check(`a tile drawn at ${scale} of its size: ${wanted + 1} stripes across 1920 pixels`, picture.width === 1920 && picture.height === 60 && turns(picture, 30) === wanted && picture.rgba[0] > 115, [turns(picture, 30), picture.rgba[0]]);
+  }
   // A placed deck on a screen at 125%: the tile's pixels are the screen's, not the deck's units.
   const place = { screen: 'X', corner: 'top-left', offset: { x: 0, y: 0 }, size: { width: 300, height: 120 } };
   const frame = frameOf({ border: null, radius: 0, padding: 12, shadow: false });
@@ -98,6 +111,11 @@ console.log('repeated at its own pixels');
     const [x, y] = [pixels(box.room.left, scale), pixels(box.room.top, scale)];
     check(`a placed deck at ${scale * 100}%: not scaled with it`, same(picture, x, y, x + pixels(box.width, scale), y + pixels(box.height, scale)) === true, same(picture, x, y, x + pixels(box.width, scale), y + pixels(box.height, scale)));
   }
+  // Drawn at 200% for a screen at 133%, which GNOME makes that size: there the tile's pixels are the screen's again.
+  const size = { width: (box.room.left + box.width + box.room.right) * 2, height: (box.room.top + box.height + box.room.bottom) * 2, scale: 2, screenScale: 4 / 3 };
+  const { picture } = await renderFramed({ image: stripes, fit: 'tile' }, place, frame, size);
+  const across = turns(picture, (box.room.top + 60) * 2, box.room.left * 2, (box.room.left + box.width) * 2);
+  check('one drawn at 200% for a screen at 133%: a tile half as large again', across === (box.width * 2) / 12 - 1, [across, box.width]);
 }
 
 console.log("the person's own, and an image as Tile");

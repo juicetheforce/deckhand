@@ -1,0 +1,17 @@
+# The Ubuntu a test that needs a GNOME runs in, whole, on a machine that has
+# none (scripts/test/headless-gnome.mjs, runInContainer). Built once by it, and
+# again whenever this file changes. Nothing is copied in: the repository is
+# mounted, read-only, when a test runs.
+FROM docker.io/library/ubuntu:26.04
+# Ubuntu's own session, with its dock and its settings; Xwayland; Mesa, which
+# draws without a graphics card; and what the daemon, its helpers and the tests
+# need of a machine: Node (a release brings its own), the Wayland and X11
+# libraries, libusb, pgrep, setpriv.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      gnome-shell gnome-shell-ubuntu-extensions ubuntu-settings yaru-theme-gnome-shell yaru-theme-icon fonts-dejavu-core \
+      xwayland libgl1-mesa-dri libegl-mesa0 \
+      dbus-daemon util-linux procps nodejs \
+      libwayland-client0 libx11-6 libxext6 libxrandr2 libxi6 libusb-1.0-0 libudev1 \
+ && rm -rf /var/lib/apt/lists/*
+# GNOME Shell takes this directory for the sign that logind is there, and has no lock without it.
+RUN mkdir -p /run/systemd/seats

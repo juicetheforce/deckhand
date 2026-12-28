@@ -29,6 +29,10 @@
 #   ELF file in the package is read, and the build fails if any needs a glibc
 #   newer than GLIBC_FLOOR or a libstdc++ newer than GLIBCXX_FLOOR — a failure
 #   on this machine instead of on a stranger's.
+# - **The helpers are linked to what every desktop has.** The display helper is
+#   compiled against X11's headers too, but loads X11 itself, only on a desktop
+#   that needs it; the build fails if either helper is linked to anything but
+#   its own list (HELPER_LINKS).
 # - **Licences travel.** Every production package shipped carries its own
 #   licence file, or the build fails naming it; Node's LICENSE ships beside it.
 
@@ -44,6 +48,11 @@ BUILDER_IMAGE=quay.io/almalinux/almalinux:8
 # The newest symbol versions any binary in a release may need: the builder's.
 GLIBC_FLOOR=2.28
 GLIBCXX_FLOOR=3.4.25
+# What each helper compiled here may be linked to.
+HELPER_LINKS=(
+  "helper/deckhand-input=libc.so.6"
+  "panel/deckhand-panel=libc.so.6 libwayland-client.so.0"
+)
 
 say()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -133,7 +142,7 @@ build_helper() {
   # imported — over HTTPS, from AlmaLinux. The check stays on.
   podman run --rm -v "$WORK/src/helper:/helper:Z" -v "$WORK/src/panel:/panel:Z" "$BUILDER_IMAGE" \
     bash -c 'rpm --import https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux \
-      && dnf -q -y install gcc make kernel-headers wayland-devel >/dev/null \
+      && dnf -q -y install gcc make kernel-headers wayland-devel libX11-devel libXext-devel libXrandr-devel libXi-devel >/dev/null \
       && make -C /helper clean >/dev/null && make -C /helper \
       && make -C /panel clean >/dev/null && make -C /panel \
       && ldd --version | head -n 1 && rpm -q libwayland-client'
@@ -178,6 +187,25 @@ check_glibc() {
   [ "$count" -gt 0 ] || die "no binaries found in the package — the scan is not looking where the package is."
   [ "$bad" = 0 ] || die "the package would not run on every machine its glibc $GLIBC_FLOOR floor claims (above). Nothing was published."
   say "$count binaries, none newer than glibc $GLIBC_FLOOR or libstdc++ $GLIBCXX_FLOOR"
+}
+
+# The two helpers, each linked to nothing outside its own list. A library over
+# it would be needed on every machine, X11's on a desktop that has none. One
+# that names no library was not read: both need libc.
+check_links() {
+  local stage="$WORK/deckhand" entry file allowed library linked bad=0
+  say "Checking what the two helpers are linked to"
+  for entry in "${HELPER_LINKS[@]}"; do
+    file="${entry%%=*}"
+    allowed=" ${entry#*=} "
+    [ -f "$stage/$file" ] || die "$file is missing from the package."
+    linked="$(objdump -p "$stage/$file" 2>/dev/null | awk '$1 == "NEEDED" { print $2 }')" || linked=""
+    [ -n "$linked" ] || { echo "  cannot read: $file" >&2; bad=1; continue; }
+    for library in $linked; do
+      [[ "$allowed" == *" $library "* ]] || { echo "  linked to $library: $file" >&2; bad=1; }
+    done
+  done
+  [ "$bad" = 0 ] || die "a helper is linked to a library it must not need, or cannot be read (above). Nothing was published."
 }
 
 # Packages whose npm package carries no licence text of its own, each with the
@@ -251,6 +279,7 @@ cmd_build() {
   build_helper
   finish_stage
   check_glibc
+  check_links
   check_licences
   pack "$out"
   rm -rf "$WORK"

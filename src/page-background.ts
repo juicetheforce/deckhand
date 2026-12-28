@@ -69,6 +69,13 @@ export function colorGround(bg: PageBackgroundDef | undefined): Ground {
  * A small image repeated over width × height from the top left corner, pixel for
  * pixel: never scaled, so a texture looks the same on a small deck and a large one.
  */
+/** The tile over the whole of it, `scale` times as large: repeated first and then scaled, so that no edge of one shows. */
+async function repeated(tile: Buffer, tileWidth: number, tileHeight: number, width: number, height: number, scale: number): Promise<Buffer> {
+  const [w, h] = [Math.max(1, Math.round(width / scale)), Math.max(1, Math.round(height / scale))];
+  const data = tiled(tile, tileWidth, tileHeight, w, h);
+  return w === width && h === height ? data : sharp(data, { raw: { width: w, height: h, channels: 4 } }).resize(width, height, { fit: 'fill' }).raw().toBuffer();
+}
+
 function tiled(tile: Buffer, tileWidth: number, tileHeight: number, width: number, height: number): Buffer {
   const out = Buffer.allocUnsafe(width * height * 4);
   const stride = width * 4;
@@ -87,8 +94,8 @@ function tiled(tile: Buffer, tileWidth: number, tileHeight: number, width: numbe
   return out;
 }
 
-/** Draw a page's background for a screen of width × height pixels. */
-export async function renderGround(bg: PageBackgroundDef | undefined, width: number, height: number): Promise<Ground> {
+/** Draw a page's background for a screen of width × height pixels. `tileScale`: how many of them one pixel of a repeated image is. */
+export async function renderGround(bg: PageBackgroundDef | undefined, width: number, height: number, tileScale = 1): Promise<Ground> {
   const b = backgroundOf(bg);
   const { color, alpha } = colorGround(bg);
   const chosen = pictureOf(b);
@@ -113,7 +120,7 @@ export async function renderGround(bg: PageBackgroundDef | undefined, width: num
       .ensureAlpha()
       .raw()
       .toBuffer({ resolveWithObject: true });
-    const data = chosen.tiled ? tiled(drawn.data, drawn.info.width, drawn.info.height, width, height) : drawn.data;
+    const data = chosen.tiled ? await repeated(drawn.data, drawn.info.width, drawn.info.height, width, height, tileScale) : drawn.data;
     // One opacity over the whole layer, colour and picture alike.
     for (let i = 3; i < data.length; i += 4) data[i] = alpha;
     return { color, alpha, picture: { width, height, rgba: data } };
