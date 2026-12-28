@@ -161,6 +161,7 @@ const pages = {
     buttons: { key: { background: '#c00000', action: { type: 'hotkey', keys: 'a' } }, s: { action: { type: 'brightness' } } },
   },
   label: { panel: grid(6, 2), buttons: { k1: { label: 'H', background: '#000000' } } },
+  typing: { panel: grid(6, 2), buttons: { k1: { background: '#c00000', action: { type: 'multi', steps: [{ type: 'text', text: 'a text long enough to be still on its way as the lock comes' }, { type: 'hotkey', keys: 'enter' }, { type: 'brightness', value: 60 }] } }, k2: { background: '#c00000', action: { type: 'multi', steps: [{ type: 'noop', delayMs: 900 }, { type: 'text', text: 'x' }, { type: 'hotkey', keys: 'enter' }, { type: 'brightness', value: 55 }] } } } },
 };
 const configOf = (virtual = {}, more = {}) => ({
   version: 2,
@@ -373,6 +374,50 @@ await until(async () => (await typed()).at(-1) === 'UP 48');
 check('a key held when the lock comes is let go', (await typed()).slice(-2).join() === 'DOWN 48,UP 48', await typed());
 logind.lock(false);
 await until(() => device.touchState() === 'ready');
+{
+  const level = session.currentBrightness();
+  await session.goToPage('typing');
+  await sleep(200);
+  let told = (await typed()).length;
+  await click(point(0, 0));
+  await until(async () => (await typed()).length > told + 3);
+  logind.lock(true);
+  await until(() => device.touchState() === 'locked');
+  // Its last step has run, so it is over: every key it pressed is in the log.
+  check('one still typing when the lock comes goes on with what sends no key', await until(() => session.currentBrightness() === 60), session.currentBrightness());
+  const some = (await typed()).slice(told);
+  check('…its text cut short, and its Enter not pressed', some.length < 59 && !some.includes('TAP 28'), some);
+  logind.lock(false);
+  await until(() => device.touchState() === 'ready');
+  told = (await typed()).length;
+  await click(point(1, 0));
+  for (const locked of [true, false]) {
+    logind.lock(locked);
+    await until(() => device.touchState() === (locked ? 'locked' : 'ready'));
+  }
+  check('one the lock came and went under finishes', session.currentBrightness() === 60 && (await until(() => session.currentBrightness() === 55)), session.currentBrightness());
+  check('…and presses no key after the unlock', (await typed()).length === told, (await typed()).slice(told));
+  // The deck turned off while its key types: its driver lets go of logind, the action does not.
+  await click(point(0, 0));
+  await until(async () => (await typed()).length > told + 3);
+  await session.close();
+  const off = (await typed()).length;
+  check('a deck turned off while its key types: it types on', await until(async () => (await typed()).length > off + 5), (await typed()).length - off);
+  logind.lock(true);
+  await sleep(150);
+  const stopped = (await typed()).length;
+  await sleep(300);
+  check('…until the lock comes', (await typed()).length === stopped && stopped < told + 59 && !(await typed()).includes('TAP 28'), [stopped - told, (await typed()).length - stopped]);
+  logind.lock(false);
+  await attach();
+  await until(() => device.touchState() === 'ready');
+  told = (await typed()).length;
+  await session.setBrightness(level);
+  await session.goToPage('one');
+  await sleep(200);
+  await click(point(0, 0));
+  check('a click after it presses its key again', await until(async () => (await typed()).slice(told).join() === 'TAP 30'), (await typed()).slice(told));
+}
 
 console.log('asleep');
 from = (await frames()).length;

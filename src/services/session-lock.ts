@@ -24,7 +24,8 @@ import * as dbus from 'dbus-next';
  * logind announces both (measured, Meta+L on Plasma 6.7).
  *
  * Connected only while a deck is attached (acquire/release: src/index.ts for
- * deck sleep, a virtual deck's driver for its touches); a lost bus is tried again on the daemon's 60-second scan (retry), like the session bus.
+ * deck sleep, a virtual deck's driver for its touches), or an action one started
+ * still runs (followedDuring); a lost bus is tried again on the daemon's 60-second scan (retry), like the session bus.
  */
 
 export type LockState = 'open' | 'locked' | 'inactive' | 'unknown';
@@ -259,6 +260,21 @@ export function release(): void {
   said = null;
   drop('');
   if (lastWordGoes) for (const listener of listeners) listener(current);
+}
+
+/**
+ * While a deck's action runs the lock is followed, though its deck, the last
+ * one, may be unplugged or turned off meanwhile: a lock ends what the action
+ * still types (src/input.ts mayPress). It is only kept from being given up:
+ * nothing is connected for this.
+ */
+export async function followedDuring<T>(action: Promise<T>): Promise<T> {
+  users++;
+  try {
+    return await action;
+  } finally {
+    release();
+  }
 }
 
 /** The 60-second scan: try again if the bus or logind could not be read. Does nothing while the state is known. */

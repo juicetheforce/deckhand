@@ -9,6 +9,8 @@ import * as sessionLock from './services/session-lock.js';
  *   and wakes nothing until the session is unlocked, and what was held as the
  *   lock came is let go. Not a virtual deck: the lock screen and the monitor's
  *   power saving already cover its screen, and its driver refuses its touches.
+ *   An action still running then presses no more keys, on either kind of deck
+ *   (input.ts mayPress).
  *   Where the state cannot be read, a Stream Deck goes by the last thing logind
  *   said (services/session-lock.ts): it stays locked if that was a lock, and
  *   works if there was nothing, the opposite of a virtual deck's touches.

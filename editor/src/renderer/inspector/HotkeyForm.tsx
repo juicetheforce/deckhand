@@ -363,7 +363,7 @@ export function ToggleForm({ at, button, editingBlocked, run, listenRequest, onL
         </div>
       </div>
       <p className="muted small">
-        It stays down while you do other things — leaving the page, switching profile or unplugging the deck releases it.
+        It stays down while you do other things — leaving the page, switching profile, unplugging the deck or locking the screen releases it.
       </p>
     </ComboCapture>
   );

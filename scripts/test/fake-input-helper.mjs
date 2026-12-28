@@ -12,7 +12,8 @@
  * 30 ms and COMBO_HOLD_US 50 ms. Keep them in step if the C file changes.
  * As the real helper does, it refuses a command with more than MAX_CODES (16)
  * keycodes. With FAKE_INPUT_REFUSE_UP naming a file that exists, it refuses
- * every UP: a release that fails.
+ * every UP: a release that fails. FAKE_INPUT_READY_AFTER: how many milliseconds
+ * it takes to be ready.
  */
 import { appendFileSync, existsSync } from 'node:fs';
 import readline from 'node:readline';
@@ -25,7 +26,7 @@ function log(entry) {
   if (LOG) appendFileSync(LOG, JSON.stringify(entry) + '\n');
 }
 
-process.stdout.write('READY\n');
+setTimeout(() => process.stdout.write('READY\n'), Number(process.env.FAKE_INPUT_READY_AFTER ?? 0));
 
 // Commands are handled strictly one after another, as the real helper does.
 const lines = readline.createInterface({ input: process.stdin });

@@ -1,3 +1,4 @@
+import * as sessionLock from './services/session-lock.js';
 import { sleep } from './sleep.js';
 import { DEFAULTS, resolvePage, startPageOf } from './config.js';
 import type { NameLook } from './name-strip.js';
@@ -18,6 +19,7 @@ import { hasStates } from './state-icons.js';
 import type {
   ActionContext,
   ActionDef,
+  Asker,
   ButtonDef,
   DeckDef,
   DeckHandle,
@@ -369,7 +371,9 @@ export class DeckSession implements DeckHandle {
    * would lift the other's key while its face still said it was down. The
    * refusal fails the press, which badges the key.
    */
-  async toggleLatch(index: string, combo: string): Promise<void> {
+  async toggleLatch(index: string, combo: string, by: Asker): Promise<boolean> {
+    // One held now was latched since the lock, which let go of them all.
+    if (input.lockedSince(by)) return false;
     const held = this.latched.get(index);
     if (held !== undefined) {
       this.latched.delete(index);
@@ -378,7 +382,7 @@ export class DeckSession implements DeckHandle {
       } finally {
         this.onStateChange();
       }
-      return;
+      return true;
     }
     const wanted = new Set(parseCombo(combo));
     for (const [other, otherCombo] of this.latched) {
@@ -387,11 +391,15 @@ export class DeckSession implements DeckHandle {
       }
     }
     const before = this.letGoes;
-    if (!(await input.down(combo, 'deck'))) return;
+    if (!(await input.down(combo, by))) return false;
     // Everything was let go while the combo was on its way down: it does not stay.
-    if (before !== this.letGoes) return input.up(combo, 'deck');
+    if (before !== this.letGoes) {
+      await input.up(combo, 'deck');
+      return !input.lockedSince(by);
+    }
     this.latched.set(index, combo);
     this.onStateChange();
+    return true;
   }
 
   isLatched(index: string | null): boolean {
@@ -494,14 +502,18 @@ export class DeckSession implements DeckHandle {
    */
   private async fireHeldReleases(reason: string): Promise<void> {
     this.holds.clear();
-    const pending = [...this.heldRelease.entries()];
+    // Each one's context now, not in its turn: a lock that comes under the first ends the keys of them all.
+    const pending = [...this.heldRelease.entries()].map(([index, action]) => ({ index, action, ctx: this.context(index) }));
     this.heldRelease.clear();
-    for (const [index, action] of pending) await this.fireRelease(index, action, reason);
+    const inTurn = async () => {
+      for (const { index, action, ctx } of pending) await this.fireRelease(index, action, reason, ctx);
+    };
+    if (pending.length > 0) await sessionLock.followedDuring(inTurn());
   }
 
-  private async fireRelease(index: string, action: ActionDef, reason: string): Promise<void> {
+  private async fireRelease(index: string, action: ActionDef, reason: string, ctx = this.context(index)): Promise<void> {
     try {
-      await runActionOrThrow(this.context(index), action);
+      await sessionLock.followedDuring(runActionOrThrow(ctx, action));
     } catch (err) {
       console.error(`[${this.label()}] releasing ${this.keyName(index)} on ${reason} failed: ${(err as Error).message}`);
     }
@@ -820,8 +832,11 @@ export class DeckSession implements DeckHandle {
     void this.releaseLatches(reason);
     const pending = [...this.heldRelease];
     this.heldRelease.clear();
-    // A key's On release may latch it: its own latch goes after it, and no other.
-    for (const [index, action] of pending) void this.fireRelease(index, action, reason).then(() => this.releaseLatches(reason, index));
+    // A key's On release may latch it: its own latch goes after it, and no other. Not once the lock has ended, when it is one latched since.
+    for (const [index, action] of pending) {
+      const ctx = this.context(index);
+      void this.fireRelease(index, action, reason, ctx).then(() => (input.lockedSince(ctx) ? undefined : this.releaseLatches(reason, index)));
+    }
   }
 
   /** Whether a virtual deck's see-through background shows what is behind it (DeckDevice.seesThrough); undefined for a Stream Deck. */
@@ -902,7 +917,7 @@ export class DeckSession implements DeckHandle {
     const profile = this.profileOf();
     const page = this.page;
     const button = this.currentButtons()[index];
-    const failure = await run(this.context(index));
+    const failure = await sessionLock.followedDuring(run(this.context(index)));
     if (!judged()) return;
     const slot = this.slotOf(profile, page, index);
     if (failure?.notSetUp) {
@@ -954,6 +969,7 @@ export class DeckSession implements DeckHandle {
       deck: this,
       key: index,
       source,
+      lockChanges: input.lockChanges,
       switchProfile: (profile) => this.switchProfile(profile),
       invalidateByType: (types) => this.invalidateByType(types),
       log: (message) => console.log(`[${this.label()}] ${message}`),

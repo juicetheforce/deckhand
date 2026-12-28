@@ -63,7 +63,7 @@ registry['test.slow'] = { async execute() { await sleep(400); } };
 registry['test.slowFace'] = { async describe() { await sleep(200); return { label: 'slow' }; } };
 let liveDescribes = 0;
 registry['test.live'] = { async describe() { liveDescribes++; return { label: `live ${liveDescribes}` }; } };
-registry['test.downThenThrow'] = { async execute(ctx) { await input.down('f22', ctx.source); throw new Error('failed after pressing'); } };
+registry['test.downThenThrow'] = { async execute(ctx) { await input.down('f22', ctx); throw new Error('failed after pressing'); } };
 
 const CONFIG = {
   decks: { XL1: { name: 'XL', brightness: 60 } },

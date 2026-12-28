@@ -83,7 +83,9 @@ export const registry: Record<string, ActionHandler> = {
  *
  * A step that fails is logged and the rest still run;
  * then the multi action fails, naming the first failed step, so
- * the key shows it failed rather than looking like it worked.
+ * the key shows it failed rather than looking like it worked. **Every step gets
+ * the same context**: a lock that comes during one ends the keys of all that
+ * follow (input.ts mayPress), and the steps that press none still run.
  *
  * Defined here rather than in its own file so it can reach the registry
  * without a circular import.

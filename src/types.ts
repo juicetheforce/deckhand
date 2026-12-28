@@ -440,21 +440,37 @@ export interface DeckHandle {
   /**
    * Latching toggle: press once and the combo stays
    * down, press again and it releases. The session owns the state because it
-   * owns the lifecycle — leaving the page, the deck going away or the helper
-   * restarting all have to release it, and nothing may leave a key held.
+   * owns the lifecycle — leaving the page, the deck going away, the session
+   * locking or the helper restarting all have to release it, and nothing may
+   * leave a key held.
    * Throws if another key on this deck already latches an overlapping combo.
+   * Resolves false for a press a lock has ended (input.ts mayPress).
    */
-  toggleLatch(key: string, combo: string): Promise<void>;
+  toggleLatch(key: string, combo: string, by: Asker): Promise<boolean>;
   /** Whether this key is latched down, for its face. */
   isLatched(key: string | null): boolean;
 }
 
-export interface ActionContext {
+/**
+ * Who asked for a key to be held: a deck key press, or an action run over the
+ * control socket. Tracked so that everything a socket action holds down can
+ * be released when it finishes, without releasing a key a physical deck
+ * press is holding.
+ */
+export type InputSource = 'deck' | 'socket';
+
+/** Who asks for a key to be pressed: an action, by its context. Here rather than in input.ts, which the editor's own type check cannot read. */
+export interface Asker {
+  source: InputSource;
+  /** `input.lockChanges` as the action began: see input.ts lockedSince(). */
+  lockChanges: number;
+}
+
+/** Made for one action as it begins, and shared by its steps. As an Asker it says whose keys are pressed, and since when. */
+export interface ActionContext extends Asker {
   deck: DeckHandle;
   /** The key pressed, by control id (src/devices.ts); null for an action run over the control socket, which belongs to no key. */
   key: string | null;
-  /** A deck key press, or an action run over the control socket. Keys held are tracked per source. */
-  source: 'deck' | 'socket';
   /** Switch the active profile on every connected deck, by ID or name. */
   switchProfile(profile: string): Promise<void>;
   /** Re-render buttons whose action type is in the given list. */

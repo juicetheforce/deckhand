@@ -8,7 +8,7 @@
  *   npm run build:ts && node scripts/smoke-sleep.mjs
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, promises as fs, rmSync } from 'node:fs';
+import { existsSync, promises as fs, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -106,6 +106,15 @@ async function kdeLockScreen() {
   };
 }
 
+/** What the daemon's own code says in the journal, as far as this suite runs it in its own process. */
+const journal = [];
+const { log } = console;
+console.log = (...args) => {
+  journal.push(args.join(' '));
+  log(...args);
+};
+const stoppedByLock = () => journal.filter((line) => line.endsWith('this action presses no more keys')).length;
+
 let presses = 0;
 let releases = 0;
 registry['test.press'] = { async execute() { presses++; } };
@@ -133,10 +142,17 @@ const buttons = {
   14: { action: { type: 'multi', steps: [{ type: 'noop', delayMs: 300 }, { type: 'keyHold', keys: 'shift' }] }, onRelease: { type: 'keyHold', keys: 'shift', state: 'up' } },
   15: { action: { type: 'multi', steps: [{ type: 'noop', delayMs: 300 }, { type: 'toggle', keys: 'ctrl' }] } },
   16: { action: { type: 'toggle', keys: 'alt' } },
+  17: { action: { type: 'multi', steps: [{ type: 'text', text: 'a text long enough to be still on its way as the lock comes' }, { type: 'hotkey', keys: 'enter' }, { type: 'test.press' }] } },
+  18: { action: { type: 'multi', steps: [{ type: 'noop', delayMs: 900 }, { type: 'text', text: 'x' }, { type: 'hotkey', keys: 'enter' }, { type: 'hotkey', keys: 'f9', holdMs: 20 }, { type: 'toggle', keys: 'ctrl' }, { type: 'keyHold', keys: 'shift' }, { type: 'test.press' }] } },
+  19: { action: { type: 'noop' }, onRelease: { type: 'multi', steps: [{ type: 'text', text: 'let go' }, { type: 'noop', delayMs: 900 }, { type: 'hotkey', keys: 'enter' }, { type: 'test.release' }] } },
+  20: { action: { type: 'text', text: 'x' } },
+  21: { action: { type: 'page', to: 'other' } },
+  22: { action: { type: 'keyHold', keys: 'f15' }, onRelease: { type: 'multi', steps: [{ type: 'noop', delayMs: 900 }, { type: 'keyHold', keys: 'f15', state: 'up' }] } },
+  23: { action: { type: 'toggle', keys: 'ctrl' }, onRelease: { type: 'multi', steps: [{ type: 'noop', delayMs: 900 }, { type: 'toggle', keys: 'ctrl' }] } },
 };
 const CONFIG = {
   decks: { A: { brightness: 40 }, B: { brightness: 70 } },
-  profiles: { home: { name: 'Home', layouts: { A: { pages: { main: { buttons } } }, B: { pages: { main: { buttons } } }, C: { pages: { main: { buttons } } } } } },
+  profiles: { home: { name: 'Home', layouts: { A: { startPage: 'main', pages: { main: { buttons }, other: { buttons: { 0: { action: { type: 'page', to: 'main' } } } } } }, B: { pages: { main: { buttons } } }, C: { pages: { main: { buttons } } } } } },
 };
 
 let logind = await startFakeLogind(busAddress);
@@ -243,11 +259,13 @@ console.log('a combo down as the lock comes');
   await unlock();
 
   // The helper takes 30 ms a key to press a combo: the lock comes while it does.
+  const said = stoppedByLock();
   a.press(8);
   logind.lock(true);
   a.release(8);
   await wait(300);
   check('one still on its way down as the lock comes does not stay', (await down()) === 0 && (await status()).A.latched.length === 0, `${JSON.stringify(await keyboard())}, latched: ${(await status()).A.latched}`);
+  check('…and the journal says the lock ended it', stoppedByLock() === said + 1, `${stoppedByLock() - said} times`);
   await unlock();
   await tap(a, 8);
   check('…and the first press after it holds the combo down again', (await until(async () => (await down()) === 2, 800)) && (await status()).A.latched.join() === '8', JSON.stringify(await keyboard()));
@@ -312,6 +330,101 @@ console.log('what the lock let go, still ending after the unlock');
   check("nor does a hotkey's long hold, as its own time runs out", (await down()) === 1 && (await status()).A.latched.join() === '16', `${await down()} down, latched: ${(await status()).A.latched}`);
   await tap(a, 16);
   await until(async () => (await down()) === 0);
+}
+
+console.log('an action still running as the lock comes');
+{
+  const commands = async () => (await fs.readFile(process.env.FAKE_INPUT_LOG, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const told = async () => (await commands()).length;
+  const down = async () => (await commands()).at(-1).down.length;
+  const ENTER = 28;
+  const goes = async (locked) => {
+    logind.lock(locked);
+    await until(() => a.brightness === (locked ? 0 : 40));
+  };
+  let from = await told();
+  let before = [presses, releases];
+  await tap(a, 17);
+  await until(async () => (await told()) > from + 3);
+  await goes(true);
+  // Its last step has run, so it is over: every key it pressed is in the log.
+  check('a step that sends no key still runs', await until(() => presses === before[0] + 1), `${presses - before[0]} ran`);
+  const typed = (await commands()).slice(from);
+  check('the text it was typing stops part-way, and its Enter is not pressed: both would land in the password box', typed.length < 59 && !typed.some((c) => c.codes.includes(ENTER)), `${typed.length} of 59 letters, Enter: ${typed.some((c) => c.codes.includes(ENTER))}`);
+  await goes(false);
+
+  // A lock come and gone before the steps that press keys are reached: Enter would still follow half a text.
+  from = await told();
+  before = [presses, releases];
+  const said = stoppedByLock();
+  await tap(a, 18);
+  await goes(true);
+  await goes(false);
+  check('one the lock came and went under finishes too', presses === before[0] && (await until(() => presses === before[0] + 1)), `${presses - before[0]} ran`);
+  check('…and presses no key either: none typed, tapped, held or latched', (await told()) === from && (await status()).A.latched.length === 0, `${(await told()) - from} more, latched: ${(await status()).A.latched}`);
+  check('…and the journal says so once, not once a step', stoppedByLock() === said + 1, `${stoppedByLock() - said} times`);
+
+  a.press(19);
+  await wait(40);
+  await goes(true);
+  a.release(19);
+  await wait(60);
+  check('an On release, which the lock itself runs, types nothing', (await told()) === from, `${(await told()) - from} typed`);
+  await goes(false);
+  check('…nor after the unlock, though it finishes', releases === before[1] && (await until(() => releases === before[1] + 1)) && (await told()) === from, `${releases - before[1]} ran, ${(await told()) - from} typed`);
+
+  // Two keys held as the page changes, let go one after the other: the lock comes and goes under the first's slow On release.
+  from = await told();
+  before = [presses, releases];
+  a.press(12);
+  a.press(19);
+  await wait(40);
+  a.press(21);
+  await wait(100);
+  await goes(true);
+  await goes(false);
+  check('one let go by a page change, still waiting its turn as the lock came, finishes', releases === before[1] && (await until(() => releases === before[1] + 1)), `${releases - before[1]} ran`);
+  check('…and types nothing after the unlock', (await told()) === from, `${(await told()) - from} typed`);
+  for (const key of [12, 19, 21]) a.release(key);
+  await until(async () => (await status()).A.page === 'other');
+  await tap(a, 0);
+  await until(async () => (await status()).A.page === 'main');
+
+  // One held and one latched as the lock comes, which runs their slow On releases; and both again before those have ended.
+  const both = async (what) => {
+    for (const key of [22, 23]) a[what](key);
+    await until(async () => (await down()) === (what === 'press' ? 2 : 0));
+  };
+  await both('press');
+  await goes(true);
+  await until(async () => (await down()) === 0);
+  await goes(false);
+  for (const key of [22, 23]) a.release(key);
+  await both('press');
+  await wait(1000);
+  check('an action a lock has ended lets go of nothing pressed since', (await down()) === 2 && (await status()).A.latched.join() === '23', `${JSON.stringify((await commands()).at(-1))}, latched: ${(await status()).A.latched}`);
+  await both('release');
+  check('…and the keys themselves still do', (await down()) === 0 && (await status()).A.latched.length === 0, `${JSON.stringify((await commands()).at(-1))}, latched: ${(await status()).A.latched}`);
+  from = await told();
+
+  // The virtual keyboard gone, and starting again for the press: the lock comes while the press waits for it.
+  const helper = readFileSync(`/proc/self/task/${process.pid}/children`, 'utf8').trim().split(' ').find((pid) => readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('fake-input-helper'));
+  process.env.FAKE_INPUT_READY_AFTER = '500';
+  process.kill(Number(helper), 'SIGKILL');
+  await until(() => !existsSync(`/proc/${helper}`));
+  await tap(a, 20);
+  await goes(true);
+  await wait(700);
+  check('a key that waited for the virtual keyboard to start types nothing, the lock having come meanwhile', (await told()) === from, `${(await told()) - from} typed`);
+  await goes(false);
+  delete process.env.FAKE_INPUT_READY_AFTER;
+
+  await tap(a, 20);
+  check('a key pressed after the unlock types', await until(async () => (await told()) === from + 1), `${(await told()) - from} typed`);
+  await goes(true);
+  await client.request('action.run', { serial: 'A', action: { type: 'text', text: 'x' } });
+  check('an action run over the control socket is no key: it types in a lock too', (await told()) === from + 2, `${(await told()) - from - 1} typed`);
+  await goes(false);
 }
 
 console.log('Sleep all decks, and a lock');
@@ -620,7 +733,12 @@ await fs.writeFile(PRESS, '{}');
 // A command key's program is started through systemd-run: the stand-in starts nothing and writes a line instead.
 await fs.mkdir(path.join(TMP, 'bin'));
 await fs.symlink(path.join(REPO, 'scripts/test/fake-systemd-run.mjs'), path.join(TMP, 'bin', 'systemd-run'));
-const keys = { 0: { action: { type: 'text', text: 'hi' } }, 1: { action: { type: 'command', command: 'a command' } }, 2: { action: { type: 'hotkey', keys: 'f13', holdMs: 50 } } };
+const keys = {
+  0: { action: { type: 'text', text: 'hi' } },
+  1: { action: { type: 'command', command: 'a command' } },
+  2: { action: { type: 'hotkey', keys: 'f13', holdMs: 50 } },
+  3: { action: { type: 'multi', steps: [{ type: 'text', text: 'a long text '.repeat(25) }, { type: 'hotkey', keys: 'enter' }, { type: 'command', command: 'a command' }] } },
+};
 const realConfig = { decks: { XL1: { brightness: 50 } }, profiles: { home: { name: 'Home', layouts: { XL1: { pages: { main: { buttons: keys } } }, XL2: { pages: { main: { buttons: {} } } } } } } };
 await fs.writeFile(path.join(CONFIG_DIR, 'config.json'), JSON.stringify(realConfig));
 await fs.writeFile(DECKS_FILE, JSON.stringify([{ model: 'xl', path: '/fake/xl-0', serialNumber: 'XL1', productName: 'Fake XL' }]));
@@ -661,11 +779,17 @@ check('it attaches at its brightness', await reaches(50, 10_000));
 await press(0);
 await press(1);
 check('a key that types, and one that runs a command', await comesTo('2 typed, 1 run'), await done());
-/** Both keys pressed three times over at a lock screen: the first press alone would prove nothing, for a deck asleep swallows one anyway. */
+/** Both keys pressed three times over at a lock screen: the first press alone would prove nothing, for a deck asleep swallows one anyway. The lock comes while a third is still typing. */
 async function atTheLockScreen(lockIt, unlockIt) {
-  const before = await done();
+  const [typing, ran0] = [(await lines(TYPED)).length, (await lines(RAN)).length];
+  await press(3);
+  await until(async () => (await lines(TYPED)).length > typing + 3);
   await lockIt();
   check('it follows logind with no virtual deck: a lock darkens the deck', await reaches(0));
+  check('a multi action still typing stops, and runs its command', await until(async () => (await lines(RAN)).length === ran0 + 1, 1000), `${(await lines(RAN)).length - ran0} run`);
+  await wait(60);
+  const before = await done();
+  check('…with part of its text typed, and no Enter', (await lines(TYPED)).length < typing + 300 && !(await lines(TYPED)).some((l) => JSON.parse(l).codes.join() === '28'), `${(await lines(TYPED)).length - typing} of 300 letters`);
   for (let i = 0; i < 3; i++) for (const key of [0, 1]) await press(key);
   check('neither key does anything, however often it is pressed', (await done()) === before, `${before}, then ${await done()}`);
   check('…and the deck stays dark', (await lastLevel()) === 'brightness XL1 0', await lastLevel());
@@ -761,6 +885,39 @@ console.log('the daemon, started in a lock');
   await press(2);
   check('…and a key of it can be held down', await until(async () => (await lines(TYPED)).length === typed + 2), `${(await lines(TYPED)).length - typed} commands to the keyboard`);
   await stopReal();
+}
+
+console.log('the daemon, its only deck unplugged while a key of it types');
+{
+  logind = await startFakeLogind(busAddress);
+  await fs.rm(DECK_LOG, { force: true });
+  stopReal = startReal();
+  await reaches(50, 10_000);
+  const plugged = await fs.readFile(DECKS_FILE, 'utf8');
+  const count = async (what) => (await lines(DECK_LOG)).filter((l) => l.startsWith(what)).length;
+  const [typing, ran] = [(await lines(TYPED)).length, (await lines(RAN)).length];
+  await press(3);
+  await until(async () => (await lines(TYPED)).length > typing + 3);
+  await fs.writeFile(DECKS_FILE, '[]');
+  process.kill(stopReal.pid, 'SIGUSR2');
+  await until(async () => (await count('close')) === 1, 5000);
+  const atUnplug = (await lines(TYPED)).length;
+  check('it types on, its deck gone', await until(async () => (await lines(TYPED)).length > atUnplug + 5));
+  logind.lock(true);
+  check('a lock ends that too, and its command still runs', await until(async () => (await lines(RAN)).length === ran + 1, 1500), `${(await lines(RAN)).length - ran} run`);
+  const typed = (await lines(TYPED)).slice(typing).map((l) => JSON.parse(l));
+  check('…with part of its text typed, and no Enter', typed.length < 300 && !typed.some((c) => c.codes.includes(28)), `${typed.length} of 300 letters`);
+  const from = (await lines(DECK_LOG)).length;
+  const levels = async () => (await lines(DECK_LOG)).slice(from).filter((l) => l.startsWith('brightness'));
+  await fs.writeFile(DECKS_FILE, plugged);
+  process.kill(stopReal.pid, 'SIGUSR2');
+  check('the deck plugged in again in the lock: dark from the first', (await until(async () => (await levels()).length > 0, 5000)) && (await levels())[0] === 'brightness XL1 0', (await levels()).join('; '));
+  logind.lock(false);
+  await reaches(50);
+  await press(0);
+  check('…and after the unlock its keys type', await until(async () => (await lines(TYPED)).length === typing + typed.length + 2), `${(await lines(TYPED)).length - typing - typed.length} typed`);
+  await stopReal();
+  await logind.stop();
 }
 
 console.log('the daemon, its config saved while it asks logind');
