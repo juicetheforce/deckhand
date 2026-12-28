@@ -37,8 +37,10 @@ section covers the checks and their traps) before reviewing.
   then either, nor wakes the deck; but failing to read the state leaves it at
   the last thing logind said, and open where logind has never answered: a deck
   must not be dead on a machine without it. What was held as the lock came is
-  let go, on both: its On release runs then, once, and an action already
-  running finishes.
+  let go, on both: its On release runs then, once. An action still running
+  then, or that On release, presses no more keys, after the unlock either;
+  its steps that press none finish. An action run over the control socket is
+  no key press: in a lock it still runs, and types.
 - No touch on a virtual deck that begins while the deck's own screen is off
   acts, but failing to read that counts as on: a lit deck must never ignore
   its user.

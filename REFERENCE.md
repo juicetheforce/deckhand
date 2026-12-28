@@ -608,7 +608,8 @@ daemon isn't running or didn't answer.
 
 `deckhand run` sends real keystrokes to whatever window has focus. Anything it
 holds down is released when the action finishes, and only one such action runs
-at a time, so a script flooding it can't hold up a key press on a deck.
+at a time, so a script flooding it can't hold up a key press on a deck. It is no key
+press on a deck, so it runs while the session is locked too, keystrokes and all.
 
 ## Configuration
 
@@ -958,9 +959,18 @@ one, as logind says, every Stream Deck is dark (brightness 0) and its keys do
 nothing: a press runs nothing and wakes nothing, however often, until the session is
 unlocked. Then each deck is as it was, and the first press works. What was held as the
 lock came is let go: a held key's **On release** runs then, once, and a combo a Toggle
-key holds down is released. A multi action already under way finishes. From a deck
-such as the Original V2 the desktop sees a press too, so at GNOME's lock screen it
-brings up the password prompt, with nothing typed, while the deck stays dark.
+key holds down is released. From a deck such as the Original V2 the desktop sees a press
+too, so at GNOME's lock screen it brings up the password prompt, with nothing typed,
+while the deck stays dark.
+
+**An action still running when the lock comes types nothing more**, whichever kind of
+deck it was started from, even one unplugged meanwhile. A text stops at the letter it had
+reached, and every key press after it in the same action is left out, after the unlock
+too, so half a text is never followed by its Enter. An On release run by the lock types
+nothing either. Steps that press no keys, such as a command or a page change, still run.
+Deckhand hears of a lock a moment after the screen has locked, less than a tenth of a
+second where it was measured, and a few key presses can go out in it.
+
 **Settings › General › Sleep when the screen locks**, turned off, leaves the decks lit
 by a lock (`"defaults": { "sleep": { "onLock": false } }`), though idle dimming still dims
 them, until the desktop counts something as activity; their keys do nothing all the same. A deck put to sleep before the lock is still
@@ -972,8 +982,8 @@ has only blanked is not locked: on GNOME with **Automatic Screen Lock** off, or 
 delay has passed, nothing asks for a password and the decks work. Locking it yourself
 always counts. Where the lock
 state can't be read, a Stream Deck goes by the last thing logind said: locked, it stays
-so until logind says otherwise, and on a machine where it has never said anything, one
-without logind say, the keys work. Virtual decks don't go
+so until logind says otherwise or no deck is plugged in, and on a machine where it has
+never said anything, one without logind say, the keys work. Virtual decks don't go
 dark on a lock, since the lock screen and the monitor's power saving already cover their
 screens; their touches do nothing, as above, and nothing while the state can't be read.
 
@@ -1477,7 +1487,7 @@ answered with the code `busy`.
 | `virtual.power` | `deck` (its key under `decks`), optional `on` (true or false; absent: the other way) | turns a virtual deck on or off, as its key does; replies `{ deck, on }`. `not_found` for one that is not a virtual deck. With `on: false` and no `deck`, every one that is on; replies `{ decks }`, those it turned off |
 | `repaint` | `serial` (optional) | redraws one deck, or all |
 | `profile.switch` | `to` | switches every deck to a profile, by ID or name |
-| `action.run` | `serial`, `action`, optional `onRelease` and `holdMs` | runs an action as if pressed on that deck, without saving it |
+| `action.run` | `serial`, `action`, optional `onRelease` and `holdMs` | runs an action on that deck without saving it; while the session is locked too, when a press does nothing |
 | `audio.sinks`, `audio.sources` | | the devices an audio key can name, and the current default |
 | `apps` | | the installed applications an app key can open: ID, name, and icon file (null when the theme has none). Reads the disk afresh |
 | `failure.clear` | `serial`, `profile`, `page`, `key` | clears one key's failed badge |

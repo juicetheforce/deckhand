@@ -28,7 +28,8 @@ usually within a few days. Only the latest release is supported.
   way to widen it further is in scope.
 - **The lock**: anything that lets a press on a Stream Deck, or a touch on a
   virtual deck, made while the session is locked or not the active one, run an
-  action, or that leaves a key held down through it.
+  action, that has a deck's action press a key then, or that leaves one held
+  down through it.
 - **Virtual decks**: anything that gives access to a
   touchscreen that was not paired, or keeps the temporary access after
   pairing ends; that makes the root pairing helper do anything but write
@@ -101,13 +102,21 @@ reports it, and nothing while Deckhand cannot tell.
 
 **Nor does a press on a Stream Deck do anything in a lock**, for the same reason.
 What was held as the lock came is let go: a held key's **On release** runs then,
-once, whatever it is, and an action already running finishes.
+once. Neither it nor an action still running presses a key from then on, after the unlock
+either, whichever kind of deck started it, even one unplugged meanwhile; their other
+steps, a command say, still run. Deckhand hears of the lock from logind, a moment after
+the screen has locked, less than a tenth of a second where it was measured: the last few
+key presses of an action still typing can go out in it, an Enter among them.
+
 Where Deckhand cannot tell, a Stream Deck goes by the last thing logind said: a
 lock stays one until logind says otherwise, but on a system where logind has
 never answered the keys work at the lock screen too, or they never would at all.
+A lock that comes while logind can't be read is known once it can be again, which is
+tried every minute; and what logind said is forgotten once no deck is attached.
 
 A lock stops keys and touches, not the control socket: an action one of your own
-programs runs over it still runs, since only programs running as you can open it.
+programs runs over it still runs, and types if that is what it does, since only
+programs running as you can open it.
 
 All of this rests on the desktop telling logind that the session is locked, as KDE Plasma
 and GNOME do. A screen locker that doesn't, such as `swaylock`, leaves the decks
