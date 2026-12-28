@@ -164,6 +164,18 @@ console.log('Hold to play');
   await press(action);
   await runLetGo(ctx, action);
   check('let go by a lock: it stops too', await ended(id));
+  // Let go while the press is still looking at its file, which can take a while on a slow disk: nothing is playing yet to be stopped.
+  for (const [how, letGo] of [['by a lock', () => runLetGo(ctx, action)], ['by a quick tap', () => runRelease(ctx, action, 1)]]) {
+    const looking = press(action);
+    await letGo();
+    check(`let go ${how} before it has started: it never does`, (await looking) === null && !sounds.isPlaying(id));
+    sounds.stop(id);
+    await ended(id);
+  }
+  await press(action);
+  check('...and the next press plays', sounds.isPlaying(id));
+  await runRelease(ctx, action, 400);
+  await ended(id);
   const other = { type: 'sound.play', file: LONG };
   await press(other);
   await runLetGo(ctx, other);
