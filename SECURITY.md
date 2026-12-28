@@ -105,7 +105,7 @@ What was held as the lock came is let go: a held key's **On release** runs then,
 once. Neither it nor an action still running presses a key from then on, after the unlock
 either, whichever kind of deck started it, even one unplugged meanwhile; their other
 steps, a command say, still run. Deckhand hears of the lock from logind, a moment after
-the screen has locked, less than a tenth of a second where it was measured: the last few
+the desktop begins to lock, about a tenth of a second where it was measured: the last few
 key presses of an action still typing can go out in it, an Enter among them.
 
 Where Deckhand cannot tell, a Stream Deck goes by the last thing logind said: a

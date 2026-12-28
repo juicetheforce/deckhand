@@ -968,8 +968,8 @@ deck it was started from, even one unplugged meanwhile. A text stops at the lett
 reached, and every key press after it in the same action is left out, after the unlock
 too, so half a text is never followed by its Enter. An On release run by the lock types
 nothing either. Steps that press no keys, such as a command or a page change, still run.
-Deckhand hears of a lock a moment after the screen has locked, less than a tenth of a
-second where it was measured, and a few key presses can go out in it.
+Deckhand hears of a lock a moment after the desktop begins it, about a tenth of a second
+where it was measured, and a few key presses can go out in it.
 
 **Settings › General › Sleep when the screen locks**, turned off, leaves the decks lit
 by a lock (`"defaults": { "sleep": { "onLock": false } }`), though idle dimming still dims
