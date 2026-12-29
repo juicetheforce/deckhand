@@ -207,11 +207,13 @@ export async function startDaemon(directory, config, extraDeps = {}, options = {
  * it in step with reload().
  *
  * `applyDelayMs` holds the apply back, so a check sees what depends on the
- * order every run rather than by luck. `onReload(ok)` is told after each
- * reload, good or refused. Import only after DECKHAND_CONFIG_DIR is set:
+ * order every run rather than by luck. `settleTouch`: GNOME's touchscreen
+ * mappings follow the config too, as they do there; off, because it would hide
+ * an editor that no longer asks for that itself (check:virtual, check:repair).
+ * `onReload(ok)` is told after each reload, good or refused. Import only after DECKHAND_CONFIG_DIR is set:
  * dist/config.js reads it when first imported. Returns stop().
  */
-export async function reloadLikeTheDaemon(daemon, { applyDelayMs = 0, onReload = () => undefined } = {}) {
+export async function reloadLikeTheDaemon(daemon, { applyDelayMs = 0, onReload = () => undefined, settleTouch = false } = {}) {
   const { CONFIG_PATH, loadConfig, watchConfig } = await import(dist('config.js'));
   const touchMap = await import(dist('services/gnome-touch-map.js'));
   return watchConfig(async () => {
@@ -220,7 +222,7 @@ export async function reloadLikeTheDaemon(daemon, { applyDelayMs = 0, onReload =
       const { config } = await loadConfig();
       daemon.state.config = config;
       daemon.state.lastReload = { ok: true, at: new Date().toISOString() };
-      void touchMap.settle(touchMap.pairedTouchscreens(config), readAt);
+      if (settleTouch) void touchMap.settle(touchMap.pairedTouchscreens(config), readAt);
       if (daemon.failures.prune(config)) daemon.events.state();
       if (applyDelayMs > 0) await sleep(applyDelayMs);
       await daemon.profiles.applyReload(config, daemon.sessions);

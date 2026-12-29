@@ -9,6 +9,7 @@
  *   await pointer.move(x, y); await pointer.down(); await pointer.up();
  *   await pointer.click(x, y); await pointer.tap(x, y); await pointer.wheel(15);
  *   await pointer.touch(1, x, y); await pointer.drag(1, x, y); await pointer.lift(1);   several fingers, by id
+ *   await pointer.key(code, true); await pointer.key(code, false);
  *   pointer.close();
  */
 import { fixed, string, u32, waylandWire } from './wayland-wire.mjs';
@@ -55,6 +56,8 @@ export async function fakePointer(socketPath) {
       await pointer.lift(id);
       await pause(60);
     },
+    /** A key by Linux's own number for it: KEY_ESC is 1. */
+    key: (code, down) => go(10, u32(code), u32(down ? 1 : 0)),
     close: () => wire.close(),
   };
   return pointer;

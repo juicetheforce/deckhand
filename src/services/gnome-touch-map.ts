@@ -11,9 +11,10 @@ import { mutterConnector } from '../connector-names.js';
  *
  * A virtual deck reads its touchscreen directly, grabbed, so while it is on the
  * desktop never sees those touches. While it is off they are the desktop's, and
- * GNOME sends a touchscreen nobody has mapped to its built-in monitor, else
- * another screen (measured on GNOME 50.1 with no built-in monitor: the
- * primary), and has no Settings page to change it. So **on GNOME, pairing a
+ * GNOME sends a touchscreen nobody has mapped, and that it cannot tell by its
+ * name or size, to its built-in monitor, or with none spreads it over all the
+ * screens as one (GNOME 50.1, read; measured, a touch landed on another
+ * screen), and has no Settings page to change it. So **on GNOME, pairing a
  * touchscreen writes its mapping**, removing the pairing puts back whatever was
  * there before, and uninstalling does the same (Ryan's decision, 2026-12-20;
  * what was there before restored rather than cleared, 2026-12-22). **Nothing
@@ -172,13 +173,15 @@ async function putBack(key: string, before: string | null): Promise<void> {
 
 // ---- mutter ----
 
-/** A screen as mutter names it, whether it is the computer's own, and its size, 0 where mutter does not say. */
+/** A screen as mutter names it, whether it is the computer's own, and whether it is on. */
 interface MutterScreen {
   connector: string;
   vendor: string;
   product: string;
   serial: string;
   builtIn: boolean;
+  on: boolean;
+  /** Its size, 0 where mutter does not say; read only when asked for (`mutterScreens`). */
   widthMm: number;
   heightMm: number;
 }
@@ -186,16 +189,20 @@ interface MutterScreen {
 interface DbusInterface {
   NameHasOwner(name: string): Promise<boolean>;
 }
+type MutterName = [connector: string, vendor: string, product: string, serial: string];
 interface DisplayConfig {
-  GetCurrentState(): Promise<[number, Array<[[string, string, string, string], unknown, Record<string, dbus.Variant>]>, unknown, unknown]>;
+  GetCurrentState(): Promise<[number, Array<[MutterName, unknown, Record<string, dbus.Variant>]>, Array<[number, number, number, number, boolean, MutterName[], unknown]>, unknown]>;
+  GetResources(): Promise<[number, unknown, Array<[number, bigint, number, unknown, connector: string, unknown, unknown, Record<string, dbus.Variant>]>, unknown, number, number]>;
 }
 
 /**
  * The connected screens as mutter names them, or null when mutter's
  * DisplayConfig is not on the session bus (not GNOME), or there is no session
- * bus. Asked by name first, so nothing is started by asking.
+ * bus. Asked by name first, so nothing is started by asking. `sizes`: their
+ * sizes too, which are in another answer (GetCurrentState's own description
+ * promises them, and 50.1 does not send them).
  */
-async function mutterScreens(why?: (reason: string) => void): Promise<MutterScreen[] | null> {
+async function mutterScreens(why?: (reason: string) => void, sizes = false): Promise<MutterScreen[] | null> {
   let bus: dbus.MessageBus;
   try {
     bus = dbus.sessionBus();
@@ -228,16 +235,13 @@ async function mutterScreens(why?: (reason: string) => void): Promise<MutterScre
     }
     const object = await bus.getProxyObject(DISPLAY_CONFIG, '/org/gnome/Mutter/DisplayConfig');
     const config = object.getInterface(DISPLAY_CONFIG) as unknown as DisplayConfig;
-    const [, monitors] = await config.GetCurrentState();
-    return monitors.map(([[connector, vendor, product, serial], , more]) => ({
-      connector,
-      vendor,
-      product,
-      serial,
-      builtIn: more['is-builtin']?.value === true,
-      widthMm: Number(more['width-mm']?.value ?? 0),
-      heightMm: Number(more['height-mm']?.value ?? 0),
-    }));
+    const [, monitors, logical] = await config.GetCurrentState();
+    const on = new Set(logical.flatMap(([, , , , , shown]) => shown.map(([connector]) => connector)));
+    const size = new Map(sizes ? (await config.GetResources())[2].map(([, , , , connector, , , more]) => [connector, [more['width-mm'], more['height-mm']].map((mm) => Number(mm?.value ?? 0))]) : []);
+    return monitors.map(([[connector, vendor, product, serial], , more]) => {
+      const [widthMm, heightMm] = size.get(connector) ?? [0, 0];
+      return { connector, vendor, product, serial, builtIn: more['is-builtin']?.value === true, on: on.has(connector), widthMm, heightMm };
+    });
   };
   try {
     return await Promise.race([ask(), lost]);
@@ -264,35 +268,46 @@ function valueFor(screen: MutterScreen, screens: MutterScreen[]): string[] {
 
 // ---- the screens a touch may miss ----
 
-/** A touchscreen that is attached, by what mutter goes by: its size as it reports it, 0 where it does not. */
+/** A touchscreen that is attached, by what mutter goes by: its name, and its size as it reports it, 0 where it does not. */
 export interface Attached extends TouchModel {
   name: string;
   widthMm: number;
   heightMm: number;
+  /** One that is not is the computer's own. */
+  usb: boolean;
 }
 
-/** Whether mutter knows which screen an unmapped touchscreen is by itself: the screen's maker is in its name, or it is as large, within a twentieth (50.1's `meta-input-mapper.c`, `match_edid` and `match_size`, read). */
-function known(touch: Attached, screens: MutterScreen[]): boolean {
+/** How well mutter takes a screen to be an unmapped touchscreen's: by its maker, its serial or a word of its name being in the touchscreen's, and above all by their sizes, within a twentieth (50.1's `meta-input-mapper.c`, `guess_candidates`, read). */
+function likeness(touch: Attached, screen: MutterScreen): number {
+  const named = (part: string) => touch.name.toLowerCase().includes(part.toLowerCase());
   const alike = (of: number, by: number) => by > 0 && Math.abs(1 - of / by) < 0.05;
-  return screens.some((s) => touch.name.toLowerCase().includes(s.vendor.toLowerCase()) || (alike(s.widthMm, touch.widthMm) && alike(s.heightMm, touch.heightMm)));
+  const byName = !named(screen.vendor) ? 0 : named(screen.serial) ? 4 : screen.product.split(' ').some(named) ? 2 : 1;
+  return byName + (alike(screen.widthMm, touch.widthMm) && alike(screen.heightMm, touch.heightMm) ? 8 : 0);
+}
+
+/** Whether mutter sends an unmapped touchscreen to the right screen by itself: the one that is most like it, or, with none, the computer's own, for its own touchscreen. Of two as like it, it takes the first. */
+function known(touch: Attached, on: MutterScreen[]): boolean {
+  const best = Math.max(...on.map((s) => likeness(touch, s)));
+  return best > 0 ? on.filter((s) => likeness(touch, s) === best).length === 1 : !touch.usb && on.some((s) => s.builtIn);
 }
 
 /**
- * On GNOME, those of the screens (`connectors`, the kernel's names) that touches may miss, going to
- * another: a touchscreen is attached that nobody has mapped and mutter cannot
- * place. Which screen it is only a tap can tell, so that is all of them but the
- * computer's own, where mutter sends it. `attached`: the touchscreens no virtual
- * deck is paired with. None anywhere else, or with one screen, and no more is
- * read than it takes to say so.
+ * On GNOME, those of the screens (`connectors`, the kernel's names) that touches may miss: a
+ * touchscreen is attached that nobody has mapped and mutter cannot place, and it
+ * sends such a one to the computer's own screen, or spreads it over all of them.
+ * Which screen it is only a tap can tell, so that is every screen that is on but
+ * the computer's own. `attached`: the touchscreens no virtual deck is paired
+ * with. None anywhere else, or with one screen on, and no more is read than it
+ * takes to say so.
  */
 export async function astray(connectors: readonly string[], attached: readonly Attached[]): Promise<string[]> {
   if (attached.length === 0 || connectors.length < 2) return [];
-  const screens = await mutterScreens();
-  if (screens === null) return [];
+  const on = (await mutterScreens(undefined, true))?.filter((s) => s.on) ?? [];
+  if (on.length < 2) return [];
   for (const touch of attached) {
     const model = modelOf(touch);
-    if (!model || known(touch, screens) || (await readKey(settingKey(model))) !== null) continue;
-    return connectors.filter((connector) => screenOn(screens, connector)?.builtIn === false);
+    if (!model || known(touch, on) || (await readKey(settingKey(model))) !== null) continue;
+    return connectors.filter((connector) => screenOn(on, connector)?.builtIn === false);
   }
   return [];
 }

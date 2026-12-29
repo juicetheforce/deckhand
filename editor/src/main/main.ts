@@ -1098,16 +1098,21 @@ function registerIpc(): void {
   // The tap for a deck placed on a touchscreen GNOME has no mapping for. No deck reads that touchscreen, so the
   // access is only for the tap: dropped once it is made, and never a rule.
   ipcMain.handle('setUpTouch', async (event, key: unknown) => {
-    const virtual = fromSettingsWindow(event) && typeof key === 'string' ? store?.state().config.decks?.[key]?.virtual : undefined;
     const path = socketPath();
-    if (!virtual?.place || path === null) return { ok: false, code: 'not_allowed', error: 'not allowed' };
+    if (!fromSettingsWindow(event) || !store || typeof key !== 'string' || path === null) return { ok: false, code: 'not_allowed', error: 'not allowed' };
+    // Only for a deck config.json has, as a pairing's mapping is (virtualDeckEdit), and as old as the file that has it: one
+    // written since, as the tap is waited for, with none on that screen, wins (services/gnome-touch-map.ts).
+    await store.flush();
+    const { config, dirty, conflict, saveError } = store.state();
+    const virtual = config.decks?.[key]?.virtual;
+    if (!virtual?.place) return { ok: false, code: 'not_allowed', error: 'not allowed' };
+    if (dirty || conflict || saveError) return { ok: false, code: 'not_saved', error: 'Not set up: the deck is not saved yet.' };
+    const savedAt = await fs.stat(CONFIG_PATH).then((st) => st.mtimeMs, () => Date.now());
     const output = daemon.view().status?.decks.find((d) => d.serial === key)?.output ?? virtual.output;
     const tapped = await tapOn(output, true);
     access?.cancel();
     access = null;
     if (!tapped.ok) return tapped.code === 'not_authorized' ? { ...tapped, error: 'Not set up: it needs your password.' } : tapped;
-    // As old as the file that has the deck: one written since without any on that screen wins (services/gnome-touch-map.ts).
-    const savedAt = await fs.stat(CONFIG_PATH).then((st) => st.mtimeMs, () => Date.now());
     try {
       const { mapped, shared, says } = await mapScreenTouch(path, virtual.place.screen, output, tapped.result.touch, savedAt);
       // One of two touchscreens of a model is a known limit, which the journal says.
@@ -1119,7 +1124,8 @@ function registerIpc(): void {
   /**
    * Something placed by hand, on the screens themselves: one at a time, and given up with Settings, or by Esc.
    * On KDE the screens have the keyboard meanwhile, and hear Esc. On GNOME nothing there can, and Settings, where it
-   * was started, keeps it: so Esc is heard here too, before the page, whatever in it has the focus.
+   * was started, keeps it: so Esc is heard here too, before the page, whatever in it has the focus, and no other key gets
+   * to the page, which is behind the dimming.
    */
   const byHand = async <T>(event: IpcMainInvokeEvent, run: (path: string, signal: AbortSignal) => Promise<T>): Promise<T | { ok: false; code: string; error: string }> => {
     if (!fromSettingsWindow(event) || !store) return { ok: false, code: 'not_allowed', error: 'not allowed' };
@@ -1128,13 +1134,13 @@ function registerIpc(): void {
     if (placing) return { ok: false, code: 'busy', error: 'The decks are being placed already.' };
     const mine = new AbortController();
     placing = mine;
-    // Closing Settings gives it up, as quitting does: the connection closes.
-    event.sender.once('destroyed', () => mine.abort());
     const settings = event.sender;
+    const giveUp = () => mine.abort();
+    // Closing Settings gives it up, as quitting does: the connection closes.
+    settings.once('destroyed', giveUp);
     const onKey = (e: Electron.Event, input: Electron.Input) => {
-      if (input.type !== 'keyDown' || input.key !== 'Escape') return;
       e.preventDefault();
-      mine.abort();
+      if (input.type === 'keyDown' && input.key === 'Escape') giveUp();
     };
     settings.on('before-input-event', onKey);
     try {
@@ -1142,7 +1148,7 @@ function registerIpc(): void {
     } catch (err) {
       return { ok: false, code: err instanceof DaemonError ? err.code : 'internal', error: (err as Error).message };
     } finally {
-      if (!settings.isDestroyed()) settings.off('before-input-event', onKey);
+      if (!settings.isDestroyed()) settings.off('before-input-event', onKey).off('destroyed', giveUp);
       placing = null;
     }
   };

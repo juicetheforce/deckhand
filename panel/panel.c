@@ -133,7 +133,8 @@
  *        does not say; all in the screen's own units. Again when any of it changes
  *   {"ev":"enter","dimmed":true|false,"x":…,"y":…}  the pointer came onto the
  *        dimming (the whole screen) or the overlay (the room), in those units.
- *        Through X11 once, as onto the dimming, up to about 0.3 s after "ready"
+ *        Through X11 once, as onto the dimming, up to about 0.3 s after "ready",
+ *        or only as the mouse moves where the desktop hides it, a finger having been last
  *   {"ev":"esc"}
  *   {"ev":"tap","device":…}   pairing: the first touchscreen touched
  *   {"ev":"unplaceable"}  before exit 6: --place on a desktop that cannot

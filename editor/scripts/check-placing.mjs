@@ -258,6 +258,10 @@ r.escAtRest = await inPage(editor, 'settings', 'window.__keys.splice(0)');
 run = await begin();
 await tell('eDP-1', at('eDP-1', 'down', 60 + 89, 60 + 89), at('eDP-1', 'move', 60 + 189, 60 + 189), at('eDP-1', 'up'));
 r.escKeyBefore = await inPage(editor, 'settings', `document.querySelector('${REPOSITION}').disabled`);
+// Any other key is nobody's: Settings is behind the dimming, and a Tab and an Enter would press what cannot be seen.
+for (const key of ['Tab', 'Enter', 'a']) editor.send(`settings-key ${key}`);
+await sleep(300);
+r.otherKeys = [await inPage(editor, 'settings', 'window.__keys.splice(0)'), await inPage(editor, 'settings', `document.querySelector('${REPOSITION}').disabled`)];
 editor.send('settings-key Escape');
 r.escKey = await until(async () => inPage(editor, 'settings', `!document.querySelector('${REPOSITION}').disabled`), 3000);
 await sleep(600);
@@ -359,6 +363,7 @@ check('Esc in Settings, which keeps the keyboard on GNOME: given up, nothing sav
   assert.equal(r.escKeyBefore, true);
   assert.deepEqual([r.escKey, r.escKeySaved, r.escKeyNotice, r.escKeyHeard, r.escKeyOverlays], [true, true, null, [], 2]);
 });
+check('…and any other key there meanwhile does nothing, in what the dimming hides', () => assert.deepEqual(r.otherKeys, [[], true]));
 check('…and with nothing being placed it is the page\'s, as any key', () => assert.deepEqual(r.escAtRest, ['Escape']));
 check('its screen unplugged: only "not connected", with no Turn off; Reposition… brings it up on the built-in screen', () => {
   assert.deepEqual(r.missing, ['Media bar', 'not connected', 'Remove…']);

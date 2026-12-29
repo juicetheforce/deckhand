@@ -196,43 +196,44 @@ try {
       const SCREEN = map.screenOwner('GRA-544b');
       mutter.monitors = [ACER, PANEL];
       await fresh({ [KEY]: "['X', 'Y', 'Z']" });
-      const at = Date.now() - 1000;
+      // Each a millisecond after the last: newer than anything before it, and over before the next section's.
+      const at = Date.now();
       await map.settle(owners({ one: on('GRA-544b'), two: on('GRA-544b') }), at);
       result = await map.mapPairing(SCREEN, 'HDMI-A-1', TOUCH, at);
       check('a screen with decks placed on it: mapped as a pairing is, what was there before kept', result.mapped && db()[KEY] === PANEL_VALUE && record()?.touchscreens['222a:0001']?.before === "['X', 'Y', 'Z']", `${JSON.stringify(result)} ${JSON.stringify(record())}`);
-      await map.settle(owners({ two: on('GRA-544b') }), at + 100);
+      await map.settle(owners({ two: on('GRA-544b') }), at + 1);
       check('…one of the two removed: kept', db()[KEY] === PANEL_VALUE && record() !== null, JSON.stringify(record()));
-      await map.settle(owners({ two: on('ACR-0afd'), 'GRA-544b': { virtual: { output: 'HDMI-A-1' } } }), at + 200);
+      await map.settle(owners({ two: on('ACR-0afd'), 'GRA-544b': { virtual: { output: 'HDMI-A-1' } } }), at + 2);
       check('…the last moved to another screen: put back as it was', db()[KEY] === "['X', 'Y', 'Z']" && record() === null, `${db()[KEY]} ${JSON.stringify(record())}`);
 
       // The touchscreen paired as a deck of its own as well, and each let go in turn.
       await fresh();
-      await map.settle(owners({ one: on('GRA-544b') }), at + 300);
-      await map.mapPairing(SCREEN, 'HDMI-A-1', TOUCH, at + 300);
-      result = await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH, at + 400);
+      await map.settle(owners({ one: on('GRA-544b') }), at + 3);
+      await map.mapPairing(SCREEN, 'HDMI-A-1', TOUCH, at + 3);
+      result = await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH, at + 4);
       check('its touchscreen paired as a deck too: one mapping for both', result.mapped && db()[KEY] === PANEL_VALUE && Object.keys(record().touchscreens['222a:0001'].decks).length === 2, JSON.stringify(record()));
-      await map.settle(owners({ 'GRA-544b': { virtual: { output: 'HDMI-A-1', touch: { vendor: '222a', product: '0001' } } } }), at + 500);
+      await map.settle(owners({ 'GRA-544b': { virtual: { output: 'HDMI-A-1', touch: { vendor: '222a', product: '0001' } } } }), at + 5);
       check('…the decks placed there gone: kept for the pairing', db()[KEY] === PANEL_VALUE, JSON.stringify(db()));
       await map.releasePairing('GRA-544b');
       check('…and unset with that', !(KEY in db()) && record() === null, JSON.stringify(record()));
 
       // Another touchscreen tapped for the same screen: the first one's is put back.
       await fresh();
-      await map.settle(owners({ one: on('GRA-544b') }), at + 600);
-      await map.mapPairing(SCREEN, 'HDMI-A-1', TOUCH, at + 600);
-      await map.mapPairing(SCREEN, 'HDMI-A-1', { vendor: '0eef', product: 'c000' }, at + 600);
+      await map.settle(owners({ one: on('GRA-544b') }), at + 6);
+      await map.mapPairing(SCREEN, 'HDMI-A-1', TOUCH, at + 6);
+      await map.mapPairing(SCREEN, 'HDMI-A-1', { vendor: '0eef', product: 'c000' }, at + 6);
       check('another touchscreen for that screen: the first one\'s mapping is put back', !(KEY in db()) && Object.keys(db()).length === 1, JSON.stringify(db()));
 
       // Set up while the last deck there is being removed: the newer configuration wins.
       await fresh();
-      await map.settle(owners({}), at + 800);
-      result = await map.mapPairing(SCREEN, 'HDMI-A-1', TOUCH, at + 700);
+      await map.settle(owners({}), at + 8);
+      result = await map.mapPairing(SCREEN, 'HDMI-A-1', TOUCH, at + 7);
       check('no deck is placed there any more by the time it is written: nothing written', !result.mapped && !(KEY in db()) && record() === null, `${JSON.stringify(result)} ${JSON.stringify(db())}`);
     }
 
     // ---- which screens a touch may miss: asked before the tap is offered ----
     {
-      const ILITEK = { vendor: '222a', product: '0001', name: 'ILITEK ILITEK-TP', widthMm: 528, heightMm: 300 };
+      const ILITEK = { vendor: '222a', product: '0001', name: 'ILITEK ILITEK-TP', widthMm: 528, heightMm: 300, usb: true };
       const LAPTOP = ['eDP-1', 'BOE', '0x0d79', '0x00000000', { builtIn: true, widthMm: 345, heightMm: 215 }];
       const [Panel, Acer] = [[...PANEL, { widthMm: 243, heightMm: 91 }], [...ACER, { widthMm: 597, heightMm: 336 }]];
       const BOTH = ['DP-2', 'HDMI-A-1'];
@@ -252,9 +253,26 @@ try {
       mutter.monitors = [LAPTOP, Acer, Panel];
       got = await asks(['eDP-1', ...BOTH], [ILITEK]);
       check('a laptop: mutter sends it to the laptop\'s own screen, so a touch may miss the others', got === JSON.stringify(BOTH), got);
+      got = await asks(['eDP-1', ...BOTH], [{ ...ILITEK, widthMm: 345, heightMm: 214 }]);
+      check('…its own touchscreen, as large as its screen: none, on the others either', got === '[]', got);
+      got = await asks(['eDP-1', ...BOTH], [{ ...ILITEK, usb: false }]);
+      check('…or not on USB, whatever size it says: the laptop\'s own, so none', got === '[]', got);
+      mutter.monitors = [[...LAPTOP.slice(0, 4), { ...LAPTOP[4], off: true }], Panel];
+      got = await asks(['eDP-1', 'HDMI-A-1'], [ILITEK]);
+      check('a laptop closed, one screen on beside it: a touch cannot miss that', got === '[]', got);
+      mutter.monitors = [[...LAPTOP.slice(0, 4), { ...LAPTOP[4], off: true }], Acer, Panel];
+      got = await asks(['eDP-1', ...BOTH], [ILITEK]);
+      check('…and two: either of them, not the one that is off', got === JSON.stringify(BOTH), got);
       mutter.monitors = [Acer, Panel];
       got = await asks(BOTH, [{ ...ILITEK, widthMm: 250, heightMm: 94 }]);
-      check('one as large as a screen, which mutter then knows it by: none, and nothing read', got === '[]' && calls().filter((c) => c.startsWith('read')).length === 1, `${got} ${calls().join(' | ')}`);
+      const reads = calls().filter((c) => c.startsWith('read')).length;
+      check('one as large as a screen, which mutter then knows it by: none', got === '[]', got);
+      await asks(BOTH, [{ ...ILITEK, widthMm: 250, heightMm: 94 }]);
+      check('…and no mapping read for it', calls().filter((c) => c.startsWith('read')).length === reads, calls().join(' | '));
+      mutter.monitors = [Acer, Panel, ['DP-3', 'GRA', 'HD Display', '0x00000001', { widthMm: 243, heightMm: 91 }]];
+      got = await asks([...BOTH, 'DP-3'], [{ ...ILITEK, widthMm: 250, heightMm: 94 }]);
+      check('…two screens as large as it: mutter takes the first, which may be the other one', got === JSON.stringify([...BOTH, 'DP-3']), got);
+      mutter.monitors = [Acer, Panel];
       got = await asks(BOTH, [{ ...ILITEK, widthMm: 250, heightMm: 120 }]);
       check('…as wide and not as high: not known by it', got === JSON.stringify(BOTH), got);
       got = await asks(BOTH, [{ ...ILITEK, name: 'Gra Touch 2' }]);
@@ -282,12 +300,15 @@ try {
 
     // ---- at start: a pairing that went while the daemon was not running ----
     await fresh({ [KEY]: "['X', 'Y', 'Z']" });
-    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH, Date.now() - 1000);
+    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH, Date.now());
+    await new Promise((r) => setTimeout(r, 5));
     await map.settle(new Map([['GRA-544b', '222a:0001']]), Date.now());
     check('at start, a pairing still in the config is kept', db()[KEY] === PANEL_VALUE && record() !== null);
     await map.settle(new Map([['GRA-544b', '0eef:c000']]), Date.now());
     check('at start, a deck now paired with another model lets this one go', db()[KEY] === "['X', 'Y', 'Z']" && record() === null, JSON.stringify(db()));
-    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH, Date.now() - 1000);
+    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH, Date.now());
+    check('…paired with this one again', db()[KEY] === PANEL_VALUE && record() !== null, JSON.stringify(db()));
+    await new Promise((r) => setTimeout(r, 5));
     await map.settle(new Map(), Date.now());
     check('at start, a pairing gone from the config is put back', db()[KEY] === "['X', 'Y', 'Z']" && record() === null);
 
@@ -295,7 +316,7 @@ try {
     const OTHER2 = '/org/gnome/desktop/peripherals/touchscreens/0eef:c000/output';
     await fresh({ [KEY]: "['X', 'Y', 'Z']" });
     await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH);
-    await map.mapPairing('deck-2', 'DP-2', { vendor: '0eef', product: 'c000' });
+    await map.mapPairing(map.screenOwner('ACR-0afd'), 'DP-2', { vendor: '0eef', product: 'c000' });
     const lines = await map.restoreAll();
     check('uninstalling puts every mapping back as it was', db()[KEY] === "['X', 'Y', 'Z']" && !(OTHER2 in db()) && lines.length === 2, `${JSON.stringify(db())} ${lines.join(' | ')}`);
     check('…and the record is gone', record() === null && !existsSync(map.MAP_PATH));
@@ -361,10 +382,13 @@ try {
     await fresh({ [KEY]: "['X', 'Y', 'Z']" });
     await map.mapPairing('TEST-1', 'HDMI-A-1', TOUCH);
     await map.mapPairing('HPN-9', 'DP-2', { vendor: '0eef', product: 'c000' });
+    // A screen that had a deck placed on it, and one that still has.
+    await map.mapPairing(map.screenOwner('TST-gone'), 'DP-2', { vendor: '0eef', product: 'c001' });
+    await map.mapPairing(map.screenOwner('TST-still'), 'DP-2', { vendor: '0eef', product: 'c002' });
     const CONFIG_DIR = path.join(TMP, 'config');
     await fs.mkdir(CONFIG_DIR, { recursive: true });
     // TEST-1 still paired with its touchscreen; HPN-9's pairing is gone.
-    await fs.writeFile(path.join(CONFIG_DIR, 'config.json'), JSON.stringify({ version: 2, profiles: { main: { layouts: {} } }, decks: { 'TEST-1': { virtual: { output: 'HDMI-A-1', touch: { vendor: '222a', product: '0001' } } } } }));
+    await fs.writeFile(path.join(CONFIG_DIR, 'config.json'), JSON.stringify({ version: 2, profiles: { main: { layouts: {} } }, decks: { 'TEST-1': { virtual: { output: 'HDMI-A-1', touch: { vendor: '222a', product: '0001' } } }, 'deck-1': { virtual: { output: 'DP-2', place: { screen: 'TST-still', corner: 'top-left', offset: { x: 0, y: 0 }, size: { width: 100, height: 100 } } } } } }));
     const daemon = spawn(process.execPath, ['--import', path.join(REPO, 'scripts/test/no-decks.mjs'), path.join(REPO, 'dist/index.js')], {
       env: { ...process.env, DECKHAND_CONFIG_DIR: CONFIG_DIR, DECKHAND_SOCKET: path.join(TMP, 'deckhand.sock'), DECKHAND_INPUT_BIN: path.join(REPO, 'scripts/test/fake-input-helper.mjs'), DECKHAND_UDEVADM: path.join(REPO, 'scripts/test/fake-udevadm.mjs'), DECKHAND_PANEL_BIN: path.join(REPO, 'scripts/test/fake-panel.mjs'), DECKHAND_DRM_DIR: sysfs.drm, DECKHAND_INPUT_DIR: sysfs.input, DECKHAND_UDEV_DATA_DIR: sysfs.udev, DECKHAND_DEV_INPUT_DIR: sysfs.dev },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -381,6 +405,10 @@ try {
       await new Promise((r) => (daemon.exitCode !== null ? r() : daemon.once('exit', r)));
     };
     check('the daemon at start puts back a mapping whose pairing went while it was not running', !(OTHER3 in db()) && /put back as it was before pairing/.test(daemonLog), `exit ${daemon.exitCode} ${daemon.signalCode}; its log: ${daemonLog.trim().split('\n').slice(-12).join(' | ')}`);
+    const [GONE, STILL] = ['c001', 'c002'].map((m) => `/org/gnome/desktop/peripherals/touchscreens/0eef:${m}/output`);
+    const goneEnd = Date.now() + 5000;
+    while (Date.now() < goneEnd && GONE in db()) await new Promise((r) => setTimeout(r, 50));
+    check('…and that of a screen with no deck placed on it any more, and not of one that has', !(GONE in db()) && STILL in db(), JSON.stringify(db()));
     check('…and keeps the one still paired', db()[KEY] === PANEL_VALUE && record()?.touchscreens['222a:0001']?.writer === 'TEST-1', JSON.stringify(record()));
     const seen = await new Promise((resolve) => {
       const client = net.connect(path.join(TMP, 'deckhand.sock'), () => client.write(JSON.stringify({ id: 1, cmd: 'screens' }) + '\n'));

@@ -101,12 +101,15 @@ const sizeIn = (file) => {
 };
 const size = () => sizeIn(process.env.FAKE_PANEL_SIZE_FILE) ?? [width, height];
 /** The placing overlay's screen: FAKE_PANEL_DESKS, as JSON, gives each output's { screen, room, scale }. */
+const desk = () => JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output] ?? { screen: [0, 0, 1920, 1080], room: [1920, 1080], scale: 1 };
 const ready = () => {
   if (overlay) {
-    const desk = JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output] ?? { screen: [0, 0, 1920, 1080], room: [1920, 1080], scale: 1 };
-    for (const event of desk.before ?? []) say(event);
-    say({ ev: 'ready', output, width: Math.round(desk.room[0] * desk.scale), height: Math.round(desk.room[1] * desk.scale), scale: desk.scale, transform: 0, surface: desk.surface ?? 'layer-shell', screen: desk.screen, room: desk.room, start: desk.start ?? [0, 0] });
-    if (desk.after) setTimeout(() => desk.after.events.forEach(say), desk.after.ms);
+    const d = desk();
+    // Through X11 its picture is the whole screen's.
+    const [w, h] = d.surface === 'x11-window' ? d.screen.slice(2) : d.room;
+    for (const event of d.before ?? []) say(event);
+    say({ ev: 'ready', output, width: Math.round(w * d.scale), height: Math.round(h * d.scale), scale: d.scale, transform: 0, surface: d.surface ?? 'layer-shell', screen: d.screen, room: d.room, start: d.start ?? [0, 0] });
+    if (d.after) setTimeout(() => d.after.events.forEach(say), d.after.ms);
     return;
   }
   const [w, h] = place ? pictureOf(place) : size();
@@ -128,7 +131,11 @@ if (process.env.FAKE_PANEL_INPUT_DIR) {
       text += chunk;
       let nl;
       while ((nl = text.indexOf('\n')) >= 0) {
-        process.stdout.write(text.slice(0, nl + 1));
+        const said = JSON.parse(text.slice(0, nl));
+        // Through X11 no overlay hears Esc, nor says a place in the room for the pointer: a test that has it do so tests nothing.
+        const never = overlay && desk().surface === 'x11-window' && (said.ev === 'esc' || (said.ev === 'enter' && !said.dimmed));
+        if (never) record({ type: 'never', said });
+        else process.stdout.write(text.slice(0, nl + 1));
         text = text.slice(nl + 1);
       }
     });

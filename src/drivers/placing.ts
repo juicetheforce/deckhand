@@ -408,8 +408,8 @@ export class Placing {
       // The screen chosen is not there to draw on: turned off in the desktop's settings, a closed laptop's.
       throw new PlacingError('action_failed', `nothing can be shown on ${screens[0].name}`);
     }
-    if (this.overlays.length > 0 && !(started[0] instanceof Overlay)) {
-      // The one for Esc is not there: a screen plugged in but turned off in the desktop's settings, a closed laptop's. Another has the keyboard.
+    if (this.overlays.length > 0 && !(started[0] instanceof Overlay) && !this.overlays[0].x11) {
+      // The one for Esc is not there: a screen plugged in but turned off in the desktop's settings, a closed laptop's. Another has the keyboard. (Through X11 none does.)
       const [instead] = this.overlays.splice(0, 1);
       await instead.quit();
       const again = await Overlay.start(bin, instead.info, true);
@@ -421,7 +421,7 @@ export class Placing {
       void overlay.gone.then(() => this.cancel(`the overlay on ${overlay.connector} went away`));
     }
     // The main screen: a laptop's own, else where the pointer is, else the first. The bar is there, and the decks whose screen is missing.
-    const known = (create && this.overlays[0]) ?? this.overlays.find((o) => o.info.builtIn) ?? this.overlays.find((o) => o.pointerHere);
+    const known = (create && this.overlays[0]) ?? this.overlays.find((o) => o.info.builtIn) ?? this.overlays.find((o) => o.pointerHere) ?? (this.overlays.length === 1 ? this.overlays[0] : undefined);
     for (const overlay of this.overlays) {
       overlay.write(dimFrame(...DIM));
       this.labels.set(overlay, await furnish(overlay));
@@ -741,7 +741,21 @@ export class Placing {
     desk.now(item.id('deck'), item.picture.drawn);
     const { room } = deckBox({ ...item.place, size: { width: box.w - around(frame).width, height: box.h - around(frame).height } }, frame);
     const s = desk.scale;
-    return [{ id: item.id('deck'), x: Math.round(box.x * s) - pixels(room.left, s), y: Math.round(box.y * s) - pixels(room.top, s), w: pixels(room.left + box.w + room.right, s), h: pixels(room.top + box.h + room.bottom, s) }];
+    const corner = desk.x11 ? this.asItsWindow(item) : { x: Math.round(box.x * s), y: Math.round(box.y * s) };
+    return [{ id: item.id('deck'), x: corner.x - pixels(room.left, s), y: corner.y - pixels(room.top, s), w: pixels(room.left + box.w + room.right, s), h: pixels(room.top + box.h + room.bottom, s) }];
+  }
+
+  /**
+   * The overlay's pixel a deck's corner is at, just as its own window will have it (panel/x11.c's fit_axis), or it would be
+   * seen to step aside at Done: worked out from the corner it is placed from, on the whole screen, whose room can start
+   * between two pixels, beside a dock at 150%.
+   */
+  private asItsWindow(item: Item): { x: number; y: number } {
+    const { box, desk } = item;
+    const { corner } = item.moved() ? item.target().place : item.place;
+    const along = (far: boolean, start: number, at: number, size: number) =>
+      (far ? pixels(start + at + size, desk.scale) - pixels(size, desk.scale) : pixels(start + at, desk.scale)) - pixels(start, desk.scale);
+    return { x: along(corner.endsWith('right'), desk.start.x, box.x, box.w), y: along(corner.startsWith('bottom'), desk.start.y, box.y, box.h) };
   }
 
   /** A deck being drawn out: where it will be, and its name. Its edges are dashed until it is let go. */

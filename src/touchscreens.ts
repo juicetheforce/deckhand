@@ -45,6 +45,8 @@ export interface InputNode {
   /** Its size as it reports it, which udev works out; 0 when it does not. */
   widthMm: number;
   heightMm: number;
+  /** It is on USB, as one that is plugged in is; a computer's own is most often not. */
+  usb: boolean;
   /** The physical device it belongs to (a USB device, else its own parent): siblings share it. */
   physical: string;
 }
@@ -123,6 +125,7 @@ export function listInputNodes(inputDir = INPUT_DIR, udevDir = UDEV_DATA_DIR): I
       idPath: props?.get('ID_PATH') || undefined,
       widthMm: Number(props?.get('ID_INPUT_WIDTH_MM')) || 0,
       heightMm: Number(props?.get('ID_INPUT_HEIGHT_MM')) || 0,
+      usb: usb !== null,
       physical: usb ?? path.dirname(input),
     });
   }
