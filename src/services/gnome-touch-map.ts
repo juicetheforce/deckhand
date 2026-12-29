@@ -99,8 +99,6 @@ export interface TouchModel {
 export interface MapResult {
   /** Whether the mapping now sends this touchscreen's touches to this deck's screen. */
   mapped: boolean;
-  /** It does not, because GNOME keeps one mapping for every touchscreen of its model, and another's screen has it. */
-  shared?: true;
   /** What happened, in a few words, for the journal and the reply. */
   says: string;
 }
@@ -276,6 +274,12 @@ function valueFor(screen: MutterScreen, screens: MutterScreen[]): string[] {
 /** A screen that says nothing of itself, as one behind an adapter may: "unknown" is mutter's word for it here, and no mapping that says so matches it (50.1, `meta-monitor.c`, read). */
 const nameless = (screen: MutterScreen): boolean => [screen.vendor, screen.product, screen.serial].includes('unknown');
 
+/** The computer's own screen, whether it is on or not, which its own touchscreen is: but with two of them only a tap can tell which is whose. */
+function ownOf(screens: readonly MutterScreen[]): MutterScreen | undefined {
+  const own = screens.filter((s) => s.builtIn);
+  return own.length === 1 ? own[0] : undefined;
+}
+
 /** The connected screen a mapping names, as mutter finds it: by the three strings, and by the connector only among those that share them. */
 function namedBy(mapping: string, screens: MutterScreen[]): MutterScreen | undefined {
   const said = [...mapping.matchAll(/'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"/g)].map(([, one, other]) => (one ?? other).replace(/\\(.)/g, '$1'));
@@ -302,7 +306,7 @@ async function sortOut<T extends Attached>(attached: readonly T[], screens: Mutt
   const taken = new Set<MutterScreen>();
   for (const touch of attached) {
     const model = modelOf(touch);
-    if (!model || (!touch.usb && screens.some((s) => s.builtIn))) continue;
+    if (!model || (!touch.usb && ownOf(screens))) continue;
     const mapping = await readKey(settingKey(model));
     const screen = mapping === null ? undefined : namedBy(mapping, screens);
     if (screen) taken.add(screen);
@@ -315,15 +319,20 @@ async function sortOut<T extends Attached>(attached: readonly T[], screens: Mutt
  * On GNOME, those of the screens (`connectors`, the kernel's names) that touches may miss: a
  * touchscreen is attached whose screen nobody has said, and mutter sends its
  * touches to another, or to all of them as one. Whether the screen is that touchscreen's
- * only a tap can tell. Never the computer's own, nor one another touchscreen is said to be,
+ * only a tap can tell. Never the computer's own, unless it has two, nor one another touchscreen is said to be,
  * nor one that no mapping can name; and none where all that is on shows one
  * picture, or anywhere else. `attached`: the touchscreens no virtual deck is paired with.
  * No more is read than it takes to say so. **What mutter goes by for one nobody has mapped is
  * not taken for right**: before all else a screen as large as the touchscreen says it is, and
  * a controller can say it is as large as another screen (touchscreens.ts).
  */
-export async function astray(connectors: readonly string[], attached: readonly Attached[]): Promise<string[]> {
-  if (attached.length === 0 || connectors.length === 0) return [];
+export function astray(connectors: readonly string[], attached: readonly Attached[]): Promise<string[]> {
+  if (attached.length === 0 || connectors.length === 0) return Promise.resolve([]);
+  // In its turn: after a pairing that has just been removed has had its mapping put back.
+  return oneAtATime(() => missedNow(connectors, attached));
+}
+
+async function missedNow(connectors: readonly string[], attached: readonly Attached[]): Promise<string[]> {
   const screens = (await mutterScreens()) ?? [];
   if (new Set(screens.flatMap((s) => s.at ?? [])).size < 2) return [];
   const { loose, taken } = await sortOut(attached, screens);
@@ -331,7 +340,7 @@ export async function astray(connectors: readonly string[], attached: readonly A
   const sent = await sentTo(loose.map((t) => t.devnode));
   return connectors.filter((connector) => {
     const screen = screenOn(screens, connector);
-    return screen !== undefined && screen.at !== null && !screen.builtIn && !taken.has(screen) && !nameless(screen) && sent.some((at) => at !== screen.at);
+    return screen !== undefined && screen.at !== null && screen !== ownOf(screens) && !taken.has(screen) && !nameless(screen) && sent.some((at) => at !== screen.at);
   });
 }
 
@@ -427,8 +436,9 @@ async function releaseFrom(state: State, model: string, deck: string): Promise<v
  * written after that without the pairing removes it again, whenever this runs.
  * For the decks placed on a screen, `deck` is that screen (`screenOwner`), and
  * what the configuration has to have is one of them. `twin`: another touchscreen of
- * its model is connected, which the one mapping there is may be; without one the
- * newest tap says whose it is, so one made on the wrong screen is put right by the next.
+ * its model is connected, whose the one mapping there is may be; without one, or with
+ * the screen it names not there, the newest tap says whose it is, so one made on the
+ * wrong screen is put right by the next.
  */
 export function mapPairing(deck: string, output: string, touch: TouchModel, savedAt = Date.now(), twin = false): Promise<MapResult> {
   return oneAtATime(async () => {
@@ -458,13 +468,14 @@ export function mapPairing(deck: string, output: string, touch: TouchModel, save
     const key = settingKey(model);
     const entry = state.touchscreens[model];
     const now = await readKey(key);
-    if (entry && entry.writer !== deck && now === entry.wrote && (twin || value === entry.decks[entry.writer])) {
+    // Another's stays while it says the same, or while there is another touchscreen of the model that can be on its screen.
+    if (entry && entry.writer !== deck && now === entry.wrote && (value === entry.decks[entry.writer] || (twin && namedBy(now, screens)))) {
       entry.decks[deck] = value;
       (entry.pairedAt ??= {})[deck] = savedAt;
       await save(state);
       if (value === entry.decks[entry.writer]) return { mapped: true, says: `already ${entry.wrote}` };
       log(`GNOME keeps one mapping per touchscreen model: every ${model} touchscreen goes to the screen of ${who(entry.writer)}, that of ${who(deck)} too (a deck that is on and fills its touchscreen reads it itself)`);
-      return { mapped: false, shared: true, says: `GNOME sends every ${model} touchscreen to one screen, that of ${who(entry.writer)}` };
+      return { mapped: false, says: `GNOME sends every ${model} touchscreen to one screen, that of ${who(entry.writer)}` };
     }
     // This deck again (Tap again), or the first of its model.
     const was = structuredClone(entry);

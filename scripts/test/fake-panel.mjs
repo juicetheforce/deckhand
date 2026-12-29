@@ -115,7 +115,10 @@ const ready = () => {
     const [w, h] = d.surface === 'x11-window' ? d.screen.slice(2) : d.room;
     for (const event of d.before ?? []) saying(event, true);
     say({ ev: 'ready', output, width: Math.round(w * d.scale), height: Math.round(h * d.scale), scale: d.scale, transform: 0, surface: d.surface ?? 'layer-shell', screen: d.screen, room: d.room, start: d.start ?? [0, 0] });
-    if (d.after) setTimeout(() => d.after.events.forEach((event) => saying(event)), d.after.ms);
+    if (d.after) setTimeout(() => {
+      record({ type: 'after', ms: Date.now() });
+      d.after.events.forEach((event) => saying(event));
+    }, d.after.ms);
     return;
   }
   const [w, h] = place ? pictureOf(place) : size();
@@ -212,7 +215,7 @@ process.stdin.on('data', (chunk) => {
         ready();
       }
     } else if (type === 'D') {
-      record({ type, color: [body[0], body[1], body[2]], alpha: body[3] });
+      record({ type, color: [body[0], body[1], body[2]], alpha: body[3], ms: Date.now() });
       if (body[3] > 0) for (const event of JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output]?.dimmed ?? []) saying(event);
     } else if (type === 'S') {
       record({ type, id: body[0], w: body.readUInt32LE(1), h: body.readUInt32LE(5), bytes: body.length - 9, middle: [...body.subarray(9 + (Math.floor(body.readUInt32LE(5) / 2) * body.readUInt32LE(1) + Math.floor(body.readUInt32LE(1) / 2)) * 4).subarray(0, 4)] });

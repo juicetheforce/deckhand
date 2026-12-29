@@ -31,6 +31,7 @@
  *   npm run build:ts && node scripts/smoke-virtual-touch.mjs
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -74,6 +75,7 @@ Object.assign(process.env, {
 const { parseEdid, screenKey, listScreens, findScreen, isScreenOff } = await import(path.join(REPO, 'dist/screens.js'));
 const { listInputNodes, touchIdentity, findTouch, pairedElsewhere } = await import(path.join(REPO, 'dist/touchscreens.js'));
 const { controlAt } = await import(path.join(REPO, 'dist/hit-test.js'));
+const { renderMessage } = await import(path.join(REPO, 'dist/render.js'));
 const { createVirtualDriver } = await import(path.join(REPO, 'dist/drivers/virtual.js'));
 const { validateConfig } = await import(path.join(REPO, 'dist/config.js'));
 const { DeckSession } = await import(path.join(REPO, 'dist/deck.js'));
@@ -566,7 +568,9 @@ await settle('pairing', async () => {
   const forPlaced = await placed;
   const said2 = (await frames()).slice(all.length);
   const t2 = said2.find((f) => f.type === 'T');
-  check('…and the same tap, in other words, on the one touchscreen it can be about, held from the desktop', forPlaced.touch.serial === '9LQ0172005164' && t2?.mode === 3 && t2.entries.map((e) => e.join(':')).join() === `t:${DEVI}/event256` && said2.some((f) => f.type === 'Q') && said2.find((f) => f.type === 'I').sum !== shown.find((f) => f.type === 'I').sum, JSON.stringify(said2.map((f) => [f.type, f.entries])));
+  check('…and the same tap, in other words, on the one touchscreen it can be about, held from the desktop', forPlaced.touch.serial === '9LQ0172005164' && t2?.mode === 3 && t2.entries.map((e) => e.join(':')).join() === `t:${DEVI}/event256` && said2.some((f) => f.type === 'Q'), JSON.stringify(said2.map((f) => [f.type, f.entries])));
+  const sumOf = async (...words) => createHash('sha1').update(await renderMessage(words, 1920, 720)).digest('hex');
+  check('…each saying what it is for', shown.find((f) => f.type === 'I').sum === (await sumOf('Tap this screen', 'to use it as a deck')) && said2.find((f) => f.type === 'I').sum === (await sumOf('Tap this screen', 'to set up its touch')));
   await mutter.stop();
 
   const abort = new AbortController();

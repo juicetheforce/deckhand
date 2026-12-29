@@ -1268,6 +1268,8 @@ export interface VirtualDriver extends DeckDriver {
   pair(connector: string, signal?: AbortSignal, forPlaced?: boolean): Promise<Pairing>;
   /** On GNOME, the connectors of the screens touches may miss, for a deck placed on one (services/gnome-touch-map.ts). */
   touchAstray(): Promise<string[]>;
+  /** How many touchscreens are connected that no deck is paired with, where a deck is placed on a screen: another number is a reason to ask that again. */
+  freeTouchscreens(): number;
   /**
    * Let every placed deck that is on be put somewhere else, on any screen, by
    * hand (drivers/placing.ts): resolves with where each one moved or resized
@@ -1307,6 +1309,8 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
     const paired = Object.values(config()?.decks ?? {}).flatMap(({ virtual }) => (virtual?.touch ? [findTouch(nodes, virtual.touch)?.touchscreen] : []));
     return nodes.filter((n) => n.touchscreen && !paired.includes(n));
   };
+  /** freeTouchscreens, counted with each configuration and as an input device comes or goes, not at every scan. */
+  let free: { config: Config | null; count: number } | null = null;
   const warnedAmbiguous = new Set<string>();
   let rescan: ((why: string) => void) | null = null;
   let asked: Promise<boolean | null> | null = null;
@@ -1433,6 +1437,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
             return found ? [found.touchscreen.devnode] : [];
           }),
         ));
+      if (free?.config !== config()) free = { config: config(), count: Object.values(config()?.decks ?? {}).some((d) => d.virtual?.place) ? unpaired().length : 0 };
       const filled = filledOf(screens);
       hidden.clear();
       // A deck being placed taken out of the config or turned off, or a screen it can go on become a deck itself.
@@ -1538,6 +1543,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
       const screensChanged = screenChangeFilter(() => Object.values(config()?.decks ?? {}).some((d) => d.virtual));
       const stop = watchScreensAndTouch((action, devpath) => {
         if (/\/card\d+$/.test(devpath) && !screensChanged()) return;
+        if (/\/event\d+$/.test(devpath)) free = null;
         onChange(`${action} ${devpath.split('/').pop()}`);
       });
       return () => {
@@ -1705,6 +1711,8 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
       const paired = Object.entries(config()?.decks ?? {}).map(([key, { virtual }]) => (virtual?.touch ? findScreen(screens, key, virtual.output) : null));
       return astray(screens.filter((s) => !paired.includes(s)).map((s) => s.connector), unpaired());
     },
+
+    freeTouchscreens: () => free?.count ?? 0,
 
     async pair(connector, signal, forPlaced) {
       await leaving;

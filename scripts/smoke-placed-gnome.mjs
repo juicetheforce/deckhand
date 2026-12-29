@@ -1275,10 +1275,15 @@ async function overlayPart() {
   const bars = () => gnome.ask(`({ bar: Main.layoutManager.panelBox.visible, full: Main.layoutManager.monitors.some((m) => m.inFullscreen) })`);
   const [barX, barY, ...barRoom] = await roomOf(0);
   if (gnome.ubuntu) check('the main screen has a top bar, and a dock at its left', barX > 0 && barY > 0, [barX, barY]);
-  /** How much of a screen is what it was with a colour laid over it: the share of its pixels further off than the rounding. */
-  const dimmedBy = (now, was, [color, alpha]) => {
+  /** How much of a screen is what it was with a colour laid over it: the share of its pixels further off than the rounding; and `where`, the box round those. */
+  const dimmedBy = (now, was, [color, alpha], where = [Infinity, Infinity, 0, 0]) => {
     let off = 0;
-    for (let i = 0; i < now.data.length; i += 4) for (let c = 0; c < 3; c++) if (Math.abs(now.data[i + c] - (was.data[i + c] * (255 - alpha)) / 255 - (color[c] * alpha) / 255) > 2) { off++; break; }
+    for (let i = 0; i < now.data.length; i += 4) for (let c = 0; c < 3; c++) if (Math.abs(now.data[i + c] - (was.data[i + c] * (255 - alpha)) / 255 - (color[c] * alpha) / 255) > 2) {
+      off++;
+      const [x, y] = [(i / 4) % now.width, Math.floor(i / 4 / now.width)];
+      where.splice(0, 4, Math.min(where[0], x), Math.min(where[1], y), Math.max(where[2], x), Math.max(where[3], y));
+      break;
+    }
     return off / (now.data.length / 4);
   };
 
@@ -1313,7 +1318,10 @@ async function overlayPart() {
   b.send(dimFrame(...DIM));
   for (const screen of [MAIN, OTHER]) {
     const dimmed = await shows(screen, (f) => dimmedBy(f, before[screen], DIM) < 0.002);
-    check(`all of ${screen === MAIN ? 'the main screen, its top bar and its dock too' : 'the other one'}, to its last row`, dimmed !== false && dimmedBy({ ...dimmed, data: dimmed.data.subarray(-dimmed.width * 4 * 5) }, { ...before[screen], data: before[screen].data.subarray(-dimmed.width * 4 * 5) }, DIM) === 0, dimmed || dimmedBy(await nowOn(screen), before[screen], DIM));
+    const lastOf = (f) => ({ ...f, data: f.data.subarray(-f.width * 4 * 5) });
+    const all = dimmed !== false && dimmedBy(lastOf(dimmed), lastOf(before[screen]), DIM) === 0;
+    const where = [Infinity, Infinity, 0, 0];
+    check(`all of ${screen === MAIN ? 'the main screen, its top bar and its dock too' : 'the other one'}, to its last row`, all, all ? '' : [dimmedBy(await nowOn(screen), before[screen], DIM, where), where]);
   }
 
   console.log('pictures on it');
@@ -1459,9 +1467,11 @@ async function overlayPart() {
     check('the other screen gone: it is as it was, and what it says is so', (await settled(c, 0)) && c.said('output-lost').length === 0, c.events.slice(-3));
     const said = c.said('ready').length;
     await gnome.layout([{ connector: OTHER, scale: 1.5 }]);
-    check('its own screen gone: it says so, and is on no other', (await until(() => c.said('output-lost').length === 1)) && dimmedBy(await nowOn(OTHER, { area: [600, 100, 1200, 500] }), before[OTHER].width ? await nowOn(OTHER, { area: [600, 100, 1200, 500] }) : null, [[0, 0, 0], 0]) === 0, c.events.slice(-3));
+    // Neither of its windows is, as GNOME has them.
+    const left = () => gnome.ask(`global.get_window_actors().filter((a) => a.visible && a.meta_window.title === 'Deckhand panel').map((a) => { const r = a.meta_window.get_frame_rect(); return [r.x, r.y, r.width, r.height]; })`);
+    check('its own screen gone: it says so, and is on no other', (await until(() => c.said('output-lost').length === 1)) && (await until(async () => (await left()).length === 0, 2000)), [c.events.slice(-3), await left()]);
     await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 1.5 }]);
-    check('…and is back with it', (await c.ready(said + 1)) !== undefined, c.events.slice(-3));
+    check('…and is back with it, both of them', (await c.ready(said + 1)) !== undefined && (await until(async () => (await left()).length === 2, 2000)), [c.events.slice(-3), await left()]);
     // Its screen can go under a finger, on either of its windows.
     for (const [where, y] of [['on it', 500], ['in its last row', 1079]]) {
       await settled(c, 0);
@@ -1710,6 +1720,8 @@ async function placingPart() {
 
     // A background that is repeated is as large on the overlay as on the deck, at a scaling GNOME draws at another too (133%).
     const TEXTURE = { texture: 'builtin:carbon-fibre' };
+    // Another graphics driver, a container's say, rounds one or two of them otherwise.
+    const ROUNDED = 20;
     /** How many of a box's pixels are not the same in two frames. */
     const unlike = (a, b, [x0, y0, x1, y1]) => {
       let n = 0;
@@ -1733,7 +1745,7 @@ async function placingPart() {
         // Its keys, and the padding round them as far as the handles.
         const around = Math.floor(4 * scale);
         const box = itself && itself.map((v, i) => (i < 2 ? v - around : v + around));
-        check('…and looks the same, its repeated background too', dimmed && itself && unlike(own, over, box) === 0, itself && unlike(own, over, box));
+        check('…and looks the same, its repeated background too', dimmed && itself && unlike(own, over, box) < ROUNDED, itself && unlike(own, over, box));
         run.abort.abort();
         await until(() => run.over !== null);
         await film.shows((f) => bright(f, 1300, 700) === before);
@@ -1764,7 +1776,7 @@ async function placingPart() {
       const box = [left + px(8), top + px(8), left + px(outside.width - 8), top + px(outside.height - 8)];
       const off = (await film.frames()).map((f) => unlike(f, put, box));
       await film.close();
-      return over !== false && off.length > 1 && off.every((n) => n === 0) ? 'unseen' : off;
+      return over !== false && off.length > 1 && off.every((n) => n < ROUNDED) ? 'unseen' : off;
     };
 
     console.log('…from there to the other, and a new grid there');

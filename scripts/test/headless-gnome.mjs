@@ -162,6 +162,8 @@ const SETTINGS = {
   },
   'org/gnome/desktop/session': { 'idle-delay': 'uint32 0' },
   'org/gnome/desktop/screensaver': { 'lock-enabled': 'false' },
+  // Nothing comes up over a screen by itself.
+  'org/gnome/desktop/notifications': { 'show-banners': 'false' },
 };
 
 const BUS = (socket) => `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">

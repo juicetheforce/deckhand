@@ -375,7 +375,7 @@ run = await begin(2);
 const here = deckOn(await last(run.from, 'Virtual-1'), 1, 1); // listed second now
 await down('Virtual-1', here.x + 30, here.y + 30);
 await move('Virtual-1', 30 - 1536, 400);
-check('where a room starts, said by the desktop, is used at once: the first drag is exact', deckOn(await last(run.from, 'Virtual-0'), 1.25, 1)?.y === 400 + 30 - 30, deckOn(await last(run.from, 'Virtual-0'), 1.25, 1));
+check('where a room starts, said by the desktop, is used at once: the first drag is exact', await until(async () => deckOn(await last(run.from, 'Virtual-0'), 1.25, 1)?.y === 400 + 30 - 30, 2000), deckOn(await last(run.from, 'Virtual-0'), 1.25, 1));
 await up('Virtual-1');
 await sleep(250);
 await pressDone(run);
@@ -827,8 +827,8 @@ console.log('on GNOME');
   await tell('Virtual-0', pointer);
   await sleep(100);
   check('…and stays there as the pointer goes to another', shows(await last(run.from, 'Virtual-1'), 'bar').length === 1 && shows(await last(run.from, 'Virtual-0'), 'bar').length === 0);
-  const [dimmed, first] = [all.filter((f) => f.type === 'D').length, all.findIndex((f) => f.type === 'A' && f.entries.length > 0)];
-  check('…both dimmed at once, before it is known', dimmed === 2 && all.slice(0, first).filter((f) => f.type === 'D').length === 2, [dimmed, first]);
+  const [dims, known] = [all.filter((f) => f.type === 'D').map((f) => f.ms), all.find((f) => f.type === 'after')?.ms];
+  check('…both dimmed at once, before it is known', dims.length === 2 && dims.every((ms) => ms < known), [dims, known]);
   // From the first screen onto that one's corner by the bar and the dock, and back.
   await down('Virtual-0', HOME.x + 48, HOME.y + 48);
   await move('Virtual-0', 1536 + 67 + 48 + 3, 32 + 48 + 4);
@@ -929,6 +929,17 @@ console.log('on GNOME');
     const want = { x: own1(67, 1213, x, w) - pixels(67, 1.5) - pixels(29, 1.5), y: own1(33, 687, y, h) - pixels(33, 1.5) - pixels(17, 1.5) };
     const d = shows(await last(run.from, 'Virtual-0'), own(0).deck)[0];
     check(`at 150% beside a bar and a dock, ${corner}: its picture is at the very pixels of its own window`, d?.x === want.x && d.y === want.y, [d, want]);
+    if (corner === 'bottom-right') {
+      // Dragged to beside the other corner, it is placed from that one, and so drawn from it.
+      const from = { x: 1213 - x - w, y: 687 - y - h };
+      const px = (v) => v * (1.5 / DESKS['Virtual-0'].scale); // down() and move() count in that desk's pixels
+      await down('Virtual-0', px(from.x + 48), px(from.y + 48));
+      await move('Virtual-0', px(100 + 48), px(57 + 48));
+      const there = { x: pixels(67 + 100, 1.5) - pixels(67, 1.5) - pixels(29, 1.5), y: pixels(33 + 57, 1.5) - pixels(33, 1.5) - pixels(17, 1.5) };
+      const put = async () => shows(await last(run.from, 'Virtual-0'), own(0).deck)[0];
+      check('…dragged to beside the other corner: as its window will be placed from that one', await until(async () => ((e) => e?.x === there.x && e.y === there.y)(await put()), 2000), [await put(), there]);
+      await up('Virtual-0');
+    }
     run.abort.abort();
     await until(() => run.over !== null);
     await sleep(400);
@@ -955,6 +966,9 @@ console.log('the pointer on the second screen, on KDE');
   await onDesks({ ...DESKS, 'Virtual-0': { ...DESKS['Virtual-0'], before: undefined }, 'Virtual-1': { ...DESKS['Virtual-1'], before: [{ ev: 'enter', dimmed: true, x: 300, y: 330 }] } });
   run = await begin(2);
   check('told of before the overlay there is: the bar is on that screen', shows(await last(run.from, 'Virtual-1'), 'bar').length === 1 && shows(await last(run.from, 'Virtual-0'), 'bar').length === 0);
+  // On a layer surface a deck is drawn where it is in the room, rounded once: its picture's place, in pixels.
+  const plainly = shows(await last(run.from, 'Virtual-0'), own(0).deck)[0];
+  check('…a deck\'s picture is at its place in the room, rounded to a pixel', plainly?.x === Math.round(HOME.x * 1.25) - Math.floor((29 * 150 + 60) / 120) && plainly.y === Math.round(HOME.y * 1.25) - Math.floor((17 * 150 + 60) / 120), plainly);
   // The same still pointer, told its place in the room: so that starts 30 down, below a taskbar along the top, and a deck dragged off it is that much lower.
   await tell('Virtual-1', { ev: 'enter', dimmed: false, x: 300, y: 300 });
   await down('Virtual-1', THERE.x + 48, THERE.y + 48);

@@ -291,7 +291,7 @@ function virtualDecksView(): VirtualDecksView {
   // A layout with a panel anywhere — the layout's, before pages had their own, or a page's — for a screen no longer a virtual deck.
   const kept = (layout: LayoutDef) => layout.panel !== undefined || Object.values(layout.pages).some((page) => page.panel !== undefined);
   const keptLayouts = Object.entries(activeLayouts).flatMap(([key, layout]) => (kept(layout) && !config?.decks?.[key]?.virtual ? [key] : []));
-  return { decks, textures: config?.textures ?? [], templates: config?.templates ?? [], keptLayouts, activeProfile: active ? { id: active.id, name: active.name ?? active.id } : null };
+  return { decks, textures: config?.textures ?? [], templates: config?.templates ?? [], keptLayouts, activeProfile: active ? { id: active.id, name: active.name ?? active.id } : null, freeTouchscreens: view.status?.freeTouchscreens ?? 0 };
 }
 
 /** How many pages a deck has, and keys with something on them, in every profile. */
@@ -1042,7 +1042,7 @@ function registerIpc(): void {
   });
   // --- Virtual decks (Settings › Decks) ---
   ipcMain.handle('virtualDecks', (event) => {
-    if (!fromSettingsWindow(event)) return { decks: [], textures: [], templates: [], keptLayouts: [], activeProfile: null };
+    if (!fromSettingsWindow(event)) return { decks: [], textures: [], templates: [], keptLayouts: [], activeProfile: null, freeTouchscreens: 0 };
     const view = virtualDecksView();
     sentVirtual = JSON.stringify(view);
     return view;
@@ -1106,7 +1106,7 @@ function registerIpc(): void {
     const { config, dirty, conflict, saveError } = store.state();
     const virtual = config.decks?.[key]?.virtual;
     if (!virtual?.place) return { ok: false, code: 'not_allowed', error: 'not allowed' };
-    if (dirty || conflict || saveError) return { ok: false, code: 'not_saved', error: 'Not set up: the deck is not saved yet.' };
+    if (dirty || conflict || saveError) return { ok: false, code: 'not_saved', error: 'Not set up: there are changes that are not saved yet.' };
     const savedAt = await fs.stat(CONFIG_PATH).then((st) => st.mtimeMs, () => Date.now());
     const output = daemon.view().status?.decks.find((d) => d.serial === key)?.output ?? virtual.output;
     const tapped = await tapOn(output, true);
@@ -1114,9 +1114,8 @@ function registerIpc(): void {
     access = null;
     if (!tapped.ok) return tapped.code === 'not_authorized' ? { ...tapped, error: 'Not set up: it needs your password.' } : tapped;
     try {
-      const { mapped, shared, says } = await mapScreenTouch(path, virtual.place.screen, output, tapped.result.touch, savedAt);
-      // One of two touchscreens of a model is a known limit, which the journal says.
-      return mapped || shared ? { ok: true } : { ok: false, code: 'not_mapped', error: `Not set up: ${says}.` };
+      const { mapped, says } = await mapScreenTouch(path, virtual.place.screen, output, tapped.result.touch, savedAt);
+      return mapped ? { ok: true } : { ok: false, code: 'not_mapped', error: `Not set up: ${says}.` };
     } catch (err) {
       return { ok: false, code: 'internal', error: `Not set up: ${(err as Error).message}` };
     }
@@ -1125,7 +1124,7 @@ function registerIpc(): void {
    * Something placed by hand, on the screens themselves: one at a time, and given up with Settings, or by Esc.
    * On KDE the screens have the keyboard meanwhile, and hear Esc. On GNOME nothing there can, and Settings, where it
    * was started, keeps it: so Esc is heard here too, before the page, whatever in it has the focus, and no other key gets
-   * to the page, which is behind the dimming.
+   * to the page, which is behind the dimming, or waits for what is done on another screen.
    */
   const byHand = async <T>(event: IpcMainInvokeEvent, run: (path: string, signal: AbortSignal) => Promise<T>): Promise<T | { ok: false; code: string; error: string }> => {
     if (!fromSettingsWindow(event) || !store) return { ok: false, code: 'not_allowed', error: 'not allowed' };

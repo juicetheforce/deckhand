@@ -240,7 +240,8 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
           <>
             <span className="vd-space" />
             <button className="vd-button" onClick={cancel} data-vd={step.tapping ? 'cancel-tap' : 'skip-touch'}>{step.tapping ? 'Cancel' : 'Skip'}</button>
-            {!step.tapping && <button className="vd-button vd-button-go" onClick={() => void setUpTouch(step)} data-vd="set-up-touch">Set up touch</button>}
+            {/* It stays, or a second click of a double one would be on Cancel, come into its place. */}
+            <button className="vd-button vd-button-go" disabled={step.tapping} onClick={() => void setUpTouch(step)} data-vd="set-up-touch">Set up touch</button>
           </>
         ) : (
           <>

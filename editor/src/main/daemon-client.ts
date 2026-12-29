@@ -440,7 +440,7 @@ export class DaemonClient {
     if (!status) return; // before the handshake finished; status will be fresh
     if (name === 'state') {
       const snapshot = data as StateSnapshot;
-      this.update({ status: { ...status, activeProfile: snapshot.activeProfile, decks: snapshot.decks, previewingSound: snapshot.previewingSound } });
+      this.update({ status: { ...status, activeProfile: snapshot.activeProfile, decks: snapshot.decks, previewingSound: snapshot.previewingSound, freeTouchscreens: snapshot.freeTouchscreens } });
       const connected = snapshot.decks.filter((d) => d.connected).map((d) => d.serial).sort().join(',');
       const known = (this.current.decks ?? []).map((d) => d.serial).sort().join(',');
       if (connected !== known || this.hasVirtualDeck()) void this.refreshDecks();
@@ -552,7 +552,7 @@ export function mapTouchscreen(socketPath: string, deck: string, output: string,
 }
 
 /** The same for the decks placed on a screen, by its key, once its touchscreen was tapped: until none of them is there. */
-export function mapScreenTouch(socketPath: string, screen: string, output: string, touch: { vendor: string; product: string }, savedAt: number): Promise<{ mapped: boolean; shared?: true; says: string }> {
+export function mapScreenTouch(socketPath: string, screen: string, output: string, touch: { vendor: string; product: string }, savedAt: number): Promise<{ mapped: boolean; says: string }> {
   return byHand(socketPath, 'virtual.mapTouch', { screen, output, touch: { vendor: touch.vendor, product: touch.product }, savedAt }, AbortSignal.timeout(15_000), 'Mapping the touchscreen');
 }
 

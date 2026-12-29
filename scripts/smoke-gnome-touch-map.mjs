@@ -164,6 +164,12 @@ try {
     const first = "['GRA', 'HD Display', '0x00000000', 'HDMI-1']";
     check('a second touchscreen of the same model: the first deck\'s screen stays written', db()[KEY] === first && !result.mapped, `${db()[KEY]} ${JSON.stringify(result)}`);
     check('…and the journal says GNOME sends both to one screen', said.some((l) => l.includes('one mapping per touchscreen model') && l.includes('deck-a')), said.join(' | '));
+    // The first one's screen away: its mapping can be nobody's, so another tapped now is that one.
+    mutter.monitors = [ACER, ['HDMI-2', 'GRA', 'HD Display 2', '0x00000000']];
+    result = await map.mapPairing('deck-c', 'HDMI-A-2', TOUCH, Date.now(), true);
+    check('the screen the mapping names not there: one tapped then is written', result.mapped && db()[KEY] === "['GRA', 'HD Display 2', '0x00000000']", `${db()[KEY]} ${JSON.stringify(result)}`);
+    await map.releasePairing('deck-c');
+    mutter.monitors = [PANEL, ['HDMI-2', 'GRA', 'HD Display', '0x00000000']];
     await map.releasePairing('deck-a');
     check('the first removed: the other deck\'s screen is written', db()[KEY] === "['GRA', 'HD Display', '0x00000000', 'HDMI-2']", db()[KEY]);
     await map.releasePairing('deck-b');
@@ -304,13 +310,19 @@ try {
       await mutter.sends({ '/dev/input/event7': 'eDP-1', '/dev/input/event8': 'eDP-1' });
       got = await asks(['eDP-1', ...BOTH], [ELAN, ILITEK]);
       check('a laptop: mutter sends it to the laptop\'s own screen, so a touch may miss the others', got === JSON.stringify(BOTH), got);
+      await mutter.sends({ '/dev/input/event7': 'eDP-1', '/dev/input/event8': 'DP-2' });
+      got = await asks(['eDP-1', ...BOTH], [ELAN, ILITEK]);
+      check('…or to another: never the laptop\'s own screen', got === JSON.stringify(['HDMI-A-1']), got);
+      await mutter.sends({ '/dev/input/event7': 'eDP-1', '/dev/input/event8': 'eDP-1' });
       got = await asks(['eDP-1', ...BOTH], [ELAN]);
       check('…its own touchscreen, not on USB: none, on the others either', got === '[]', got);
       got = await taps([ELAN, ILITEK]);
       check('…and that one is not what a tap is waited for on', got === '/dev/input/event8', got);
       mutter.monitors = [[...ACER, { off: true }], PANEL, ['DP-3', 'TST', 'Third', '1']];
+      await mutter.sends({ '/dev/input/event8': 'HDMI-1' });
       got = await asks([...BOTH, 'DP-3'], [ILITEK]);
-      check('a screen turned off in the desktop\'s settings: not that one', got === JSON.stringify(['HDMI-A-1', 'DP-3']), got);
+      check('a screen turned off in the desktop\'s settings: not that one', got === JSON.stringify(['DP-3']), got);
+      await mutter.sends({ '/dev/input/event8': 'eDP-1' });
       mutter.monitors = [CLOSED, PANEL];
       got = await asks(['eDP-1', 'HDMI-A-1'], [ILITEK]);
       check('a laptop closed, one screen on beside it: a touch cannot miss that', got === '[]', got);
@@ -319,6 +331,12 @@ try {
       check('…and two: either of them, not the one that is off', got === JSON.stringify(BOTH), got);
       got = await asks(['eDP-1', ...BOTH], [ELAN]);
       check('…its own touchscreen, under the lid: none', got === '[]' && (await taps([ELAN])) === '', got);
+      // Two of its own, and a touchscreen in each: mutter sends both to the first.
+      mutter.monitors = [LAPTOP, ['eDP-2', 'BOE', '0x0d7a', '0x00000000', { builtIn: true }], ACER];
+      await mutter.sends({ '/dev/input/event7': 'eDP-1', '/dev/input/event10': 'eDP-1' });
+      got = await asks(['eDP-1', 'eDP-2', 'DP-2'], [ELAN, { ...ELAN, product: '2a16', devnode: '/dev/input/event10' }]);
+      check('a laptop with two screens of its own: a touch may miss the second', got === JSON.stringify(['eDP-2', 'DP-2']), got);
+      await mutter.sends({ '/dev/input/event8': 'eDP-1' });
       mutter.monitors = [ACER, PANEL];
       got = await asks(BOTH, [ELAN]);
       check('one not on USB, and no screen of the computer\'s own: either', got === JSON.stringify(BOTH), got);

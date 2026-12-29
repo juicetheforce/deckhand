@@ -485,11 +485,8 @@ static const struct wl_output_listener output_listener = { .geometry = output_ge
 
 static void xdg_output_position(void *data, struct zxdg_output_v1 *x, int32_t at_x, int32_t at_y) {
   (void)x;
-  struct output *o = data;
-  /* A layer surface goes with its screen; a window through X11 is put where that is. */
-  if (on_x11 && o == target && (o->logical_x != at_x || o->logical_y != at_y)) output_resized = 1;
-  o->logical_x = at_x;
-  o->logical_y = at_y;
+  ((struct output *)data)->logical_x = at_x;
+  ((struct output *)data)->logical_y = at_y;
 }
 static void xdg_output_size(void *data, struct zxdg_output_v1 *x, int32_t w, int32_t h) {
   (void)x;

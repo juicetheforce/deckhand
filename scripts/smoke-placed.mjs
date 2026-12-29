@@ -1138,6 +1138,26 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
       const bad = spawnSync(HELPER, ['--output', 'Virtual-0', '--place', 'bottom-right,24,24,505'], { env: desk });
       check('a place that is not one is refused', bad.status === 2 && /bad place/.test(bad.stderr.toString()), bad.status);
     }
+    {
+      // What decks are placed on (src/drivers/placing.ts), by itself: it has the keyboard while it is up, and its pictures are where they are put, at the screen's own pixels.
+      const { arrangeFrame, dimFrame, quitFrame, spriteFrameParts } = await load('drivers/panel-frames.js');
+      const over = spawn(HELPER, ['--output', 'Virtual-0', '--overlay', '--keyboard', '--dump', SHOT], { env: desk, stdio: ['pipe', 'pipe', 'inherit'] });
+      const words = [];
+      over.stdout.on('data', (chunk) => words.push(...chunk.toString().split('\n').filter(Boolean)));
+      await until(() => words.some((w) => w.includes('"ready"')));
+      over.stdin.write(dimFrame([6, 8, 18], 140));
+      for (const part of spriteFrameParts(1, 40, 30, Buffer.alloc(40 * 30 * 4, Buffer.from([255, 0, 0, 255])))) over.stdin.write(part);
+      over.stdin.write(arrangeFrame([{ id: 1, x: 101, y: 53, w: 40, h: 30 }]));
+      await sleep(400);
+      for (const pressed of [true, false]) await pointer.key(1, pressed);
+      check('the overlay decks are placed on hears Esc', await until(() => words.some((w) => w.includes('"esc"')), 3000), words);
+      over.stdin.write(quitFrame());
+      await new Promise((resolve) => (over.exitCode !== null ? resolve() : over.once('exit', resolve)));
+      const ppm = await fs.readFile(SHOT);
+      const [head, width] = ppm.subarray(0, 40).toString('latin1').match(/^P6\n(\d+) \d+\n\d+\n/);
+      const red = (x, y) => ppm.subarray(head.length + (y * width + x) * 3).subarray(0, 3).equals(Buffer.from([255, 0, 0]));
+      check('…with a picture just where it is put', red(101, 53) && red(140, 82) && !red(100, 53) && !red(101, 52) && !red(141, 82) && !red(140, 83), [red(101, 53), red(140, 82), red(100, 53), red(101, 52), red(141, 82), red(140, 83)]);
+    }
     config = validateConfig(configOf({}, {}));
     const red = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`k${i + 1}`, { background: '#ff0000' }]));
     const green = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`k${i + 1}`, { background: '#00ff00' }]));
