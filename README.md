@@ -130,13 +130,13 @@ touch panel.
 - **Set it up in the editor**, in **Settings › Decks › Add a virtual
   deck…**: choose A touchscreen and its screen, tap it so Deckhand knows which touchscreen is
   its own, and choose a grid size for its pages: Small, Medium, Large, or your
-  own rows and columns. Pairing asks for your password once, to give Deckhand access to
+  own rows and columns. Pairing asks for your password once, and leaves Deckhand access to
   that one touchscreen and no other ([why](SECURITY.md#device-access)). Edit its keys like any deck's. Nothing is ever edited on the
   touchscreen itself, so a stray touch can't change anything.
 - **Its touches go only to Deckhand.** Deckhand reads the touchscreen
   directly, so a touch on the panel never moves the pointer or clicks a
-  window, and on KDE Plasma the panel never takes keyboard focus from the
-  window you're typing in.
+  window, and on KDE Plasma and GNOME the panel never takes keyboard focus from
+  the window you're typing in.
 - **Touches do nothing while your screen is locked**, or while another
   user's session is the active one. Anything held is let go when the lock
   comes on. If Deckhand can't tell whether the session is locked, it ignores
@@ -196,7 +196,8 @@ touch panel.
   off until you turn it on, restarts included, and turning it on asks for
   no password. While it's off, your desktop decides where the touchscreen's
   touches go: on KDE Plasma, set **System Settings › Touchscreen › Target
-  display** to that screen, or they may land on another.
+  display** to that screen, or they may land on another. GNOME has no such
+  page, so there Deckhand sets it when you pair the touchscreen.
 
 A touch monitor is a real monitor, so it uses one of the few displays your
 graphics card can drive at once, and as a deck it is covered whole.
@@ -448,10 +449,10 @@ And what it doesn't do well yet:
 - **Virtual decks need Wayland**, and have been tried on KDE Plasma and on
   Ubuntu's GNOME. On GNOME they are shown through Xwayland, which it brings.
   Without that, a touchscreen deck is a fullscreen window, which takes the
-  keyboard each time it appears and shows in the window list, and a deck
-  placed on a screen isn't shown. An X11 desktop isn't supported.
-- **A touch on a virtual deck whose screen has gone to sleep** presses the
-  key under it.
+  keyboard each time it appears and shows in the window list, and no deck can
+  be placed on a screen. An X11 desktop isn't supported.
+- **A touch on a virtual deck just after its screen wakes**, before you can see
+  the keys, presses the key under it.
 - **A rotated touchscreen** hasn't been tried.
 - **Twitch keys act on your own channel only**, not one you moderate.
 - **Discord keys need the official Discord app.** Vesktop and other

@@ -71,7 +71,7 @@ It installs for your user only:
 | The `deckhand`, `deckhand-editor` and `deckhand-uninstall` commands | `~/.local/bin/` |
 | The editor's desktop entry and icon | `~/.local/share/applications/`, `~/.local/share/icons/` |
 | A udev rule giving your user the decks and `/dev/uinput` | `/etc/udev/rules.d/60-deckhand.rules` |
-| The touchscreen pairing helper, root-owned, used only when you pair a touchscreen | `/usr/local/libexec/deckhand-touch-access` |
+| The touchscreen pairing helper, root-owned, used only to pair a touchscreen, to take that away, and for the one tap a deck placed on a touchscreen may need on GNOME | `/usr/local/libexec/deckhand-touch-access` |
 
 **`sudo` is asked for only to write the udev rule and the pairing helper**, and
 only when either is missing or has changed — and, on distributions that restrict unprivileged user
@@ -94,7 +94,8 @@ The installer checks all of these.
   Wayland desktop has; and polkit's `pkexec` and `setfacl` (the `acl`
   package), with which pairing a touchscreen asks for your password and
   gives Deckhand access to it. Without them the installer warns, and Stream
-  Decks still work.
+  Decks still work. On GNOME they are shown through Xwayland and X11's
+  libraries (libX11, libXext, libXrandr and libXi), which GNOME itself needs.
 - `pactl`, for the audio keys. That is **pulseaudio-utils** on Fedora, Debian
   and Ubuntu — a machine running PipeWire may still not have the command.
 - A desktop session with a systemd user manager and a session D-Bus.
@@ -175,7 +176,7 @@ entry and Deckhand's udev rule. The rule always goes, because it gives every
 program you run access to `/dev/uinput`; with it go every paired
 touchscreen's rule and the pairing helper in `/usr/local/libexec`, and the
 editor's AppArmor profile where one was added. On GNOME it puts back each
-touchscreen mapping that pairing set, as it was before. It also removes
+touchscreen mapping that Deckhand set, as it was before. It also removes
 `~/.local/state/deckhand/`, backups included — that is the app's state, not
 your config. A developer install is removed the same way; the checkout is
 yours to delete.
@@ -225,19 +226,21 @@ move it (the two swap), or onto another deck to copy it there, replacing
 whatever that key held. A copied Go to page key whose page isn't on the other
 deck keeps its icon and label and loses the link, and the editor says so.
 
-**Virtual decks.** **Settings › Decks › Add a virtual deck…** makes a deck of
-**a touchscreen**, which it fills, or puts one on **any screen**, as a panel you
-place and press with the mouse (below, "A deck on any screen"). Screens go by the
-monitor's name, with the connector after it when two are alike; one that is a
-touchscreen deck already is in use. Cancel or Esc, at any step, adds nothing.
+**Virtual decks.** **Settings › Decks › Add a virtual deck…** makes a deck of **a
+touchscreen**, which it fills, or puts one on **any screen**, as a panel you place, and
+press with the mouse or, on a touchscreen, a finger (below, "A deck on any screen"). Screens
+go by the monitor's name, with the connector after it when two are alike; one that is a
+touchscreen deck already is in use. Cancel or Esc, at any step until the deck is made, adds
+nothing.
 
 **A touchscreen.** Choose the screen, enter your password when asked, tap the
 screen when it shows "Tap this screen" (within 30 seconds; with no touch it says
 so, and you can choose another screen), and choose a grid size. **Only a touchscreen
-you pair is readable by Deckhand, or by any program you run**, and only from
-the moment you pair it ([SECURITY.md](SECURITY.md#device-access)): the
-password lets a small root helper grant access to that touchscreen alone,
-and to your user alone — not to whoever else logs in on the computer. Small, Medium and Large aim at keys
+you pair stays readable by Deckhand, or by any program you run**
+([SECURITY.md](SECURITY.md#device-access)): the password lets a small root helper
+give access to every connected touchscreen until you tap, so that Deckhand can see
+which one it is, and from then on to that one alone, and to your user alone — not to
+whoever else logs in on the computer. Small, Medium and Large aim at keys
 about 23, 30 and 45 mm apart, from the screen's own reported size, or from
 its pixels when that size is implausible; **Grid Size** sets the rows and
 columns, up to 12 × 24. **Every page
@@ -259,7 +262,8 @@ its first page's background: black, a built-in texture or one you have added. Th
 are two ways to size it:
 
 - **Draw on screen.** The screen you chose dims: drag out a rectangle. Its edges go
-  to the screen's and the taskbar's when they come near. Then move it, pull its
+  to the screen's and the taskbar's when they come near, or, on GNOME, to the top bar's
+  and the dock's. Then move it, pull its
   handles, and click **Place**. Its first page can be Small, Medium, Large or your
   own rows and columns, worked out for that rectangle (two sizes that come to the
   same grid are offered once), **Blank**, or a template. Blank closes Settings and
@@ -270,11 +274,26 @@ are two ways to size it:
   anywhere, on any screen; its handles change the size of its keys, not how many
   there are. **Place**, beside it, finishes.
 
-**Cancel** beside the deck, or Esc, adds nothing. **By finger, on a touchscreen**, you
+**Cancel** beside the deck, or Esc, adds nothing. On GNOME it is Settings that hears Esc:
+it has the keyboard as you start, so if you go to another window meanwhile, go back to it
+first. **By finger, on a touchscreen**, you
 can draw, move, resize, Place and Cancel there; taking a grid to another screen needs
 the mouse. Decks you already have are left alone meanwhile. The deck goes into the
 profile in use, on top of any it overlaps, and the editor shows it. Where the desktop
 can't place one, it says "Not on this desktop".
+
+**On GNOME, a touchscreen may need one tap.** GNOME sends a touchscreen's touches to the
+screen it takes it for, which may be another, and a deck placed on the right one is then not
+touched. So when a touchscreen is connected whose screen nobody has said, and you put a deck
+on a screen its touches don't go to, Deckhand asks, once the deck is made, whether that
+screen is a touchscreen. If it is, **Set up touch** asks for your password, shows "Tap this
+screen" on it for up to 30 seconds, and has GNOME send that touchscreen's touches there from
+then on. If not, **Skip**. The deck is there either way, and the button is on its row in
+Settings › Decks for as long as such a touchscreen is connected; until the tap, place decks
+there with the mouse. It isn't asked about a laptop's own screen or touchscreen, or with only one
+screen on. Nothing is paired: until you tap, Deckhand can read every touchscreen, and after,
+only those paired as decks. When no deck is placed on that screen any more, GNOME's setting
+goes back to what it was.
 
 **Its frame.** A deck placed on a screen is drawn in the editor as it is there, at its
 own size, with the space round its keys. **Frame**, the second icon in its top bar, opens
@@ -498,7 +517,8 @@ one every five minutes. The editor's **Settings › Backups** exports the whole
 configuration, icons included, and imports it on another machine. Every
 layout comes across; a virtual deck's pairing with its touchscreen belongs to
 the computer it was made on, so there the deck shows, says it needs pairing on
-this computer, and **Tap again** in Settings › Decks pairs it.
+this computer, and **Tap again** in Settings › Decks pairs it. What GNOME was told of a
+touchscreen isn't in the export either: **Set up touch** is offered there if it is needed.
 
 **Replacing a deck.** Layouts are keyed by the deck's serial number, so a new
 deck — even the same model — starts blank, and the old deck's layouts stay in
@@ -745,7 +765,7 @@ and `builtin:brushed-dark`. Your own, offered on every page, are the top-level
 `"textures"`, a list of paths; a page may name one that isn't on it. A texture,
 and an image as `tile`, starts at the deck's top left corner and is drawn pixel
 for pixel — except on a deck that fills a touchscreen whose scaling isn't a whole
-number (125%, say), where the desktop resizes the whole deck.
+number (125%, say), where the desktop resizes the whole deck (on GNOME not at 125% or 150%).
 
 With none — black, opaque — the screen is drawn as it always was. A texture or an image
 beyond the limits (PNG, JPEG, WebP, GIF or SVG, 10 MB, 4096 px on its longer
@@ -760,31 +780,32 @@ the deck's default (else, before `v0.8.1`'s defaults, the first profile's).
 The daemon reads them that way without writing anything; the editor moves
 each panel onto its pages, and saves, when it opens the file.
 
-**A virtual deck can be placed on any screen**, as a panel with a frame of
-its own, pressed with the mouse, or with a finger on a touchscreen. **Reposition…**
-in **Settings › Decks**, beside Add a virtual deck…, moves and
-resizes them by hand, every one that is turned on at once: every screen dims,
-and each deck can be dragged to any place on any of them and resized by
-its handles. A deck's edges go to the screen's and the taskbar's when they come
-near, and never past them. A page that is a fixed grid keeps its rows and columns,
-and its keys grow or shrink, from 32 to 160; with a custom page showing it
-takes any size, and its controls are scaled to fit. **Done** keeps them all, **Esc**
-puts them all back. A deck whose screen is not connected comes up on a laptop's own
-screen, or else the one the pointer is on: moved, it stays where you put it; left
-alone, it is still its own screen's. **A finger works too**, on the touchscreen it
-is on: it moves and resizes a deck there, and Done is at the top of any screen you
-touch. Taking a deck to another screen needs the mouse, and cancelling needs the Esc key.
+**A virtual deck can be placed on any screen**, as a panel with a frame of its own, pressed
+with the mouse, or with a finger on a touchscreen. **Reposition…** in **Settings › Decks**,
+beside Add a virtual deck…, moves and resizes them by hand, every one that is turned on at
+once: every screen dims, and each deck can be dragged to any place on any of them and
+resized by its handles. A deck's edges go to the screen's and the taskbar's when they come
+near (on GNOME, the top bar's and the dock's), and never past them. A page that is a fixed
+grid keeps its rows and columns, and its keys grow or shrink, from 32 to 160; with a custom
+page showing it takes any size, and its controls are scaled to fit. **Done** keeps them all,
+**Esc** puts them all back (on GNOME, while Settings has the keyboard, as it has when you
+start). A deck whose screen is not connected comes up on a laptop's own screen, or else the
+one the pointer is on: moved, it stays where you put it; left alone, it is still its own
+screen's. **A finger works too**, on the touchscreen it is on: it moves and resizes a deck
+there, and Done is at the top of any screen you touch. Taking a deck to another screen needs
+the mouse, and cancelling needs the Esc key.
 
-**A touchscreen is a screen like any other for these decks.** You tap one through
-the desktop, as you tap any program: Deckhand neither pairs nor takes over that
-touchscreen, and a touch anywhere else on it goes to whatever is there. **Your
-desktop has to know which screen the touchscreen belongs to**, or the touches land
-on another one, whatever the program: on KDE Plasma, **System Settings ›
-Touchscreen › Target display**. GNOME has no such page; there, a touchscreen
-you pair (below) is set for you. A touchscreen you added as a deck of its own
-(Add a virtual deck…) is another thing: that deck fills the screen and takes every
-touch on it. While it is on, the screen is **in use**: decks placed there are not
-shown, and none can be put there. Turn it off and they are back.
+**A touchscreen is a screen like any other for these decks.** You tap one through the
+desktop, as you tap any program: Deckhand neither pairs nor takes over that touchscreen, and
+a touch anywhere else on it goes to whatever is there. **Your desktop has to know which
+screen the touchscreen belongs to**, or the touches land on another one, whatever the
+program: on KDE Plasma, **System Settings › Touchscreen › Target display**. GNOME has no
+such page. It takes a touchscreen to be the screen its name or its size fits, and can be
+wrong; Deckhand sets it right, with **Set up touch** (above) for the decks placed on it, and
+by itself for a touchscreen you pair (below). A touchscreen you added as a deck of its own
+(Add a virtual deck…) is another thing: that deck fills the screen and takes every touch on
+it. While it is on, the screen is **in use**: decks placed there are not shown, and none can
+be put there. Turn it off and they are back.
 
 In `config.json`, a placed deck's key under `decks` is one of its own,
 never a screen's, so a screen can hold several, and it has no touchscreen:
@@ -835,7 +856,8 @@ elsewhere it is not shown, and the log says so once. Adding one in the editor
 writes all of this for you.
 
 **On GNOME** virtual decks, these and the ones that fill a touchscreen, are shown
-through Xwayland, which GNOME starts by itself. What is different there:
+through Xwayland, which GNOME starts by itself, and so are the dimmed screens they are
+placed on. What is different there:
 
 - **Sharpness at a fractional scaling.** GNOME makes such a window smaller to fit the
   screen's scaling. Deckhand allows for that, so at 100% and 200% every pixel is
@@ -847,12 +869,16 @@ through Xwayland, which GNOME starts by itself. What is different there:
   touchscreen deck reads its own touchscreen and has no such limit. More than one
   finger on a placed deck needs `libXi` (`libxi6` on Ubuntu), which every GNOME
   desktop has; without it one works.
-- **A game that holds the mouse.** Many games there run through X11. While one holds
-  the mouse, as for looking around, it is given the finger on a placed deck too: the
-  finger clicks in the game, and the deck does nothing. A touchscreen paired as a
-  deck of its own works all the same, and so does a Stream Deck.
+- **A game that holds the mouse.** Many games there run through X11. While one holds the
+  mouse, as for looking around, it is given the finger on a placed deck too: the finger
+  clicks in the game, and the deck does nothing. Nor can a deck be placed then. A
+  touchscreen paired as a deck of its own works all the same, and so does a Stream Deck.
 - **GNOME's own screens.** A deck is not shown in the Activities overview or on the lock
-  screen, and is back after. It is on every workspace.
+  screen, and is back after. It is on every workspace. Opening the overview while you place
+  decks hides the dimmed screens in the same way, and you go on after it; locking the
+  screen puts every deck back, as on any desktop.
+- **The top bar and the dock stay in sight while you place a deck**, dimmed like the rest,
+  since they are what its edges go to.
 
 **`icon`** is left out for the action's built-in icon (a key with no action
 stays blank), `null` for no icon, a path to an image file, or
@@ -1478,12 +1504,15 @@ answered with the code `busy`.
 
 | cmd | args | does |
 | --- | --- | --- |
-| `status` | | active profile, every deck, the config's last reload, backups; a virtual deck's `touch`: `ready` (its screen may still be off), or why not (`not-paired`, `missing`, `opening`, `failed`, `locked`, `inactive`, `unknown`), and the connector it is shown on (`output`); `off: true` on a virtual deck turned off, `inUse: true` on a placed one whose screen another virtual deck fills; `nameLook` on a placed one whose name is shown, light or dark letters (`tone`) and whether they have an edge; `previewingSound`, the clip `sound.preview` is playing |
+| `status` | | active profile, every deck, the config's last reload, backups; a virtual deck's `touch`: `ready` (its screen may still be off), or why not (`not-paired`, `missing`, `opening`, `failed`, `locked`, `inactive`, `unknown`; one placed on a screen is touched through the desktop, and this does not say where that sends a touchscreen's touches), and the connector it is shown on (`output`); `off: true` on a virtual deck turned off, `inUse: true` on a placed one whose screen another virtual deck fills; `nameLook` on a placed one whose name is shown, light or dark letters (`tone`) and whether they have an edge; `previewingSound`, the clip `sound.preview` is playing |
 | `decks` | | connected decks: serial, model, geometry (each key's ID, place and size: grid cells on a Stream Deck, pixels of the canvas on a virtual deck), unsupported controls |
 | `screens` | | connected screens, each with its key, EDID details, native resolution, whether it is built in (`eDP`, `LVDS`, `DSI`) and the virtual deck on it if any; the touchscreens; and `canPlace`, whether this desktop can place a deck on a screen (null when it could not be asked) |
-| `virtual.place` | | Reposition…: lets the person put the placed decks that are on somewhere, on the screens themselves. Replies when Done is clicked, with `decks`: for each one moved or resized, in the order they were put down, its key (`deck`), its `output` and `place` as the config keeps them, and `onTop: true` when it now lies over a deck listed after it. The caller saves them, and the decks stay there for 10 seconds without. One left alone is not named. `cancelled` on Esc, a lock or a change of screens, and, with no reply to give, when the connection closes: they all go back. `not_found` when none is on, `busy` while they are being placed or a screen is paired, `unplaceable` where the desktop cannot |
-| `virtual.placeNew` | `output` (a connector), `name`, optional `grid` (`columns` 1–24, `rows` 1–12, `key` 32–160), optional `texture` (as a page's background has it), optional `showName` (true: with its name on it) | Add a virtual deck…: lets the person put a deck that does not exist yet on that screen, drawn out, or as a grid, to be put on any. Replies when Place is clicked with its `output` and `place`, as the config is to have them, and its page's area in millimetres (`widthMm`, `heightMm`). Makes nothing: the caller does; a grid's picture stays up to 2 seconds for it. `cancelled` on Esc, Cancel, a lock, a change of screens or when the connection closes; `not_found` for a screen not there or in use; `busy` and `unplaceable` as `virtual.place` |
-| `virtual.pair` | `output` (a connector) | shows "Tap this screen" on that screen and waits up to 30 s for a tap — the touchscreens must already be readable, which the editor arranges; replies with the screen's key, the touchscreen tapped and the screen's size. Writes nothing. Cancelled if this connection closes |
+| `virtual.place` | | Reposition…: lets the person put the placed decks that are on somewhere, on the screens themselves. Replies when Done is clicked, with `decks`: for each one moved or resized, in the order they were put down, its key (`deck`), its `output` and `place` as the config keeps them, and `onTop: true` when it now lies over a deck listed after it. The caller saves them, and the decks stay there for 10 seconds without. One left alone is not named. `cancelled` on Esc, a lock or a change of screens or of the room a panel leaves on one, and, with no reply to give, when the connection closes: they all go back. On GNOME the screens can't have the keyboard, so there the caller takes Esc in its own window and closes the connection. `not_found` when none is on, `busy` while they are being placed or a screen is paired, `unplaceable` where the desktop cannot |
+| `virtual.placeNew` | `output` (a connector), `name`, optional `grid` (`columns` 1–24, `rows` 1–12, `key` 32–160), optional `texture` (as a page's background has it), optional `showName` (true: with its name on it) | Add a virtual deck…: lets the person put a deck that does not exist yet on that screen, drawn out, or as a grid, to be put on any. Replies when Place is clicked with its `output` and `place`, as the config is to have them, and its page's area in millimetres (`widthMm`, `heightMm`). Makes nothing: the caller does; a grid's picture stays up to 2 seconds for it. `cancelled` on Cancel, and as `virtual.place`, Esc on GNOME included; `not_found` for a screen not there or in use; `busy` and `unplaceable` as `virtual.place` |
+| `virtual.pair` | `output` (a connector), optional `forPlaced` (true: only to learn which touchscreen the screen has, for the decks placed on it, on GNOME) | shows "Tap this screen" on that screen and waits up to 30 s for a tap — the touchscreens must already be readable, which the editor arranges. With `forPlaced` the screen says so, the decks there stay, and only the touchscreens `virtual.touchAstray` is about are read, and held from the desktop meanwhile; `not_found` when there is none. Replies with the screen's key, the touchscreen tapped and the screen's size. Writes nothing. Cancelled if this connection closes |
+| `virtual.touchAstray` | | on GNOME, `screens`: the connectors of the screens touches may miss, because a touchscreen is connected whose screen nobody has said and whose touches GNOME sends elsewhere; empty when there is none, and on any other desktop |
+| `virtual.mapTouch` | `deck` (its key under `decks`), or `screen` (a screen's key) for the decks placed on it; `output` (a connector); `touch`, with `vendor` and `product`; optional `savedAt` (when `config.json` was written with it, in milliseconds) | on GNOME, sends that touchscreen's touches to that screen while the deck is off, or, with `screen`, for as long as the config has a deck placed there. Replies `mapped`, `says` (what was done, in a few words), and `shared: true` when another touchscreen of that model is connected and GNOME's one setting for them has another screen. Writes nothing on any other desktop |
+| `virtual.unmapTouch` | `deck` | puts back what that touchscreen's setting was before; nothing where nothing was written |
 | `sound.preview` | `file`, optional `node`, `label`, `volume`; or `stop: true` | plays a clip once, as a Play sound key with those settings would — the editor's ▶ — replacing any clip it was playing; replies when it has started. `status` and the `state` event carry `previewingSound` while it plays |
 | `virtual.power` | `deck` (its key under `decks`), optional `on` (true or false; absent: the other way) | turns a virtual deck on or off, as its key does; replies `{ deck, on }`. `not_found` for one that is not a virtual deck. With `on: false` and no `deck`, every one that is on; replies `{ decks }`, those it turned off |
 | `repaint` | `serial` (optional) | redraws one deck, or all |
@@ -1514,7 +1543,7 @@ snapshot is sent on subscribing: subscribe first, then ask for `status`, and
 no change can fall between the two.
 
 Error codes: `bad_json`, `bad_request`, `unknown_command`, `not_found`,
-`deck_not_connected`, `busy`, `action_failed`, `render_failed`,
+`deck_not_connected`, `busy`, `action_failed`, `cancelled`, `unplaceable`, `render_failed`,
 `line_too_long`, `too_many_connections`, `internal`. A line may be at most
 64 KiB, and at most 16 clients may be connected at once. Nothing in the daemon
 waits on a client: one that stops reading is disconnected.
@@ -1582,13 +1611,16 @@ touchscreen's rule afresh. The install line reports, per touchscreen,
 whether it is readable; only paired ones should be. `unknown`: Deckhand can't read whether the
 session is locked from logind, so it ignores touches. `ready`, with `a touch while its
 screen is off: ignored` in the journal: the deck's screen is off, or, if you can see it
-lit, its graphics driver is telling the kernel that it is.
+lit, its graphics driver is telling the kernel that it is. A deck placed on a touchscreen
+is touched through the desktop, which `ready` says nothing of: see **Touches land on the
+wrong screen**.
 
 **A deck placed on a screen does not appear.** `deckhand status` says whether
 its screen is connected. On a desktop with neither layer-shell nor X11 it
 cannot be placed, and the log has `this desktop cannot place a deck on a
 screen`. On GNOME, `X11 has no window manager, or no screen named …` means
-Xwayland did not answer in time: turn the deck off and on, or restart Deckhand.
+Xwayland did not answer in time: turn the deck off and on, or restart Deckhand. After
+`placing on …` it is a screen that could not be dimmed: start again.
 
 **A virtual deck shows nothing.** `deckhand status` says `turned off` if a
 Virtual deck on/off key (or Settings, the tray, a right-click on the deck, or `deckhand virtual off`) turned it
@@ -1596,18 +1628,21 @@ off — which lasts across restarts: turn it on again. `deckhand decks` lists it
 screen is connected. The journal says whether its display helper started;
 virtual decks need a Wayland session.
 
-**Touches land on the wrong screen** — on a touchscreen whose own deck is off,
-or on a deck placed there. They belong to the desktop then, which sends them
-where its own setting says: on KDE Plasma, **System Settings › Touchscreen ›
-Target display**. Unset, they may land on another screen. **On GNOME**, which
-has no page for it, pairing a touchscreen (Add a virtual deck…, or Tap again)
-sets it to that deck's screen, and removing the deck, or uninstalling, puts back
-what was there before; the log says what it wrote (`[touch-map]`). GNOME keeps
-one such setting for every touchscreen of a model, so two identical
-touchscreens go to the same screen while their decks are off, whatever is set;
-the log says so when the second is paired. It is the `output` key under
-`/org/gnome/desktop/peripherals/touchscreens/<vendor>:<product>/`
-(`dconf read` it), as GNOME's own `[vendor, product, serial]` for the screen.
+**Touches land on the wrong screen** — on a touchscreen whose own deck is off, or on a deck
+placed there. They belong to the desktop then, which sends them where its own setting says:
+on KDE Plasma, **System Settings › Touchscreen › Target display**. Unset, they may land on
+another screen. **On GNOME**, which has no page for it, pairing a touchscreen (Add a virtual
+deck…, or Tap again) sets it to that deck's screen, and for a deck placed on one **Set up
+touch** does, as it is added or on its row in Settings › Decks: the button is there while a
+touchscreen is connected whose screen nobody has said and whose touches go elsewhere. If the
+wrong screen was tapped, remove the decks placed on it or move them off, and tap again.
+Removing the deck (of those placed on a screen, the last), or uninstalling, puts back what
+was there before; the log says what it wrote (`[touch-map]`). GNOME keeps one such setting
+for every touchscreen of a model, so the touches of two identical touchscreens go to the
+same screen, whatever is set, except on one whose own deck is on; the log says so when the
+second is set. It is the `output` key under
+`/org/gnome/desktop/peripherals/touchscreens/<vendor>:<product>/` (`dconf read` it), as
+GNOME's own `[vendor, product, serial]` for the screen.
 
 **A deck covers the whole screen, and everything else with it.** Right-click it, then
 **Turn off**. From a terminal, `deckhand virtual off`.
@@ -1652,81 +1687,80 @@ same state directory, and so the same single-instance lock.
 
 ### Testing
 
-Everything runs offline, and should be preferred over guessing. `npm run
-smoke` at the root drives fake decks; `scripts/smoke-socket.mjs` (part of it)
-drives the control socket over a real socket, with
-`scripts/test/fake-input-helper.mjs` (the helper's protocol and timing, no
-uinput) and `scripts/test/fake-pactl.mjs` on `PATH` (with `FAKE_PACTL_STATE` it
-remembers presses, mutes, volumes and absent devices, and its `subscribe`
-announces a change whenever that file changes, as the desktop's own volume
-control would). `scripts/test/fake-mpris-player.mjs`
-puts a fake player on a private bus (`scripts/smoke-mpris.mjs` re-runs itself
-under `dbus-run-session`). `scripts/test/fake-gio.mjs`,
-`fake-gsettings.mjs` and `fake-systemd-run.mjs` stand in for the programs an
-app key uses (`scripts/smoke-apps.mjs`). `scripts/test/no-decks.mjs` and
-`scripts/test/fake-decks.mjs` give a child process no decks, or decks a test
-can plug and unplug while the daemon runs. For virtual decks,
-`scripts/test/fake-panel.mjs` stands in for the display helper
-(`DECKHAND_PANEL_BIN`), `fake-sysfs.mjs` builds a scratch `/sys/class/drm`,
-`/sys/class/input` and udev database of screens and touchscreens (a connector
-gives no power state until a test gives it one, with `power()`), and
-`fake-logind.mjs` puts a session that can be locked on a private bus
-standing in for the system bus, and `fake-mutter.mjs` GNOME's `DisplayConfig`
-on one standing in for the session bus, naming screens as mutter does;
-`fake-dconf.mjs` stands in for `dconf` (`DECKHAND_DCONF`) on a scratch file,
-logging every call, so "nothing written" is "dconf never run"
-(`scripts/smoke-gnome-touch-map.mjs`, the touchscreen mapping on GNOME).
-`scripts/test/gnome-touch-map-dconf.test.sh` runs the same with the real
-`dconf` and GSettings on a scratch database, and skips where they are not
-installed. `scripts/test/panel-output-names.test.sh` builds the helper's
-output lookup alone and holds its table to the daemon's. The fake panel logs a follow frame (`M`) by
-its contact, and a test says the moves itself, as it says the touches; with
-`FAKE_PANEL_RGBA_MAX` it logs larger images whole. The fake panel logs a background frame by its
-colour, opacity, size and a few pixels, and with `FAKE_PANEL_SURFACE_FILE`
-reports the surface that file names when it says it is ready (an X11
-window, as on GNOME), and with `FAKE_PANEL_PIXELS_FILE` the screen's own pixels
-beside its size. Started with `--place`, it reports the picture's size
-for that place, at the scaling `FAKE_PANEL_SCALE_FILE` names, and logs holds
-(`H`) and moves (`P`, `W`). Started with `--overlay`, it stands for a screen's
-placing overlay: `FAKE_PANEL_DESKS` says where each screen is, its frames are
-logged with `of`, the screen, and it listens on a socket of its own. `scripts/test/fake-sound-player.sh`
-stands in for `pw-play` and `paplay` (`scripts/smoke-sounds.mjs`): it plays
-nothing, for as many milliseconds as the file's text says, and exits on
-SIGTERM as each real one does. `scripts/smoke-panel.mjs` runs the real
-helper, `panel/deckhand-panel`, under a headless KWin (`kwin_wayland
---virtual`) on a sealed bus, feeds it recorded touches, and compares what it
-drew pixel by pixel; without `kwin_wayland` or a built helper it says
-"skipped" and passes, so read its output. `scripts/smoke-placed.mjs` is a virtual deck placed on a screen: the
-driver and session against the stand-in helper, then against the real one under
-a headless KWin at 125%, pressed with a mouse and a finger that exist only
-there (`scripts/test/fake-pointer.mjs`, KWin's fake-input protocol, which KWin
-allows with `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`); `scripts/test/fake-taskbar.mjs`
-puts a taskbar there. **`scripts/smoke-placed-gnome.mjs` is the same on a real GNOME**, for
-a placed deck and one that fills its screen: the helper alone, then the driver and
-session, at 100%, 125% and 150%, judged by what the screens show, frame by frame.
+Everything runs offline, and should be preferred over guessing. `npm run smoke` at the root
+drives fake decks; `scripts/smoke-socket.mjs` (part of it) drives the control socket over a
+real socket, with `scripts/test/fake-input-helper.mjs` (the helper's protocol and timing, no
+uinput) and `scripts/test/fake-pactl.mjs` on `PATH` (with `FAKE_PACTL_STATE` it remembers
+presses, mutes, volumes and absent devices, and its `subscribe` announces a change whenever
+that file changes, as the desktop's own volume control would).
+`scripts/test/fake-mpris-player.mjs` puts a fake player on a private bus
+(`scripts/smoke-mpris.mjs` re-runs itself under `dbus-run-session`).
+`scripts/test/fake-gio.mjs`, `fake-gsettings.mjs` and `fake-systemd-run.mjs` stand in for
+the programs an app key uses (`scripts/smoke-apps.mjs`). `scripts/test/no-decks.mjs` and
+`scripts/test/fake-decks.mjs` give a child process no decks, or decks a test can plug and
+unplug while the daemon runs. For virtual decks, `scripts/test/fake-panel.mjs` stands in for
+the display helper (`DECKHAND_PANEL_BIN`), `fake-sysfs.mjs` builds a scratch
+`/sys/class/drm`, `/sys/class/input` and udev database of screens and touchscreens (a
+connector gives no power state until a test gives it one, with `power()`), and
+`fake-logind.mjs` puts a session that can be locked on a private bus standing in for the
+system bus, and `fake-mutter.mjs` GNOME's `DisplayConfig` on one standing in for the session
+bus, naming screens as mutter does, whether each is the computer's own, and where a
+touchscreen's touches go now; `fake-dconf.mjs` stands in for `dconf` (`DECKHAND_DCONF`) on a
+scratch file, logging every call, so "nothing written" is "dconf never run"
+(`scripts/smoke-gnome-touch-map.mjs`, the touchscreen mapping on GNOME, for a pairing and
+for the decks placed on a screen, and which screens a touch may miss).
+`scripts/test/gnome-touch-map-dconf.test.sh` runs a pairing's with the real `dconf` and
+GSettings on a scratch database, and skips where they are not installed.
+`scripts/test/panel-output-names.test.sh` builds the helper's output lookup alone and holds
+its table to the daemon's. The fake panel logs a follow frame (`M`) by its contact, and a
+test says the moves itself, as it says the touches; with `FAKE_PANEL_RGBA_MAX` it logs
+larger images whole. The fake panel logs a background frame by its colour, opacity, size and
+a few pixels, and with `FAKE_PANEL_SURFACE_FILE` reports the surface that file names when it
+says it is ready (an X11 window, as on GNOME), and with `FAKE_PANEL_PIXELS_FILE` the
+screen's own pixels beside its size. Started with `--place`, it reports the picture's size
+for that place, at the scaling `FAKE_PANEL_SCALE_FILE` names, and logs holds (`H`) and moves
+(`P`, `W`). Started with `--overlay`, it stands for a screen's placing overlay:
+`FAKE_PANEL_DESKS` says where each screen is, whether it is a layer surface or an X11
+window, and what it says a moment after it is ready; its frames are logged with `of`, the
+screen, and it listens on a socket of its own. `scripts/test/fake-sound-player.sh` stands in
+for `pw-play` and `paplay` (`scripts/smoke-sounds.mjs`): it plays nothing, for as many
+milliseconds as the file's text says, and exits on SIGTERM as each real one does.
+`scripts/smoke-panel.mjs` runs the real helper, `panel/deckhand-panel`, under a headless
+KWin (`kwin_wayland --virtual`) on a sealed bus, feeds it recorded touches, and compares
+what it drew pixel by pixel; without `kwin_wayland` or a built helper it says "skipped" and
+passes, so read its output. `scripts/smoke-placed.mjs` is a virtual deck placed on a screen:
+the driver and session against the stand-in helper, then against the real one under a
+headless KWin at 125%, pressed with a mouse and a finger that exist only there
+(`scripts/test/fake-pointer.mjs`, KWin's fake-input protocol, which KWin allows with
+`KWIN_WAYLAND_NO_PERMISSION_CHECKS=1`); `scripts/test/fake-taskbar.mjs` puts a taskbar
+there. **`scripts/smoke-placed-gnome.mjs` is the same on a real GNOME**, for a placed deck
+and one that fills its screen: the helper alone, then the driver and session, at 100%, 125%
+and 150%, judged by what the screens show, frame by frame; and for placing by hand, the
+overlays by themselves and then the driver, a deck dragged between two screens of different
+scalings, against the top bar and a dock. It has five parts, each run by itself by naming
+it: `window`, `placed`, `touchscreen`, `overlay`, `placing`.
 `scripts/test/headless-gnome.mjs` gives it that GNOME: `gnome-shell --headless` with
-Xwayland, screens of any size and scaling that can go and come back, a mouse and
-fingers, a lock that really locks, and every frame its screens are given; its
-directories, buses and settings are its own, and nothing of it reaches your desktop.
-It runs on the machine's own GNOME, or, on one without, whole in an Ubuntu container
-(`scripts/test/gnome/Containerfile`, built once, rootless `podman`):
-`DECKHAND_GNOME=container` asks for that, and with neither it says "skipped".
-`scripts/smoke-test-gnome.mjs` checks that GNOME itself. Placing one by hand is
-`scripts/smoke-placing-rules.mjs`, the rules alone, and `scripts/smoke-placing.mjs`,
-the driver on stand-in overlays, adding one included; the editor's side is `check:placing`, and of adding and
-removing one `check:add-deck`. `scripts/smoke-brightness-drag.mjs`
-runs the real daemon session and virtual driver against the real helper
-under a headless KWin, through `scripts/test/panel-shim.mjs` (it stands in
-for the touchscreen and says a test's touches); the helper's `--present-log`
-logs every frame it shows, so a fast drag of a Brightness slider is checked
-frame by frame for black, a missing key, or an old level after the finger
-lifts, and its CPU per step measured against a Volume slider's. It skips as
-`smoke-panel` does. `scripts/test/fake-udevadm.mjs` is a `udevadm monitor`
-that says nothing (Traps in the checks, below). `scripts/test/fake-discord.mjs`
-is the Discord app's local socket and Discord's token endpoint
-(`DECKHAND_DISCORD_API_URL`), behaving as real Discord was measured to;
-`scripts/smoke-discord.mjs` and `check:discord` point `XDG_RUNTIME_DIR` at a
-scratch directory, so a Discord running on the machine is never found.
+Xwayland, screens of any size and scaling that can go and come back, a mouse and fingers, a
+lock that really locks, and every frame its screens are given; its directories, buses and
+settings are its own, and nothing of it reaches your desktop. It runs on the machine's own
+GNOME, or, on one without, whole in an Ubuntu container (`scripts/test/gnome/Containerfile`,
+built once, rootless `podman`): `DECKHAND_GNOME=container` asks for that, and with neither
+it says "skipped". `scripts/smoke-test-gnome.mjs` checks that GNOME itself. Placing one by
+hand is `scripts/smoke-placing-rules.mjs`, the rules alone, and `scripts/smoke-placing.mjs`,
+the driver on stand-in overlays, KDE's and GNOME's, adding one included; the editor's side
+is `check:placing`, of adding and removing one `check:add-deck`, and of the tap a deck
+placed on a touchscreen may need on GNOME `check:placed-touch`, with the real root helper in
+its test mode. `scripts/smoke-brightness-drag.mjs` runs the real daemon session and virtual
+driver against the real helper under a headless KWin, through `scripts/test/panel-shim.mjs`
+(it stands in for the touchscreen and says a test's touches); the helper's `--present-log`
+logs every frame it shows, so a fast drag of a Brightness slider is checked frame by frame
+for black, a missing key, or an old level after the finger lifts, and its CPU per step
+measured against a Volume slider's. It skips as `smoke-panel` does.
+`scripts/test/fake-udevadm.mjs` is a `udevadm monitor` that says nothing (Traps in the
+checks, below). `scripts/test/fake-discord.mjs` is the Discord app's local socket and
+Discord's token endpoint (`DECKHAND_DISCORD_API_URL`), behaving as real Discord was measured
+to; `scripts/smoke-discord.mjs` and `check:discord` point `XDG_RUNTIME_DIR` at a scratch
+directory, so a Discord running on the machine is never found.
 
 The checks:
 
@@ -1741,13 +1775,14 @@ The checks:
   `smoke-values.mjs` does the same as `smoke-appearance.mjs` for sliders and dials, with the fake pactl
   and a fake logind: no test sends a volume or brightness change to the
   machine's own devices.
-- `editor/`: `npm test`, and `npm run check:shared`, `check:bridge`,
-  `check:live`, `check:hotkey`, `check:icons`, `check:panes`,
-  `check:structure`, `check:navigate`, `check:bulk`, `check:forms`,
-  `check:tray`, `check:relaunch`, `check:settings`, `check:virtual`, `check:repair`, `check:placing`, `check:add-deck`, `check:frame`, `check:layout`, `check:background`, `check:appearance`, `check:values`, `check:value-art`, `check:titlebar`, `check:failures`,
-  `check:backup`, `check:empty`, `check:one-deck`, `check:multi-deck`,
-  `check:obs`, `check:vts`, `check:twitch`, `check:discord` — real
-  Electron against a test harness for the control socket.
+- `editor/`: `npm test`, and `npm run check:shared`, `check:bridge`, `check:live`,
+  `check:hotkey`, `check:icons`, `check:panes`, `check:structure`, `check:navigate`,
+  `check:bulk`, `check:forms`, `check:tray`, `check:relaunch`, `check:settings`,
+  `check:virtual`, `check:repair`, `check:placing`, `check:add-deck`, `check:placed-touch`,
+  `check:frame`, `check:layout`, `check:background`, `check:appearance`, `check:values`,
+  `check:value-art`, `check:titlebar`, `check:failures`, `check:backup`, `check:empty`,
+  `check:one-deck`, `check:multi-deck`, `check:obs`, `check:vts`, `check:twitch`,
+  `check:discord` — real Electron against a test harness for the control socket.
 - **`check:one-deck` runs before every commit touching `editor/` or `src/`**,
   through `scripts/hooks/pre-commit`, once a clone has run `git config
   core.hooksPath scripts/hooks`. With one deck connected the editor must

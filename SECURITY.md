@@ -30,13 +30,14 @@ usually within a few days. Only the latest release is supported.
   virtual deck, made while the session is locked or not the active one, run an
   action, that has a deck's action press a key then, or that leaves one held
   down through it.
-- **Virtual decks**: anything that gives access to a
-  touchscreen that was not paired, or keeps the temporary access after
-  pairing ends; that makes the root pairing helper do anything but write
+- **Virtual decks**: anything that gives lasting access to a
+  touchscreen that was not paired, or keeps the temporary access once the tap
+  it was given for is made or given up; that makes the root pairing helper do anything but write
   its own rule file and set access on touchscreens; or that leaves a
   touchscreen grabbed after Deckhand lets go of it.
 - **The install script** (`scripts/install.sh`), which runs `sudo` for the
-  udev rule and, on some distributions, an AppArmor profile for the editor.
+  udev rule, the touchscreen pairing helper and, on some distributions, an AppArmor
+  profile for the editor.
 - **Config import** in the editor, which writes icon files from an archive:
   anything that writes outside the places it shows you before importing.
 - **The secrets** Deckhand keeps, the OBS password, VTube Studio's token,
@@ -60,9 +61,10 @@ program you run type as you.
 input: normally only your desktop sees a touchscreen's touches. A rule that
 gives you access to a touchscreen opts that device out of the protection, so
 any program running as you could read its touches — on a touchscreen laptop,
-including what you type on its on-screen keyboard. So Deckhand gives access
+including what you type on its on-screen keyboard. So Deckhand gives lasting access
 **only to touchscreens you pair as virtual decks, never to any other, and
-only from the moment you pair them**:
+only from the moment you pair them**; to the others only while it waits for you to tap
+one, once you have given your password:
 
 - Pairing a touchscreen in Settings › Decks asks for your password once. A
   small helper, `/usr/local/libexec/deckhand-touch-access`, installed
@@ -73,6 +75,13 @@ only from the moment you pair them**:
   ID>.rules`; and takes the temporary access away. It is taken away too if
   you cancel, if nothing is tapped, if the editor closes, and after 5
   minutes at most.
+- **On GNOME, a tap can be asked for that pairs nothing**: for a deck placed on a
+  touchscreen whose touches GNOME sends to another screen (**Set up touch**). It asks for
+  your password each time and gives the same temporary read access, to every connected
+  touchscreen, which goes as soon as you have tapped one, and in every other case above;
+  Deckhand reads only those whose screen nobody has said. No rule is written, and no deck
+  reads that touchscreen: what is kept is GNOME's own setting for which screen its touches
+  go to.
 - **The access belongs to you, the user who paired the touchscreen, not to
   whoever is logged in.** The rule gives your user read access by a file ACL
   each time the touchscreen appears. Unlike the Stream Decks', it is not
@@ -90,8 +99,9 @@ only from the moment you pair them**:
   come back on at once, with no password. While it is off, its touches go to
   the desktop, and programs running as you can read them, exactly as while
   it is on. Removing the virtual deck is what takes the access away.
-- Removing a virtual deck removes its touchscreen's entry and its ACL at
-  once, and asks for your password to do it. Uninstalling removes every
+- Removing a virtual deck that fills a touchscreen removes that touchscreen's entry and
+  its ACL at once, and asks for your password to do it. (A deck placed on a screen has
+  neither.) Uninstalling removes every
   user's entries and the helper, and takes your access off each touchscreen
   at once; another user's paired access lasts until the computer restarts.
 

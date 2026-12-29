@@ -30,7 +30,7 @@ deckhand daemon (Node, systemd --user)  ──stdin/keycodes──▶  deckhand-
    │                                                            ▼
    │ pipes: images ▶ ◀ touches                             evdev ──▶ games
    ▼
-deckhand-panel (C), one per virtual deck ──▶ Wayland surface on its screen
+deckhand-panel (C), one per virtual deck ──▶ Wayland surface on its screen (GNOME: an X11 window)
    ▲
    └── touchscreen (evdev, grabbed)
 
@@ -48,7 +48,8 @@ editor (Electron/React) — config producer only
 - **The display helper** (`panel/`, C, linking only libc and
   `libwayland-client`; on GNOME it loads X11's libraries as it starts) shows a virtual deck: a touchscreen used as a deck, or
   a panel placed on any screen and pressed with the mouse (below).
-  One runs per connected virtual deck's screen, started by the daemon, and
+  One runs for each virtual deck whose screen is connected, and one for each screen
+  while decks are placed by hand, started by the daemon, and
   talks to it over its own pipes, never the socket. It composes the images
   the daemon renders onto a surface on that screen, and reads the paired
   touchscreen directly, grabbed, passing touches back — down and up, and,
@@ -65,7 +66,8 @@ editor (Electron/React) — config producer only
   `config.json` and talks to the daemon over the socket to learn deck
   geometry and state, preview keys and switch pages. It cannot start, stop or
   restart the daemon. When a touchscreen is paired as a virtual deck, or one
-  is removed, it also runs Deckhand's root helper through `pkexec`, which
+  is removed, or, on GNOME, one is tapped for the decks placed on it, it also runs
+  Deckhand's root helper through `pkexec`, which
   asks for the password (below) — the editor, because the polkit prompt
   belongs to the desktop session, and the daemon is outside it. **Once each time its window opens**, unless
   Settings › General's "Check for updates" is off, it asks GitHub for the latest
@@ -159,8 +161,8 @@ is added, for every page made without a choice.
   compositor, so the desktop never sees it and nothing depends on which
   display the desktop thinks the touchscreen belongs to — which KDE Plasma
   got wrong on both machines tried, until it was set by hand.
-- **Only a touchscreen paired as a virtual deck is readable, and only from
-  the moment of pairing.** Wayland keeps programs from reading each other's
+- **Only a touchscreen paired as a virtual deck stays readable.** Wayland keeps
+  programs from reading each other's
   input; a udev rule giving the user access to a touchscreen opts that device
   out of the protection, so any program the user runs could read its touches
   — on a touchscreen laptop, what is typed on its on-screen keyboard. So the
@@ -169,7 +171,9 @@ is added, for every page made without a choice.
   gives temporary read access to the touchscreens while the daemon waits for
   the tap, then writes a rule for the touchscreen tapped alone (its vendor
   and product IDs, and its serial when it has one) and drops the temporary
-  access. Removing the deck removes its entry and its access (the password
+  access. The tap for the decks placed on a touchscreen, on GNOME (below), has the same
+  temporary access and no more: no rule is written, and the access goes as the tap is
+  made. Removing the deck removes its entry and its access (the password
   again); uninstalling removes them all. A touchscreen with no serial is
   covered by model, so identical ones share an entry.
 - **That access is a file ACL for the user who paired the touchscreen, not
@@ -230,10 +234,12 @@ is added, for every page made without a choice.
   Nothing above the helper learns a desktop's spelling, but the one thing that
   asks mutter in its own words: the mapping below.
 - **On GNOME, pairing a touchscreen writes its mapping**: which screen its
-  touches go to while its deck is off, and the desktop has them again. GNOME
-  sends a touchscreen nobody has mapped to the built-in monitor, else another
-  screen, and has no settings page for it, so without this an off deck's
-  touchscreen works a screen it is not on. Removing the pairing puts back
+  touches go to while its deck is off, and the desktop has them again. GNOME takes
+  the screen of a touchscreen nobody has mapped to be the one whose maker the
+  touchscreen is named after, or that is of its size; with none like it, the
+  built-in one, or without one of those, all the screens as one. It has no
+  settings page for it, so without this an off deck's touchscreen can work a screen
+  it is not on. Removing the pairing puts back
   whatever was there before — unset stays unset, since mutter treats any
   value as set — and uninstalling does the same; a value someone has changed
   since is left as it is. **Nothing is written or put back unless mutter's
@@ -244,18 +250,36 @@ is added, for every page made without a choice.
   only when another connected screen has the same three, which is the only
   time mutter reads it. **GNOME keeps one mapping per touchscreen model**, so
   two identical touchscreens go to one screen, whatever is written: the first
-  paired is mapped, and a second is paired as before, the log saying so. That
-  matters only while those decks are off: while on, each grabs its own. What
+  paired is mapped, and a second is paired as before, the log saying so. With one
+  connected the last tap is right, so one made on the wrong screen is mended by the next. A deck
+  that fills its touchscreen grabs its own while it is on, so for those it matters
+  only while they are off; a deck placed on the second one no finger reaches. What
   was written and what was there before are kept in the state directory
   (`gnome-touch-map.json`). **It follows the config on disk**: the editor
   changes it only once `config.json` has the pairing's edit, and the daemon,
   at start and after every reload, puts back any pairing the file no longer
-  has, however it went — Remove, an import, a restore, a hand edit — but
+  has, and what a screen was given for the decks placed on it once it has none,
+  however it went — Remove, Reposition…, an import, a restore, a hand edit — but
   never one saved after the file it read was written: a pairing is dated by
   `config.json`'s time once it has it, not by when its mapping runs, so a
   late reload cannot undo it and a removal saved while it waits always does. Mutter is asked with a
   one-shot deadline, so one change that waits can never hold up the next.
   Nothing of it runs at rest.
+- **A deck placed on a screen whose touches may go elsewhere is offered the same
+  tap** (`astray`, `virtual.touchAstray`), since the desktop is what gives it its
+  fingers. It pairs nothing and no deck reads that touchscreen: the tap only says whose
+  it is, and the mapping is written as for a pairing. It is the *screen's*, not a deck's
+  (`screenOwner`), so every deck placed there shares it. It is offered with mutter on the
+  bus and a touchscreen connected that no deck is paired with, that is not the computer's
+  own, and whose mapping names no screen that is there; and then on the screens its
+  touches do not go to now, which mutter says itself (`GetDeviceMapping`), touchscreens
+  or not, since which it is only the tap can tell. Mutter's own guess is not taken for
+  right: it goes by the size a touchscreen says it has, which was wrong on both measured,
+  one of them saying a 24-inch screen's. It is asked by reading alone, as Settings › Decks
+  shows a placed deck and as one is added. **Only the touchscreens it is about are read for
+  the tap, and grabbed**: a finger on another says nothing, and the desktop, which would
+  send this one to another screen, does not have it to press something there. The decks on
+  the screen stay up, reading nothing themselves.
 - **No touch runs an action while the session is locked or not the active
   one**, as logind's `LockedHint` and `Active` say, followed by their change
   signals; if they cannot be read, touches are refused. Reading the device
@@ -300,12 +324,13 @@ driver, session, pages and hit test; what differs is below them.
 
 - **Its key under `decks` is its own, not its screen's**, so a screen can hold
   several and a deck can move to another screen with its pages. It has no
-  touchscreen: no pairing, no udev rule, no password.
+  touchscreen of its own: no pairing, no udev rule, and no password but for the one tap
+  GNOME may need (above).
 - **A touchscreen is a screen like any other to it.** Its fingers are the
   desktop's to hand out, as they are for every program: nothing is read, grabbed or
   paired, so a touch beside the deck goes to whatever is there, and a
   touchscreen need not be Deckhand's. The desktop must know which screen the
-  touchscreen is; Deckhand changes no such setting, but for one it has paired on GNOME (below). **A deck that fills a
+  touchscreen is; Deckhand changes no such setting but GNOME's (above). **A deck that fills a
   touchscreen takes it whole**, as before, so while one is on, its screen is in
   use: the placed decks there are not shown and nothing can be put there. Off, it
   is an ordinary screen. The two never share a grabbed touchscreen.
@@ -369,8 +394,9 @@ be, never has the keyboard, is above every other window, a fullscreen app's too 
 list. GNOME hides it with all windows in the overview and on the lock screen.
 
 - **`wayland.c` goes on following the screens and keeping the canvas**; `x11.c` is the
-  window alone. X11 knows a screen's place in its own pixels and Wayland its size in
-  units and its real pixels, and it takes both to draw sharply.
+  window alone, or the two that decks are placed on (below). X11 knows a screen's place in
+  its own pixels and Wayland its size in units and its real pixels, and it takes both to
+  draw sharply.
 - **The X11 libraries are loaded, never linked** (`dlopen`), and only once there is
   no layer-shell, so no other desktop needs them, the helper's linked libraries are
   what they were, and a release still runs where glibc is 2.28. `libXi` alone may be
@@ -399,10 +425,10 @@ list. GNOME hides it with all windows in the overview and on the lock screen.
   that takes, and from there to the window in one. The next waits until the server
   has taken the last, so a burst of changes is shown as the last of them.
 - **It follows its screen.** Such a window keeps its place on the desktop, not on its
-  screen, so when the screens change it is moved after its own, and it is down while
-  that is away, or it would be on whichever took the place. (For one frame it is:
-  mutter paints before it can be told.) The window holds the deck's whole picture,
-  so a move draws nothing again.
+  screen, so when the screens change it is moved after its own, and it is down while that is
+  away, or it would be on whichever took the place. (For one frame it is: mutter paints
+  before it can be told.) The window holds the deck's whole picture, so a move draws nothing
+  again.
 - **It keeps clear of the top bar and a dock** by the room mutter says they leave on each
   screen. **Through a lock it keeps the room it had**, which is why the daemon tells
   the helper of one: Ubuntu's dock is not there on the lock screen and comes back in
@@ -411,15 +437,18 @@ list. GNOME hides it with all windows in the overview and on the lock screen.
   press nobody made; the server marks it as sent, and it is not heard. And a deck
   taken down with a finger on it gives the finger up first: Xwayland never ends a
   touch whose window went, and every X11 program is then told the left button is held.
+  A press still on its way as the window went is not heard after it: everything held was
+  let go of then, and no lift would come for that one.
 - **An X11 program that holds the mouse (a pointer grab, as many games take) gets the
   first finger on a placed deck, as a click.** X11 gives it to the holder before it
   looks at any window; only a second one reaches the deck. Reading X11's raw touches
   would give the deck its finger and the game the click as well. A deck that fills
   its own touchscreen reads that itself, so no other program is in it.
-- **A finger GNOME takes away is lifted at once; a mouse button held is not told of**
-  until the pointer is over an X11 window again. The lock does not depend on it, the
-  daemon letting go of everything itself; a key held with the mouse as the overview
-  opens stays held until the pointer is back.
+- **A finger GNOME takes away is lifted at once; a mouse button held is not told of** until
+  the pointer is over an X11 window again. The lock does not depend on it, the daemon
+  letting go of everything itself; a key held with the mouse as the overview opens stays
+  held until the pointer is back, and a deck being dragged goes to where that is and is let
+  go there.
 
 **Decks are moved and resized on the screens themselves**, never by dragging one in
 normal use: Reposition… in the editor, the one way in, starts it, over the socket
@@ -435,8 +464,10 @@ another screen.
   to one screen, and making it again on another would end the press that is
   dragging it. The compositor leaves a press with the overlay it began on and goes
   on telling it positions past its edge, so that overlay says where the pointer is
-  on any screen (checked between four real monitors at two scalings, every way).
-- **The overlay covers the room other panels leave, not the screen.** A position
+  on any screen (checked between four real monitors at two scalings, every way; and X11
+  does the same, on a headless GNOME between two, at 100% and 150%).
+- **With a layer-shell the overlay covers the room other panels leave, not the screen.** A
+  position
   on it is already what a deck's offset is measured in, so a taskbar needs no
   working out to be stayed clear of. Behind it one stretched pixel dims the whole
   screen, on the layer below: KWin now and then stacked two surfaces of one
@@ -462,15 +493,17 @@ another screen.
   made again one after another in the order they are listed, since the compositor
   puts the last on top, and keeps them there until a reload — the editor saves at once —
   or, when none comes, for ten seconds, after which what the config says is what
-  is shown. The one timer, and one-shot.
+  is shown: one-shot.
 - **A resize keeps what the page is.** A fixed grid keeps its rows, columns and
   square keys, so its handle changes the key's size; every grid page of the deck is
   made again for the new size, as large as fits and from the size alone — by its own
   last measurements, which were rounded, a page shrank at every resize — and custom pages are left as they are and scaled to
   fit, as on a screen of another size.
 - **Anything that makes the picture wrong ends it, every deck back where it was**:
-  Esc (an overlay has the keyboard, the one time anything of Deckhand's does), a
-  lock, a screen gone or come, or filled by a deck turned on, a deck turned off or
+  Esc (an overlay has the keyboard, the one time a deck's window or anything else of the
+  daemon's does; on GNOME none can, below), a
+  lock, a screen gone or come, another room on one as a panel comes or goes, one filled by
+  a deck turned on, a deck turned off or
   removed, the editor gone. A deck that cannot be drawn is left out, and the others
   go on.
 - **A deck whose screen is missing is brought up only while it is placed**, on a
@@ -479,6 +512,33 @@ another screen.
   own screen's when that comes back. KDE says which screen is
   its main one, over a protocol whose own text says no ordinary program may use
   it, so Deckhand does not.
+
+**On GNOME decks are placed on X11 windows**, for the reasons a deck is one: they go where
+they are told, are above everything, never have the keyboard, and are not shown before the
+window manager has answered. What that changes:
+
+- **Two windows to a screen, tiling it.** mutter takes an X11 window exactly as large as
+  its monitor for a fullscreen app's, and GNOME then hides its top bar and dock, which a
+  deck is being placed against. The second is a strip along the bottom, the screen's last
+  few pixels at most.
+- **One picture of the whole screen, its dimming in it.** The room other panels leave, and
+  where on the screen it begins, are mutter's own figures, the ones a deck's window keeps
+  clear by, so nothing has to be worked out from a popup or from the pointer. Its rows of
+  one colour, most of a dimmed screen, are filled by the X server: a large screen's picture
+  is 59 MB to send.
+- **Esc is Settings' to hear.** The keyboard stays with the window that had it, and that is
+  the editor's Settings window, where placing is started. Its main process takes every key
+  there before the page does, while something is being placed and no longer, and Esc closes
+  the connection: to the daemon, the one who asked has gone. So Esc does nothing once
+  another window has the keyboard.
+- **Where the pointer is, its first movement says.** Until then X11's own idea of it can be
+  one from before, the middle of the desktop at first; mutter has it said about 0.3 s after
+  a window is under it. The daemon waits for that only where it decides which screen the bar
+  is on, several being there and none a laptop's own, and a second at most: one-shot.
+- **A deck is drawn at the very pixel its own window will have**, and the overlays stay
+  0.15 s after those windows are drawn, one-shot, because through X11 a window is seen a
+  frame or two after its program has drawn it. Without the one it was seen to step aside by
+  a pixel, and without the other a frame had neither.
 
 **A deck's name on it picks its own colour** (`src/name-strip.ts`), from the pixels of
 the background under its letters: light or dark, whichever stands out more, and a soft edge
@@ -503,7 +563,8 @@ deck too, for when it can be reached.
 editor then makes the deck, with its first page, in one edit.
 
 - **Nothing is written until the end**, so giving up at any step, on the screen or in the
-  dialog, leaves nothing to undo.
+  dialog, leaves nothing to undo. On GNOME one step can follow the end: the tap a
+  touchscreen may need (above), offered with the deck made, and left by Skip with it there.
 - **Drawn out, only the chosen screen is dimmed**, since a rectangle belongs to the
   screen it is drawn on; a grid has a size already, so every screen is dimmed and it can be
   put on any, as a deck being moved can.
@@ -557,41 +618,39 @@ hardware gets faster. Three recurring timers are accepted exceptions:
   convenience. It also refreshes the access token before it lapses, which
   keeps the link alive. It stops when the link is removed.
 
-Everything else is started by an event. Those three are the only `setInterval`
-calls in `src/`; check with grep before adding one, and a new recurring timer
-needs a reason good enough to join this list. Media players are discovered
-from D-Bus's `NameOwnerChanged`, not by rescanning. The `setTimeout`s a grep
-will find are one-shot deadlines and debounces, not recurring timers. One of
-them: after the session bus is lost, `src/services/mpris.ts` retries once, 2 s later, and further retries ride the
-60-second scan. **The input helper, `pactl subscribe`, `udevadm monitor`
-and the config watch do the same** (`src/recovery.ts`): one quick retry, then
-the scan, and staying up 10 seconds earns the quick retry back, so a
-dependency that stays gone costs nothing between scans. A press also tries
-to start a missing input helper. **OBS is connected only while a page a deck shows has an OBS
-key**, or a press is waiting on it; if OBS is not running, the next try rides
-the same 60-second scan — it has no timer of its own. The `setTimeout`s in
-`src/services/obs-client.ts` are one-shot deadlines for a handshake or a
-request, not recurring timers. **Pairing a virtual deck's
-touchscreen** waits for a tap with a one-shot 30-second deadline, and its
-root helper drops its temporary access after at most 5 minutes, only while
-someone is pairing. **A deck woken by a press while the desktop is idle** gets a one-shot deadline to go back (`src/sleep.ts`), never at rest. **While a Twitch account is being
-linked**, the daemon asks Twitch every few seconds whether the person has
-approved — the only way to learn it — until they do, the code expires, they
-cancel, or the client that started it closes; never at rest. **VTube Studio
-is connected the same way** —
-only while a shown page has a VTS key, retries riding the 60-second scan.
-VTS also announces itself over UDP every few seconds; **that broadcast is
-listened to only inside Settings' Connect**, for a few seconds when the
-connection fails, to say why — never at rest. What an expression key shows
-is asked of VTS when the key comes into view, on a model load and after an
-expression hotkey, never polled; a Model key's press waits for VTS to say
-the model has loaded, a one-shot deadline like OBS's. **Discord is the one exception: connected while Discord is running and the active profile has a Discord key on any page**, shown or not, because its handshake has taken up to 20 s, on both its clients, and would otherwise fall on the first press after a page switch. It is not a precedent: a
-future integration earns it only with a measured reason of its own. An idle
-connection costs nothing, since Discord sends events only on change; when
-Discord is not running, the next try rides the same 60-second scan, and its
-tokens are renewed only when connecting — no timer of its own. The
-`setTimeout`s in `src/services/discord-client.ts` are one-shot deadlines:
-the handshake's is 45 s.
+Everything else is started by an event. Those three are the only `setInterval` calls in
+`src/`; check with grep before adding one, and a new recurring timer needs a reason good
+enough to join this list. Media players are discovered from D-Bus's `NameOwnerChanged`, not
+by rescanning. The `setTimeout`s a grep will find are one-shot deadlines and debounces, not
+recurring timers. One of them: after the session bus is lost, `src/services/mpris.ts`
+retries once, 2 s later, and further retries ride the 60-second scan. **The input helper,
+`pactl subscribe`, `udevadm monitor` and the config watch do the same** (`src/recovery.ts`):
+one quick retry, then the scan, and staying up 10 seconds earns the quick retry back, so a
+dependency that stays gone costs nothing between scans. A press also tries to start a
+missing input helper. **OBS is connected only while a page a deck shows has an OBS key**, or
+a press is waiting on it; if OBS is not running, the next try rides the same 60-second scan
+— it has no timer of its own. The `setTimeout`s in `src/services/obs-client.ts` are one-shot
+deadlines for a handshake or a request, not recurring timers. **Pairing a virtual deck's
+touchscreen**, or the tap for the decks placed on one, waits with a one-shot 30-second
+deadline, and the root helper drops its temporary access after at most 5 minutes, only while
+someone is at it. **A deck woken by a press while the desktop is idle** gets a one-shot
+deadline to go back (`src/sleep.ts`), never at rest. **While a Twitch account is being
+linked**, the daemon asks Twitch every few seconds whether the person has approved — the
+only way to learn it — until they do, the code expires, they cancel, or the client that
+started it closes; never at rest. **VTube Studio is connected the same way** — only while a
+shown page has a VTS key, retries riding the 60-second scan. VTS also announces itself over
+UDP every few seconds; **that broadcast is listened to only inside Settings' Connect**, for
+a few seconds when the connection fails, to say why — never at rest. What an expression key
+shows is asked of VTS when the key comes into view, on a model load and after an expression
+hotkey, never polled; a Model key's press waits for VTS to say the model has loaded, a
+one-shot deadline like OBS's. **Discord is the one exception: connected while Discord is
+running and the active profile has a Discord key on any page**, shown or not, because its
+handshake has taken up to 20 s, on both its clients, and would otherwise fall on the first
+press after a page switch. It is not a precedent: a future integration earns it only with a
+measured reason of its own. An idle connection costs nothing, since Discord sends events
+only on change; when Discord is not running, the next try rides the same 60-second scan, and
+its tokens are renewed only when connecting — no timer of its own. The `setTimeout`s in
+`src/services/discord-client.ts` are one-shot deadlines: the handshake's is 45 s.
 
 **Secrets live in one owner-only file, never in the config.** Credentials for
 the services Deckhand is a client of — OBS's WebSocket password, VTube
@@ -800,21 +859,19 @@ GPU, see-through belongs on screens where nothing moves behind the deck.
 Deckhand itself spends the same in every case, and nothing of it runs on a
 clock. On GNOME it shows through as well.
 
-**A texture is a small image repeated at the screen's own pixels**, from the
-deck's top left corner, never scaled with the deck or the desktop's scaling: a
-weave is the same on a small deck and a large one, and never blurred. A deck that fills a
-touchscreen at a fractional scaling is the one exception, since the desktop
-resizes that whole deck (not on GNOME). It is one layer with the image, so a page has
-one or the other. **The three built-in ones are drawn by a script**
-(`scripts/make-textures.mjs`) from a description of the material — a twill of
-tows that catch the light, thousands of single scratches all one way — that is
-periodic by construction: no photograph, and no noise standing in for a surface. Whatever
-is broader than a few scratches is taken out of the brushed ones, and the deepest
-scratches are held back, because a soft patch or one strong line is what is seen
-coming round again across a large deck, not a seam.
-**The person's own are paths**, kept in `config.json`'s `textures` for the
-editor to offer on every page; a page names its own, so the daemon never reads
-the list.
+**A texture is a small image repeated at the screen's own pixels**, from the deck's top left
+corner, never scaled with the deck or the desktop's scaling: a weave is the same on a small
+deck and a large one, and never blurred. A deck that fills a touchscreen at a fractional
+scaling is the one exception, since the desktop resizes that whole deck (on GNOME not at
+125% or 150%). It is one layer with the image, so a page has one or the other. **The three
+built-in ones are drawn by a script** (`scripts/make-textures.mjs`) from a description of
+the material — a twill of tows that catch the light, thousands of single scratches all one
+way — that is periodic by construction: no photograph, and no noise standing in for a
+surface. Whatever is broader than a few scratches is taken out of the brushed ones, and the
+deepest scratches are held back, because a soft patch or one strong line is what is seen
+coming round again across a large deck, not a seam. **The person's own are paths**, kept in
+`config.json`'s `textures` for the editor to offer on every page; a page names its own, so
+the daemon never reads the list.
 
 **A slider or dial is a touch zone that sets a level, and takes only an
 action that carries one** — Volume (any local output or input, or the default
@@ -1001,24 +1058,28 @@ is here so the test is not "fixed" instead.
 | `src/label-fit.ts`, Settings' Label font (`editor/src/main/fonts.ts`) | **measured label widths are kept per font**, or a font change would cut labels by another face's widths; a font that is not installed falls back to the default in the style itself. **The installed fonts are asked of fontconfig only when Settings opens**, never kept, watched or polled. A font or key colour change is a config reload: each key drawn once. Held by `smoke-appearance`, `appearance.test.ts` and `check:settings` |
 | an action's `active()`, `DeckSession.liveFaces()`, `editor/src/renderer/model.ts`'s `faceIcon` | **the editor's grid draws a key with states as the deck draws it**: the daemon's status reports each shown key's state — its built-in's, and whether its active icon applies, two answers because they can differ (Input mode's built-in calls voice activity active; the key calls push-to-talk its active state) — and the grid draws by the deck's rules, only while it shows the page the deck is on. `active()` is the one definition: `describe()` draws by it. A redraw in another state tells the editor — no timer of its own. Before, every such key showed its default state in the grid whatever the deck showed. Held by `smoke-live-faces` and the editor's unit tests |
 | `src/deck-place.ts`, `src/deck-frame.ts`, `panel/wayland.c`'s placed surface | **the size in the config is the page's area, and lengths become pixels by one rounding in both languages** (`pixels()`), so the deck's edge is at the same pixel for both; **the surface is always a whole number of pixels** (`whole_pixels`), or KWin stretches it and every key blurs; the shadow is only outside the outline, and cut at the screen's edge. Held by `smoke-placed` |
-| `panel/x11.c`'s `ask_manager`, `managed` | **no window is shown through X11 before the window manager has answered**: one shown before mutter has the root's windows redirected crashes Xwayland, and GNOME's session with it, and at a login the deck can be what starts Xwayland. Its name, its properties and its selection are all there too early; only an answer comes after. Held by `smoke-placed-gnome`, on an X server with no window manager |
+| `panel/x11.c`'s `ask_manager`, `managed` | **no window is shown through X11 before the window manager has answered**, a deck's or one that decks are placed on: one shown before mutter has the root's windows redirected crashes Xwayland, and GNOME's session with it, and at a login the deck can be what starts Xwayland. Its name, its properties and its selection are all there too early; only an answer comes after. Held by `smoke-placed-gnome`, on an X server with no window manager |
 | `panel/x11.c`'s `work_out`, `enlarge` | **the window starts and ends on a whole pixel of its screen** (every 2 units at 150%, every 4 at 125%), or everything in it is shifted by part of one; the clear room that adds is outside the deck, which is at the pixel its place says; **the pixels to a unit come of X11's size for the screen and Wayland's, both, and while they disagree the window is down**. `enlarge`'s answers are mutter's filter undone: 3 pixels as 4, 5 as 8. Held by `smoke-placed-gnome`, by the screens' own pixels |
-| `panel/x11.c`'s `find_room`, the `L` frame, `PanelDevice.tellLock()` | **a placed deck keeps the room it has while the session is locked, and until a second has passed after with no word of it**; otherwise it reads it again once it has been still for a moment, mutter saying it in two steps after a change of screens, and at once on another screen, of the same size too. Only a helper that shows an X11 window is told of the lock. Held by `smoke-placed-gnome`, by the window's place in every frame of an unlock, and `smoke-placed` |
+| `panel/x11.c`'s `find_room`, the `L` frame, `PanelDevice.tellLock()` | **a placed deck keeps the room it has while the session is locked, and until a second has passed after with no word of it**; otherwise it reads it again once it has been still for a moment, mutter saying it in two steps after a change of screens, and at once on another screen, of the same size too. Only a helper that shows an X11 window is told of the lock. What decks are placed on reads the same room, and another one there ends placing. Held by `smoke-placed-gnome`, by the window's place in every frame of an unlock, and `smoke-placed` |
 | `panel/x11.c`'s `load`, `panel/Makefile`'s `-pie` | **no X11 library is linked, and none is loaded where there is a layer-shell**. `dlopen` is asked for weakly, since before glibc 2.34 it was in a library of its own, and `-pie` is what leaves that to the loader: without it the release's linker answers "not there" for good. Held by `smoke-placed`, `smoke-placed-gnome` and the release's `check_links` |
 | `src/geometry.ts`'s `geometryAt`, the helper's `"pixels"` | **a deck that fills its screen is drawn at the pixels the helper gives, and laid out, paired and reported at the size it gives beside them**: the first is what is sharp, the second what every layout on that screen was made for. A repeated image goes by the second too, or it is not as large against the keys as the app shows it. Where the helper gives none, on every desktop with a layer-shell, nothing is scaled. Held by `smoke-virtual`, `smoke-virtual-touch` and `smoke-placed-gnome` |
 | the helper's `"screenScale"`, `PanelDevice.pixelScale()` | **what the app is told of a placed deck's scaling is its screen's own, never what it is drawn at**, which through X11 is another at 133% and 167%: the app sizes keys in millimetres by it. Held by `smoke-placed-gnome` |
-| `panel/x11.c`'s `x11_dispatch`, `send_event`; `x11_hide`, `XIAllowTouchEvents` | **a press another program sends is not one**, since any program with X11 can send it and a press here runs a key; **a finger is given up before its window goes**. Held by `smoke-placed-gnome`, with another X11 program on its desktop |
+| `panel/x11.c`'s `x11_dispatch`, `send_event`; `x11_hide`, `give_up`, `from_before` | **a press another program sends is not one**, since any program with X11 can send it and a press here runs a key; **a finger is given up before its window goes**, and one that came down as it went, read of only after, then; **and a press read of after its window went is not told of**, since no lift would come for it. Held by `smoke-placed-gnome`, with another X11 program on its desktop, and with Xwayland held up while a press and a window's going cross |
+| `panel/x11.c`'s `strip`, `make_windows` | **what decks are placed on is two windows that tile the screen, never one as large as it**, which mutter takes for a fullscreen app's, GNOME then hiding its top bar and dock. A finger is let go through the window it began on, and a place in the second is the screen's, not its own. Held by `smoke-placed-gnome`'s `overlay` |
+| `panel/x11.c`'s `entered`, `src/drivers/placing.ts`'s `pointedAt` | **where the pointer is is said by its first movement, once, and never by X11's "enter"**, which at first gives the middle of the desktop. The daemon waits for it a second at most, only through X11 and only where it decides which screen is the main one. Held by `smoke-placed-gnome`'s `overlay` and `smoke-placing` |
+| `src/drivers/placing.ts`'s `asItsWindow`, `SEEN_MS` | **a deck on a screen it is being placed on is at the pixel its own X11 window will have**, worked out from the corner it is placed from over the whole screen, as `panel/x11.c`'s `fit_axis` does, for beside a dock at 150% the room starts between two pixels; **looks as it will there**, an overlay saying its screen's own scaling (`screenScale`) as a deck's window does; **and is seen in every frame till that window is**. Held by `smoke-placing`, and `smoke-placed-gnome`'s `placing`, frame by frame |
+| `editor/src/main/main.ts`'s `byHand` | **while something is being placed every key in Settings is the main process's, before the page, and Esc ends it**, since on GNOME the screens cannot have the keyboard, and a Tab and an Enter pressed what the dimming hid; on every desktop, and whatever ends it, the page has its keys again. Held by `check:placing` and `check:add-deck` |
 | `src/drivers/virtual.ts`'s `drawPlaced` / `sendPlaced`, `DeckSession.renderPage()`'s `pageDrawn` | **a placed deck's page is sent whole**: nothing until its background and every key are drawn, then all of it between "hold" and "let go"; the canvas frame clears nothing. A page, a resize, a wake or a sleep that comes meanwhile starts it again, and the older one is dropped. Held by `smoke-placed`, frame by frame with the real helper |
 | `panel/panel.c`'s `update_clickable`, `dim_drawn`, `panel/wayland.c`'s pointer | **a placed deck takes clicks only where something is drawn inside its outline**, so a background at 0% lets them through and one at 1% does not; **it dims its own pixels and never its alpha**; **the pointer leaving is a lift**, as no button-up comes after a lock; only the left button is a touch, and a move is told only for a contact the daemon follows. Held by `smoke-placed` |
 | `src/deck-place.ts`'s `around()`, `src/name-strip.ts` | **what a frame adds to a page is worked out in one place**, the strip's height with it: the daemon, placing's rules, the editor's picture, the dialog's and Settings' sizes all ask it. A deck's height is never its page's and twice the padding. **The editor and the deck draw the strip from the same numbers**, and the letters' tone is the deck's to say. Held by `smoke-placed`, `smoke-placing-rules` and `check:frame` |
 | `editor/src/renderer/PlacedDeck.tsx`, `DeckGrid`'s `framed` | **a placed deck in the editor is the deck's own picture, at its own size**: compared pixel by pixel with what the helper is sent, for six frames. The background is drawn by the frame, under its padding too, never by the grid as well. **The Frame panel shows what is saved, never what is previewed**, as the background's does. A deck narrower than its whole header gets the compact one, decided from what the whole one would need, which is why what it leaves out is hidden and still measured; the Editing marker is not counted, or a click would change the header. Held by `check:frame` |
 | `PanelDevice`'s `offer`, `panel/wayland.c`'s right button | **Turn off is over every key, in every picture sent while it is shown**: a key redrawn meanwhile is combined with it. It is refused while the session is locked, as any touch is; any page shown, a resize, sleep, being placed and closing put it away, and **every place it has been is drawn without it**, however busy the helper was. It must never need the editor, a panel or a tray. Held by `smoke-placed`, with the real helper too |
 | `PanelDevice.draw()`'s `empty` | **an empty key that is hidden is sent clear, not left out**, so whatever was there is gone and clicks pass through it where the background is at 0%; **nor is it ever what a click or the wheel lands on**, or it would take one from a key seen through it. Asleep, its shape is left out too, which is known only once the page's keys are drawn. Held by `smoke-placed` |
-| `src/drivers/placing.ts`, `PanelDevice`'s `sink` | **while decks are placed their helpers have no surface and are sent nothing**: their pictures go to the overlays, whole. Every end — Done, Esc, a lock, the one who asked gone, the screens changed, a deck out of the config — gives each its surface back or closes it, and quits every overlay; **the overlays go only once every deck's own surface has its page**. **The answer names only decks dragged or resized**: naming one whose screen is missing would take it from that screen. The daemon never writes a place. Held by `smoke-placing` and `check:placing` |
-| `src/drivers/placing.ts`'s `create`, `src/drivers/new-deck.ts`, `VirtualDriver.placeNew` | **a new deck is placed without touching one that is there, and nothing is made until Place**: every other end — Esc, Cancel, a lock, the one who asked gone, the screens changed — leaves nothing on any screen and answers `cancelled`. **The overlays of a grid that was placed go only once its deck's page is shown**, or after two seconds. Held by `smoke-placing` |
-| `editor/src/renderer/AddVirtualDeck.tsx`, the `addPlacedDeck` edit | **the dialog saves once, at its end, in one edit**, listed last so it is on top; closed while something is on its way, what comes back is dropped and the screens are given up. A layout with no controls is never saved, so Blank is a Medium grid on disk until its first control, as a new page's is. Held by `check:add-deck` |
+| `src/drivers/placing.ts`, `PanelDevice`'s `sink` | **while decks are placed their helpers have no surface and are sent nothing**: their pictures go to the overlays, whole. Every end — Done, Esc, a lock, the one who asked gone, the screens changed, a deck out of the config — gives each its surface back or closes it, and quits every overlay; **the overlays go only once every deck's own surface has its page**, and through X11 a moment after. **The answer names only decks dragged or resized**: naming one whose screen is missing would take it from that screen. The daemon never writes a place. Held by `smoke-placing`, `smoke-placed-gnome` and `check:placing` |
+| `src/drivers/placing.ts`'s `create`, `src/drivers/new-deck.ts`, `VirtualDriver.placeNew` | **a new deck is placed without touching one that is there, and nothing is made until Place**: every other end — Esc, Cancel, a lock, the one who asked gone, the screens changed — leaves nothing on any screen and answers `cancelled`. **The overlays of a grid that was placed go only once its deck's page is shown**, or after two seconds. Held by `smoke-placing` and `smoke-placed-gnome` |
+| `editor/src/renderer/AddVirtualDeck.tsx`, the `addPlacedDeck` edit | **the dialog saves once, at its end, in one edit**, listed last so it is on top; closed while something is on its way, what comes back is dropped and the screens are given up. A layout with no controls is never saved, so Blank is a Medium grid on disk until its first control, as a new page's is. The tap that can follow on GNOME changes nothing in the configuration, and Settings, which Blank closes, waits for it. Held by `check:add-deck` and `check:placed-touch` |
 | `editor/src/main/profile-delete.ts`'s `removeDeckKeepingACopy`, the `removePlacedDeck` edit | **a placed deck and its pages, in every profile, go only once a copy of the configuration is kept**; refused otherwise. `removeVirtualDeck` takes a touchscreen's pairing and refuses a placed deck, whose pages it would leave behind. Held by `profile-delete.test.ts` and `check:add-deck` |
-| `src/drivers/virtual.ts`'s `filledOf` / `hidden` | **a screen is in use while the deck that fills it is on, and only then**: no placed deck is shown on it or put on it. **Nothing reads, grabs or pairs a touchscreen for a placed deck**: its fingers are the desktop's to give, or every other program on that screen would lose them. Held by `smoke-placing` and, with the real helper's fingers, `smoke-placed` |
+| `src/drivers/virtual.ts`'s `filledOf` / `hidden` | **a screen is in use while the deck that fills it is on, and only then**: no placed deck is shown on it or put on it. **Nothing grabs or pairs a touchscreen for a placed deck, and nothing reads one but the tap GNOME may need, until it is made**: its fingers are the desktop's to give, or every other program on that screen would lose them. Held by `smoke-placing` and, with the real helper's fingers, `smoke-placed` |
 | `src/placing.ts` | **a deck is kept in its screen's room**, so never over a taskbar or past an edge; **a resized grid's area is one its key gives exactly**, and `remakeGrid()` gives that key back, so resizing up and down again changes nothing. It comes of the deck's size alone, never of measuring the last grid. Held by `smoke-placing-rules` |
 | `DeckSession.onWheel()`, `panel/wayland.c`'s `wheel_frame` | **the step is the wheel's alone**; never past the range, nothing while a finger has the control, nor locked or asleep; one reported movement is one step at most. Held by `smoke-placed` |
 | `editor/src/renderer/App.tsx`'s empty layouts | **a connected deck with no keys in the profile is given a blank page, but not a virtual deck the config no longer has**: the daemon lists one for a moment after it is removed, and the editor wrote it back. Held by `check:placing` |
@@ -1052,12 +1113,12 @@ is here so the test is not "fixed" instead.
 | `editor/src/renderer/model.ts`'s `pageGeometry` | **the editor draws a virtual deck's page at that page's grid, from the config**, never the deck's live geometry, which is whatever page the deck shows — Copy to device, a link's key number and the canvas all name pages not shown. A Stream Deck's keys are the daemon's. Held by `virtual-panel.test.ts` |
 | `editor/src/renderer/Toolbar.tsx`'s `PageTab` / `AddPage`, `DeckPanel.tsx`'s header | **a Stream Deck's page menu, header and New page are as they were**: Change layout… — in the page tab's menu and as a button in the deck's header — and the grid picker are a virtual deck's only. Held by `check:one-deck` and `check:virtual` |
 | `panel/output-name.c`, `src/connector-names.ts` | **an output is found by the kernel's connector name as given first, then by mutter's spelling of it, and a name as given always wins**, so KDE, which gives the kernel's names, is unchanged; every lookup in `panel/wayland.c` goes through `output_pick`. The two tables are the same, read from mutter's and the kernel's own sources: only `HDMI-A`, `Unknown` and `Writeback` differ. Held by `panel-output-names.test.sh` |
-| `src/services/gnome-touch-map.ts`, the editor's `followTouchMapping` | **nothing is written or put back unless mutter's `DisplayConfig` is on the session bus** — never `dconf` run at all otherwise, which also keeps a test daemon, held off the desktop's buses, from acting on a real record. **What was there before is put back as it was: unset with `dconf reset`, never `['', '', '']`**, which mutter takes as set; a value changed since Deckhand wrote it is left alone. The mapping follows the config on disk — written once a pairing's edit is in `config.json`, put back when one is removed and at uninstall, and settled at start and after every reload, which releases only pairings saved before the file read was written — **a pairing dated by `config.json`'s time once it has it, never by when its mapping ran**, and a mapping whose turn comes after a newer config without it is not written — and one model's entry is shared by every deck of that model, the first one's screen written. **Every ask of mutter ends**: on an error, on the connection's clean close (dbus-next gives it only as an `end` on its private connection) and on a one-shot deadline, since every change waits in one queue. Held by `smoke-gnome-touch-map`, `gnome-touch-map-dconf.test.sh` (the real dconf, on a scratch database), `check:virtual`, `check:repair` and `uninstaller.test.sh` |
+| `src/services/gnome-touch-map.ts`, the editor's `followTouchMapping` and `setUpTouch` | **nothing is written or put back unless mutter's `DisplayConfig` is on the session bus** — never `dconf` run at all otherwise, which also keeps a test daemon, held off the desktop's buses, from acting on a real record. **What was there before is put back as it was: unset with `dconf reset`, never `['', '', '']`**, which mutter takes as set; a value changed since Deckhand wrote it is left alone. The mapping follows the config on disk — written once a pairing's edit is in `config.json`, put back when one is removed and at uninstall, and settled at start and after every reload, which releases only pairings saved before the file read was written — **a pairing dated by `config.json`'s time once it has it, never by when its mapping ran**, and a mapping whose turn comes after a newer config without it is not written — and one model's entry is shared by every deck of that model. **What a tap for placed decks writes is their screen's** (`screenOwner`), kept while the configuration has a deck placed there, one that is off too; it is written only for a deck the file on disk has, and dated by that file as it was when the tap was asked for. **The tap is offered by reading alone** (`astray`), only for a touchscreen no deck is paired with, not the computer's own, whose mapping names no connected screen, and only on the screens mutter says its touches do not go to; **never by the size it says it has**, which mutter goes by and a controller can have wrong. **It hears only such a touchscreen, and holds it from the desktop.** While one of a model is connected the last tap says whose it is; while two are, the first. A screen mutter has no name for ("unknown") is never written, since no mapping can match it. **Every ask of mutter ends**: on an error, on the connection's clean close (dbus-next gives it only as an `end` on its private connection) and on a one-shot deadline, since every change waits in one queue. Held by `smoke-gnome-touch-map`, `gnome-touch-map-dconf.test.sh` (the real dconf, on a scratch database), `check:virtual`, `check:repair`, `check:placed-touch` and `uninstaller.test.sh` |
 | `src/screens.ts` | **a screen's key never contains the EDID's numeric serial**: the Xeneon Edge and two identical HP monitors all report the same placeholder there; only the text serial, cleaned of unprintable bytes (one carries a NUL), tells screens apart |
 | `panel/wayland.c`, `src/drivers/virtual.ts`'s helper exit | **losing the output is not losing the screen**: the helper waits for its output to be announced again (no timer) and the daemon draws everything on its next `ready`; only the kernel's connector state ends a virtual deck. **A helper that stops unasked closes its deck's session** — listed again with its screen still connected, the session would stay open around a helper that is gone, showing nothing and reported connected. Held by `smoke-panel` (a headless KWin's output disabled and enabled) and `smoke-virtual` |
 | `panel/evdev.c` | **the paired touchscreen is grabbed, and a failed grab is an error**, never a silent read the desktop also sees; a path that is not an input device is refused unless `--touch-test-range` is given, which only tests pass |
 | `src/services/hotplug.ts` | **a display event rescans only when the connected screens or their keys changed**, and is ignored with no virtual deck configured: `drm` change events have arrived every few seconds at rest with nothing plugged in |
-| `udev/60-deckhand.rules`, `udev/deckhand-touch-access`, `editor/src/main/touch-access.ts` | **no touchscreen is readable unless it is paired as a virtual deck, and only from its pairing** (the maintainer's decision, 2026-10-17). A rule granting a touchscreen opts it out of Wayland's separation of programs' input: any program the user runs could read it, a laptop's on-screen keyboard included. So no rule at install, no rule for every touchscreen, and one entry per paired touchscreen — its IDs, and its serial when it has one — written by the root helper at pairing, removed with its deck and at uninstall. **The grant is a file ACL for the user who paired it, read only, never `TAG+="uaccess"`**: udev's tags are sticky until the device goes, and its seat rule re-grants on every re-trigger, so a uaccess grant cannot be taken back (measured). **Nothing re-triggers a touchscreen**: access is set and taken off directly. The temporary access for the tap is dropped on every path: a deck added, a cancel, no tap, the editor gone, a kill, 5 minutes. The helper takes no paths or user from its caller and refuses any serial udev would read as a pattern. Never the "mouse" twin either, a plain mouse to udev. Held by `touch-access.test.sh`, `udev-trigger.test.sh` and `check:virtual` |
+| `udev/60-deckhand.rules`, `udev/deckhand-touch-access`, `editor/src/main/touch-access.ts` | **no touchscreen stays readable unless it is paired as a virtual deck, and only from its pairing** (the maintainer's decision, 2026-10-17). A rule granting a touchscreen opts it out of Wayland's separation of programs' input: any program the user runs could read it, a laptop's on-screen keyboard included. So no rule at install, no rule for every touchscreen, and one entry per paired touchscreen — its IDs, and its serial when it has one — written by the root helper at pairing, removed with its deck and at uninstall. **The grant is a file ACL for the user who paired it, read only, never `TAG+="uaccess"`**: udev's tags are sticky until the device goes, and its seat rule re-grants on every re-trigger, so a uaccess grant cannot be taken back (measured). **Nothing re-triggers a touchscreen**: access is set and taken off directly. The temporary access for the tap is dropped on every path: a deck added, a cancel, no tap, the editor gone, a kill, 5 minutes; for the tap of a placed deck on GNOME as soon as it is made, and it is never made a rule. The helper takes no paths or user from its caller and refuses any serial udev would read as a pattern. Never the "mouse" twin either, a plain mouse to udev. Held by `touch-access.test.sh`, `udev-trigger.test.sh`, `check:virtual` and `check:placed-touch` |
 
 ## The control socket
 
@@ -1076,15 +1137,15 @@ replies, and can subscribe to `state`, `config` and `audio` events.
 
 ## Installation
 
-Per user, under the XDG directories: the app in `~/.local/share/deckhand`, a
-`systemd --user` unit, and the `deckhand` and `deckhand-editor` commands in
-`~/.local/bin`. The pieces that need root are a udev rule granting the
-logged-in user access to the decks and to `/dev/uinput`, and the touchscreen
-pairing helper, installed root-owned so that nothing the user can write runs
-as root; touchscreens are granted only one at a time, as they are paired
-(above). Uninstalling always removes the rule, every paired touchscreen's
-rule and the helper, because they let any of the user's processes synthesise
-keystrokes and read those touchscreens. On GNOME it also puts back each touchscreen mapping pairing wrote, as it was before.
+Per user, under the XDG directories: the app in `~/.local/share/deckhand`, a `systemd
+--user` unit, and the `deckhand` and `deckhand-editor` commands in `~/.local/bin`. The
+pieces that need root are a udev rule granting the logged-in user access to the decks and to
+`/dev/uinput`, and the touchscreen pairing helper, installed root-owned so that nothing the
+user can write runs as root; touchscreens are granted for good only one at a time, as they
+are paired (above). Uninstalling always removes the rule, every paired touchscreen's rule
+and the helper, because they let any of the user's processes synthesise keystrokes and read
+those touchscreens. On GNOME it also puts back each touchscreen mapping Deckhand wrote, as
+it was before.
 
 **One install script, not a package per distribution.** `scripts/install.sh`
 checks what a machine needs and names everything missing at once, and rolls

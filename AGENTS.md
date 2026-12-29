@@ -1,8 +1,8 @@
 # AGENTS.md
 
-Deckhand is a Linux daemon that drives Elgato Stream Decks and touchscreens
-used as "virtual decks", with an Electron editor and two small C helpers: the
-input helper (`helper/`) and the display helper (`panel/`).
+Deckhand is a Linux daemon that drives Elgato Stream Decks and "virtual decks", touchscreens
+used as one and panels placed on any screen, with an Electron editor and two small C
+helpers: the input helper (`helper/`) and the display helper (`panel/`).
 
 Read ARCHITECTURE.md (how it fits together, and its invariants table),
 SECURITY.md (what is in scope) and REFERENCE.md (behaviour; its "Developing"
@@ -31,7 +31,10 @@ section covers the checks and their traps) before reviewing.
   tag. A touchscreen with no serial number is matched by model, so identical
   ones share an entry. While pairing, the user briefly has read access to every
   touchscreen they cannot already read, so the daemon can see which is tapped;
-  this is dropped on every path, after 5 minutes at most.
+  this is dropped on every path, after 5 minutes at most. On GNOME the same access
+  is given for a tap that pairs nothing, which only learns which touchscreen a
+  screen with placed decks has: it is dropped as the tap is made and never becomes
+  a rule, and what is kept is GNOME's own mapping of that touchscreen.
 - No touch on a virtual deck acts while the session is locked or inactive;
   failing to read the lock state fails closed. No press on a Stream Deck acts
   then either, nor wakes the deck; but failing to read the state leaves it at
@@ -61,8 +64,9 @@ Prioritise, in order:
    command's input), the input helper.
 2. Untrusted input: imported bundles (a zip, or a bare config file:
    `editor/src/main/import-bundle.ts`), config files, data from OBS, VTube
-   Studio, Twitch and Discord, and evdev frames in the display helper
-   (`panel/evdev.c`). The input helper reads no evdev, only commands on stdin.
+   Studio, Twitch and Discord, and in the display helper evdev frames
+   (`panel/evdev.c`) and, on GNOME, X11 events, which any X11 program can send
+   (`panel/x11.c`). The input helper reads no evdev, only commands on stdin.
 3. Secrets: tokens or passwords reaching logs, exports, error messages or the
    editor.
 4. Resource use: anything that adds work at rest, leaks per redraw, or blocks
@@ -79,7 +83,8 @@ its exit code, not the tail of its output. There is no `npm test` at the root.
 
 - Daemon, at the root: `npm ci`, then `npm run typecheck`, `npm run build` and
   `npm run smoke`. Without `kwin_wayland` or a built helper, `smoke-panel`
-  prints "skipped" and passes.
+  prints "skipped" and passes, and so does `smoke-placed-gnome` without GNOME or
+  `podman`.
 - Editor, in `editor/`: `npm ci`, then `npm run typecheck`, `npm test`, and the
   `npm run check:*` scripts, which REFERENCE.md lists. They run real Electron
   against the daemon in the root `dist/`, so build the root first.
