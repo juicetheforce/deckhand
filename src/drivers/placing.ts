@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import readline from 'node:readline';
-import { around, deckBox, frameOf, pixels, type Frame } from '../deck-place.js';
+import { around, deckBox, frameOf, pixels, type Frame, type Scaling } from '../deck-place.js';
 import { largestKey, mmPerUnit } from '../panel-presets.js';
 import { against, boxOf, deskAt, drawnOut, fingerReach, HANDLE_REACH, HANDLES, inRoomOf, keepsOf, kept, moved, onDesktop, overlap, pick, placeFrom, relisted, resized, roomStart, shrunk, type Box, type Desk, type Handle, type Keeps } from '../placing.js';
 import { bar, dashes, drawHint, EDGE, ghost, guide, handle, HANDLE_SIZE, NAME, nameText, newBar, sizeTag, tag, TINT, type Bar, type Button, type Drawn, type NewBar, type Panel } from '../placing-art.js';
@@ -64,7 +64,7 @@ export interface PlacingScreen {
 /** The deck, drawn live for wherever it is being put instead of by its own helper. */
 export interface PreviewDevice {
   /** Draw it for a place and a scaling: handed to the sink once its whole page is. */
-  previewAt(virtual: VirtualDeckDef, scale: number): void;
+  previewAt(virtual: VirtualDeckDef, scaling: Scaling): void;
   /** The layout of the page it shows. */
   shownPanel(): PanelDef | undefined;
   /** Its helper is gone, so it cannot be drawn any more. */
@@ -208,6 +208,8 @@ class Overlay implements Desk {
   room = { w: 0, h: 0 };
   start = { x: 0, y: 0 };
   scale = 1;
+  /** Its screen's own scaling, where that is not what it is drawn at (deck-place.ts, Picture). */
+  screenScale: number | undefined;
   mm: number | null = null;
   /** A window through X11: on GNOME. */
   x11 = false;
@@ -281,6 +283,7 @@ class Overlay implements Desk {
     const [sx, sy] = (event.start as number[] | undefined) ?? [0, 0];
     this.start = { x: Math.max(0, Math.min(sx, w - rw)), y: Math.max(0, Math.min(sy, h - rh)) };
     this.scale = Number(event.scale);
+    this.screenScale = event.screenScale === undefined ? undefined : Number(event.screenScale);
     this.x11 = event.surface === 'x11-window';
     this.mm = mmPerUnit({ width: w, height: h, widthMm: this.info.widthMm, heightMm: this.info.heightMm });
     this.sent.clear();
@@ -726,11 +729,12 @@ export class Placing {
   /** A deck drawn for what it is now — its size and its screen's scaling — one at a time, the newest when it is done. */
   private drawDeck(item: Item): void {
     const { output, place } = item.target();
-    const key = JSON.stringify([place.size, item.desk.scale]);
+    const { scale, screenScale } = item.desk;
+    const key = JSON.stringify([place.size, scale, screenScale]);
     if (key === item.asked || item.drawing || !item.device) return;
     item.asked = key;
     item.drawing = true;
-    item.device.previewAt({ ...item.virtual, output, place }, item.desk.scale);
+    item.device.previewAt({ ...item.virtual, output, place }, { scale, screenScale });
   }
 
   /** A deck's picture, its shadow round it, where it is. */

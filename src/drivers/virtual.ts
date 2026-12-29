@@ -16,7 +16,7 @@ import type { PairReply } from '../control/protocol.js';
 import { defaultPanelOf, gridArea, gridIn, makePanel, pagePanelOf, showable } from '../panel-presets.js';
 import type { Config, LayoutDef, PageBackgroundDef, PanelDef, PlaceDef, TouchDeviceDef, VirtualDeckDef } from '../types.js';
 import { renderAsleep, renderFramed, type Title } from '../deck-frame.js';
-import { deckBox, frameOf, pixels, placedGeometry, placeText, type DeckBox, type Frame } from '../deck-place.js';
+import { deckBox, frameOf, pixels, placedGeometry, placeText, type DeckBox, type Frame, type Scaling } from '../deck-place.js';
 import { backgroundOf, colorGround, isPlainBlack, pictureOf, renderGround, type Ground } from '../page-background.js';
 import { ownName, screenName } from '../screen-name.js';
 import type { NameLook } from '../name-strip.js';
@@ -914,12 +914,12 @@ class PanelDevice implements DeckDevice, PreviewDevice {
     this.inFlight = this.holding = false;
   }
 
-  previewAt(virtual: VirtualDeckDef, scale: number): void {
+  previewAt(virtual: VirtualDeckDef, { scale, screenScale }: Scaling): void {
     const next = placedOf(virtual, this.title);
     if (!this.sink || !next) return;
     const { width, height, room } = next.box;
     this.placed = next;
-    this.ready = { ...this.ready, scale, width: pixels(room.left + width + room.right, scale), height: pixels(room.top + height + room.bottom, scale) };
+    this.ready = { ...this.ready, scale, screenScale, width: pixels(room.left + width + room.right, scale), height: pixels(room.top + height + room.bottom, scale) };
     this.awaitPage();
     for (const listener of this.redrawListeners) listener();
   }
@@ -1224,6 +1224,12 @@ export class PairingError extends Error {
   ) {
     super(message);
   }
+}
+/** Placing that ended with nothing placed: why, in the journal, and as the one who asked is told. */
+function notPlaced(err: unknown): unknown {
+  if (!(err instanceof PlacingError)) return err;
+  console.log(`[virtual] nothing was placed: ${err.message}`);
+  return new PairingError(err.code, err.message);
 }
 
 /** A deck to be made (`placeNew`). */
@@ -1620,8 +1626,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
         }
         return placed;
       } catch (err) {
-        if (err instanceof PlacingError) throw new PairingError(err.code, err.message);
-        throw err;
+        throw notPlaced(err);
       } finally {
         const there = listScreens();
         const inUseNow = filledOf(there);
@@ -1675,8 +1680,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
         if (grid) there = new Promise<void>((resolve) => (arriving = { place: placeKey(output, place), shown: resolve }));
         return { output, place, widthMm: place.size.width * mm, heightMm: place.size.height * mm };
       } catch (err) {
-        if (err instanceof PlacingError) throw new PairingError(err.code, err.message);
-        throw err;
+        throw notPlaced(err);
       } finally {
         placing = null;
         stopWatching();

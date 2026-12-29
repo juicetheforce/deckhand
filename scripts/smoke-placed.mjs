@@ -1098,9 +1098,9 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
     const SHOT = path.join(TMP, 'shot.ppm');
     const PID = path.join(TMP, 'helper.pid');
     const SAID = path.join(TMP, 'said.log');
-    /** What a helper by itself says first; one that dies without a word, or says none, is not waited for. */
-    const firstWord = (proc) => Promise.race([
-      new Promise((resolve) => proc.stdout.once('data', (chunk) => resolve(chunk.toString()))),
+    /** What a helper by itself says first, or first of a kind; one that dies without a word, or says none, is not waited for. */
+    const firstWord = (proc, kind = '') => Promise.race([
+      new Promise((resolve) => proc.stdout.on('data', (chunk) => chunk.toString().split('\n').forEach((line) => line !== '' && line.includes(kind) && resolve(line)))),
       new Promise((resolve) => proc.once('exit', (code, signal) => setTimeout(() => resolve(`it ended, ${signal ?? code}, saying nothing`), 200))),
       sleep(8000).then(() => 'nothing said'),
     ]);
@@ -1112,9 +1112,9 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
       const display = 90 + (process.pid % 100);
       const server = spawn('Xwayland', [`:${display}`, '-rootless', '-noreset', '-ac'], { env: desk, stdio: 'ignore' });
       check('an X server on it', await until(() => existsSync(`/tmp/.X11-unix/X${display}`)));
-      for (const [what, args] of [['placed', ['--place', 'top-left,3,0,333,98,0,0,0,0,0,1']], ['over its whole screen', []]]) {
+      for (const [what, args] of [['placed', ['--place', 'top-left,3,0,333,98,0,0,0,0,0,1']], ['over its whole screen', []], ['decks are placed on', ['--overlay', '--keyboard']]]) {
         const alone = spawn(HELPER, ['--output', 'Virtual-0', ...args], { env: { ...desk, DISPLAY: `:${display}` }, stdio: ['pipe', 'pipe', 'inherit'] });
-        const line = await firstWord(alone);
+        const line = await firstWord(alone, '"ready"');
         const loaded = alone.exitCode === null && alone.signalCode === null ? readFileSync(`/proc/${alone.pid}/maps`, 'utf8') : '';
         check(`with X11 there, one ${what} is a layer surface all the same, and no X11 library is loaded`, /"surface":"layer-shell"/.test(line) && !/"pixels"/.test(line) && !/libX|libxcb/.test(loaded), line);
         alone.stdin.on('error', () => undefined);

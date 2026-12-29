@@ -214,7 +214,7 @@ static struct fit now;
 static XRectangle screen_now; /* the screen it is on, in X11's pixels */
 static struct { int x, y, w, h, strip; } window_at; /* the window as last put, an overlay's two as one */
 static int up; /* it is shown */
-static unsigned long down_since; /* the request that last took it down */
+static unsigned long down_since; /* the request that last took it down, an overlay's second */
 
 static int gcd(int a, int b) {
   while (b) { int rest = a % b; a = b; b = rest; }
@@ -857,6 +857,13 @@ static void button(const XButtonEvent *e) {
   }
 }
 
+/* Of the mouse or a finger from before the window was last taken down, and only read now: that lifted them all, and for a press
+ * told of after it no lift would come. */
+static int from_before(const XEvent *e) { return (long)(e->xany.serial - down_since) < 0; }
+
+/* A finger let go of by this side. Xwayland never ends one whose window went, and every X11 program is then told the left button is held. */
+static void give_up(int device, int id, Window on) { x.XIAllowTouchEvents(dpy, device, (unsigned)id, on, XIRejectTouch); }
+
 int x11_dispatch(void) {
   int changed = 0;
   while (x.XEventsQueued(dpy, QueuedAfterReading) > 0) {
@@ -879,14 +886,14 @@ int x11_dispatch(void) {
       if (e.xclient.message_type == new_manager && (Atom)e.xclient.data.l[1] == manager && !managed) ask_manager();
     } else if (!pressable) {
       continue;
-    } else if ((long)(e.xany.serial - down_since) < 0) {
-      /* Of the mouse or a finger from before the window was last taken down, and only read now: that lifted them all, and
-       * for a press told of after it no lift would come. */
-      continue;
     } else if (e.type == GenericEvent && xi_opcode && e.xcookie.extension == xi_opcode) {
       if (!x.XGetEventData(dpy, &e.xcookie)) continue;
-      finger(e.xcookie.data);
+      const XIDeviceEvent *touch = e.xcookie.data;
+      if (!from_before(&e)) finger(touch);
+      else if (touch->evtype == XI_TouchBegin) give_up(touch->deviceid, touch->detail, touch->event);
       x.XFreeEventData(dpy, &e.xcookie);
+    } else if (from_before(&e)) {
+      continue;
     } else if (e.xany.send_event) {
       continue; /* a program's word for the mouse, which any with X11 can send, and a press here runs a key */
     } else if (e.type == ButtonPress || e.type == ButtonRelease) {
@@ -933,14 +940,13 @@ void x11_hide(void) {
     for (int i = 0; i < MAX_FINGERS; i++) {
       if (!fingers[i].used) continue;
       input.contact(FINGER_CONTACT + i, 0, 0, 0);
-      /* Given up first: Xwayland never ends one whose window went, and every X11 program is then told the left button is held. */
-      if (up) x.XIAllowTouchEvents(dpy, fingers[i].device, (unsigned)fingers[i].id, fingers[i].on, XIRejectTouch);
+      if (up) give_up(fingers[i].device, fingers[i].id, fingers[i].on);
       fingers[i].used = 0;
     }
   }
   if (up) {
-    down_since = NextRequest(dpy);
     if (strip) x.XUnmapWindow(dpy, strip);
+    down_since = NextRequest(dpy);
     x.XUnmapWindow(dpy, win);
   }
   up = 0;

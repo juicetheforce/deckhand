@@ -102,14 +102,20 @@ const sizeIn = (file) => {
 const size = () => sizeIn(process.env.FAKE_PANEL_SIZE_FILE) ?? [width, height];
 /** The placing overlay's screen: FAKE_PANEL_DESKS, as JSON, gives each output's { screen, room, scale }. */
 const desk = () => JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output] ?? { screen: [0, 0, 1920, 1080], room: [1920, 1080], scale: 1 };
+/** What an overlay is made to say. Through X11 none hears Esc, says a place in the room for the pointer, or says anything of it before it is ready: a test that has it do so tests nothing. */
+const saying = (event, early = false) => {
+  const never = overlay && desk().surface === 'x11-window' && (early || event.ev === 'esc' || (event.ev === 'enter' && !event.dimmed));
+  if (never) record({ type: 'never', said: event });
+  else say(event);
+};
 const ready = () => {
   if (overlay) {
     const d = desk();
     // Through X11 its picture is the whole screen's.
     const [w, h] = d.surface === 'x11-window' ? d.screen.slice(2) : d.room;
-    for (const event of d.before ?? []) say(event);
+    for (const event of d.before ?? []) saying(event, true);
     say({ ev: 'ready', output, width: Math.round(w * d.scale), height: Math.round(h * d.scale), scale: d.scale, transform: 0, surface: d.surface ?? 'layer-shell', screen: d.screen, room: d.room, start: d.start ?? [0, 0] });
-    if (d.after) setTimeout(() => d.after.events.forEach(say), d.after.ms);
+    if (d.after) setTimeout(() => d.after.events.forEach((event) => saying(event)), d.after.ms);
     return;
   }
   const [w, h] = place ? pictureOf(place) : size();
@@ -131,11 +137,7 @@ if (process.env.FAKE_PANEL_INPUT_DIR) {
       text += chunk;
       let nl;
       while ((nl = text.indexOf('\n')) >= 0) {
-        const said = JSON.parse(text.slice(0, nl));
-        // Through X11 no overlay hears Esc, nor says a place in the room for the pointer: a test that has it do so tests nothing.
-        const never = overlay && desk().surface === 'x11-window' && (said.ev === 'esc' || (said.ev === 'enter' && !said.dimmed));
-        if (never) record({ type: 'never', said });
-        else process.stdout.write(text.slice(0, nl + 1));
+        saying(JSON.parse(text.slice(0, nl)));
         text = text.slice(nl + 1);
       }
     });
@@ -211,7 +213,7 @@ process.stdin.on('data', (chunk) => {
       }
     } else if (type === 'D') {
       record({ type, color: [body[0], body[1], body[2]], alpha: body[3] });
-      if (body[3] > 0) for (const event of JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output]?.dimmed ?? []) say(event);
+      if (body[3] > 0) for (const event of JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output]?.dimmed ?? []) saying(event);
     } else if (type === 'S') {
       record({ type, id: body[0], w: body.readUInt32LE(1), h: body.readUInt32LE(5), bytes: body.length - 9, middle: [...body.subarray(9 + (Math.floor(body.readUInt32LE(5) / 2) * body.readUInt32LE(1) + Math.floor(body.readUInt32LE(1) / 2)) * 4).subarray(0, 4)] });
       say({ ev: 'drawn' });

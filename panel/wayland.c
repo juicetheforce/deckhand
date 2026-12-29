@@ -485,8 +485,11 @@ static const struct wl_output_listener output_listener = { .geometry = output_ge
 
 static void xdg_output_position(void *data, struct zxdg_output_v1 *x, int32_t at_x, int32_t at_y) {
   (void)x;
-  ((struct output *)data)->logical_x = at_x;
-  ((struct output *)data)->logical_y = at_y;
+  struct output *o = data;
+  /* A layer surface goes with its screen; a window through X11 is put where that is. */
+  if (on_x11 && o == target && (o->logical_x != at_x || o->logical_y != at_y)) output_resized = 1;
+  o->logical_x = at_x;
+  o->logical_y = at_y;
 }
 static void xdg_output_size(void *data, struct zxdg_output_v1 *x, int32_t w, int32_t h) {
   (void)x;
@@ -556,16 +559,18 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
   }
 }
 
+static void drop_seat(void) {
+  drop_pointer();
+  drop_touch();
+  if (keyboard) wl_keyboard_release(keyboard);
+  keyboard = NULL;
+  wl_seat_destroy(seat);
+  seat = NULL;
+}
+
 static void registry_global_remove(void *data, struct wl_registry *r, uint32_t name) {
   (void)data; (void)r;
-  if (seat && name == seat_global) {
-    drop_pointer();
-    drop_touch();
-    if (keyboard) wl_keyboard_release(keyboard);
-    keyboard = NULL;
-    wl_seat_destroy(seat);
-    seat = NULL;
-  }
+  if (seat && name == seat_global) drop_seat();
   for (int i = 0; i < MAX_OUTPUTS; i++) {
     struct output *o = &outputs[i];
     if (!o->wl || o->global != name) continue;
@@ -1146,14 +1151,7 @@ static int put_x11(void) {
   if (!x11_there) return 0;
   int w = current->width, h = current->height;
   current->transform = target->transform;
-  if (place.overlay) {
-    /* Where things are put on it is measured in the room, so another room is another overlay. */
-    static int was[4];
-    int room[4];
-    x11_room(&room[0], &room[1], &room[2], &room[3]);
-    x11_owed |= memcmp(was, room, sizeof was) != 0;
-    memcpy(was, room, sizeof was);
-  } else if (!place.on) {
+  if (!on_desktop()) {
     /* The size a deck here is laid out for stays what the full-screen window gives it; what it is drawn at is the screen's own. */
     int scale = target->scale > 0 ? target->scale : 1;
     current->pixels_w = w;
@@ -1166,6 +1164,14 @@ static int put_x11(void) {
     current->screen_scale = own - current->scale > 0.001 || current->scale - own > 0.001 ? own : 0;
     /* From 133% to 167% the picture is the same size, and what the daemon is told of the screen is not. */
     x11_owed |= current->screen_scale != was;
+  }
+  if (place.overlay) {
+    /* Where things are put on it is measured in the room, and between screens by where each is, so either another is another overlay. */
+    static int was[6];
+    int is[6] = { target->logical_x, target->logical_y };
+    x11_room(&is[2], &is[3], &is[4], &is[5]);
+    x11_owed |= memcmp(was, is, sizeof was) != 0;
+    memcpy(was, is, sizeof was);
   }
   if (fit != X11_NEW && !x11_owed) return 0;
   x11_owed = 0;
@@ -1225,13 +1231,8 @@ static int open_x11(struct panel_output *info, char *err, size_t errlen) {
   current = info;
   snprintf(info->name, sizeof info->name, "%s", target_name);
   info->surface_kind = "x11-window";
-  /* The mouse and the fingers come through X11 too. */
-  if (seat) {
-    drop_pointer();
-    drop_touch();
-    wl_seat_destroy(seat);
-    seat = NULL;
-  }
+  /* The mouse and the fingers come through X11 too, and no keys come at all. */
+  if (seat) drop_seat();
   struct timespec from, at;
   clock_gettime(CLOCK_MONOTONIC, &from);
   for (;;) {

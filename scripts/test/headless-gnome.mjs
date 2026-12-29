@@ -34,6 +34,8 @@
  *                            { width, height, data, at }: data red, green, blue and alpha, at when it was painted
  *   overview(on)             its overview opened or closed; true once it is, and it throws if it does not
  *   focused()                the title of the window that has the keyboard, or null
+ *   heldUp(fn)               fn done with Xwayland stopped: what the hand does and what programs ask of X11 meanwhile it then finds
+ *                            together, and takes the hand's first
  *   ask(js)                  anything of GNOME Shell's own, from inside it: ask('Main.layoutManager.monitors.length')
  *   log()                    what it has written, its own words about X11 and windows included
  *   stop()                   and nothing is left: no process, no directory. Also run if the test ends any other way
@@ -550,6 +552,16 @@ export async function startGnome({ dir = os.tmpdir(), screens = [{ width: 1920, 
         throw new Error(`the overview did not ${on ? 'open' : 'close'}`);
       },
       focused: () => ask('global.display.focus_window?.title ?? null'),
+      async heldUp(fn) {
+        const xwayland = Number(spawnSync('pgrep', ['-P', String(shell.child.pid), 'Xwayland']).stdout);
+        if (!xwayland) throw new Error('no Xwayland to hold up');
+        process.kill(xwayland, 'SIGSTOP');
+        try {
+          return await fn();
+        } finally {
+          process.kill(xwayland, 'SIGCONT');
+        }
+      },
       ask,
       log,
       pid: shell.child.pid,

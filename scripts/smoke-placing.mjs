@@ -353,7 +353,12 @@ all = (await frames()).slice(at);
 const made = all.filter((f) => f.type === 'W');
 const firstShown = all.findIndex((f) => f.type === 'H' && f.on === false && f.by === made[0]?.by);
 check('both have surfaces of their own on that screen, the one on top made last, once the other is shown', firstShown >= 0 && firstShown < all.indexOf(made[1]) && made.length === 2 && made.every((f) => f.output === 'Virtual-1') && made[0].by !== made[1].by && all.filter((f) => f.type === 'H' && f.on === false).length === 2 && (await (async () => { const start = (await frames()).find((f) => f.type === 'start' && f.place?.startsWith('top-left,700')); return made[0].by === start.pid; })()), made);
-check('…and only then do the overlays go', all.map((f) => f.type === 'H' && f.on === false).lastIndexOf(true) < all.findIndex((f) => f.type === 'Q') && all.filter((f) => f.type === 'Q').length === 2, all.map((f) => f.type).join(' '));
+/** Whether the overlays went only once every deck's own surface, or that of one helper, had its page: by the clock, since each helper writes what it is told when it comes to it. */
+const wentAfter = (frames, by) => {
+  const shown = frames.filter((f) => f.type === 'H' && f.on === false && (by === undefined || f.by === by)).at(-1);
+  return shown !== undefined && frames.find((f) => f.type === 'Q')?.ms >= shown.ms - 50;
+};
+check('…and only then do the overlays go', wentAfter(all) && all.filter((f) => f.type === 'Q').length === 2, all.map((f) => `${f.type}${f.ms ? f.ms % 100000 : ''}`).join(' '));
 check('…at once: a surface drawn is one that is seen, but through X11', all.find((f) => f.type === 'Q').ms - all.filter((f) => f.type === 'H' && !f.on).at(-1).ms < 100, all.find((f) => f.type === 'Q').ms - all.filter((f) => f.type === 'H' && !f.on).at(-1).ms);
 await scan();
 check('a scan before it is saved leaves it there', shownOn(KEY) === 'Virtual-1' && !(await frames()).slice(at + all.length).some((f) => f.type === 'W' || f.type === 'P'));
@@ -740,7 +745,7 @@ await overlaysGone(run.from);
 check('its deck there, they go at once, not when they would have anyway', Date.now() - shownAt < 600, Date.now() - shownAt);
 after = (await frames()).slice(at);
 const madeBy = after.find((f) => f.type === 'start' && f.place)?.pid;
-check('…and only then do the overlays go', after.findIndex((f) => f.type === 'H' && f.on === false && f.by === madeBy) >= 0 && after.findIndex((f) => f.type === 'H' && f.on === false) < after.findIndex((f) => f.type === 'Q') && madeBy !== undefined && shownOn('made') === 'Virtual-1', after.map((f) => f.type).join(' '));
+check('…and only then do the overlays go', madeBy !== undefined && wentAfter(after, madeBy) && shownOn('made') === 'Virtual-1', after.map((f) => f.type).join(' '));
 await become({ [KEY]: {}, under: {} });
 run = await beginNew({ grid: GRID });
 at = (await frames()).length;
@@ -832,6 +837,8 @@ console.log('on GNOME');
   check('against the top bar and the dock: at the room\'s corner, each edge by its own name there', cornered && shows(seen, 'topBar').length === 1 && shows(seen, 'taskbar').length === 1 && shows(seen, 'screenEdge').length === 0 && shows(seen, 'taskbar')[0].w < shows(seen, 'topBar')[0].w, seen.map((e) => e.id));
   await move('Virtual-0', 1536 + 67 + 700, 32 + 400);
   await up('Virtual-0');
+  // That screen's first word of the pointer comes now, a place on the whole of it: nothing to work out where its room starts from.
+  await tell('Virtual-1', { ...pointer, x: 767, y: 432 });
   await down('Virtual-1', 700, 400);
   await move('Virtual-1', 700 - 1603, 400);
   check('let go over that screen, and dragged back: exact, by where its room was said to start', await settles('Virtual-0', 1.25, 0, { ...HOME, x: 700 - 48, y: 400 + 32 - 48 }), deckOn(await last(run.from, 'Virtual-0'), 1.25));
@@ -844,6 +851,9 @@ console.log('on GNOME');
   await become({ [KEY]: {}, away: AWAY });
   await sleep(400);
   run = await begin(2);
+  await down('Virtual-0', HOME.x + 48, HOME.y + 48);
+  await move('Virtual-0', HOME.x - 252, HOME.y - 152);
+  await up('Virtual-0');
   run.abort.abort();
   await until(() => run.over !== null);
   await sleep(400);
@@ -853,8 +863,9 @@ console.log('on GNOME');
     return last.find((f) => f.type === 'Q' && f.of)?.ms - last.filter((f) => f.type === 'H' && !f.on).at(-1)?.ms;
   };
   const stayed = await timed(run.from);
+  const put = (await frames()).slice(run.from).filter((f) => f.type === 'P').map((f) => f.place.split(',').slice(0, 3).join()).filter((p) => p !== 'top-left,5000,100').join();
   check('the overlays stay until the decks\' own windows can be seen', stayed >= 120 && stayed < 1000, stayed);
-  check('no overlay says Esc there: the app that asked goes, and all is as it was', run.over.code === 'cancelled' && shownOn(KEY) === 'Virtual-0' && (await until(() => !sessions.has('away'))), run.over);
+  check('no overlay says Esc there: the app that asked goes, and all is as it was', run.over.code === 'cancelled' && shownOn(KEY) === 'Virtual-0' && put === 'bottom-right,24,24' && (await until(() => !sessions.has('away'))), [run.over, put]);
 
   await onDesks({ ...GNOME, 'Virtual-1': { ...GNOME['Virtual-1'], after: undefined } });
   run = await begin(2);
@@ -875,6 +886,18 @@ console.log('on GNOME');
   run = await begin(2);
   await tell('Virtual-1', { ev: 'ready', output: 'Virtual-1', scale: 1, surface: 'x11-window', screen: GNOME['Virtual-1'].screen, room: [1920, 1048], start: [0, 32] });
   check('its room another meanwhile: given up', await until(() => run.over?.code === 'cancelled', 2000), run.over);
+  await sleep(400);
+
+  // One plugged in and turned off in the desktop's settings, the first of them: no other is started in its place, since none has the keyboard.
+  await sysfs.plug('DP-0', 'connected', monitor('0000', 'Closed'), ['1920x1080']);
+  await onDesks({ ...GNOME, 'DP-0': { off: true } });
+  await sleep(300);
+  run = await begin(2);
+  const helpers = (await frames()).slice(run.from).filter((f) => f.type === 'Q' || (f.type === 'start' && f.overlay && f.output !== 'DP-0'));
+  check('a screen turned off in its settings: one overlay on each of the others, and the bar where the pointer is', helpers.map((f) => f.type).join() === 'start,start' && shows(await last(run.from, 'Virtual-1'), 'bar').length === 1, helpers);
+  run.abort.abort();
+  await until(() => run.over !== null);
+  await sysfs.unplugConnector('DP-0');
   await sleep(400);
 
   // One screen: the bar can be on no other, so nothing is waited for.
@@ -924,6 +947,21 @@ console.log('on GNOME');
   await pressNew(run, 'Cancel');
   check('no stand-in said what GNOME\'s helper never does', !(await frames()).some((f) => f.type === 'never'), (await frames()).filter((f) => f.type === 'never'));
   await onDesks(DESKS);
+}
+
+console.log('the pointer on the second screen, on KDE');
+{
+  await become({ [KEY]: {}, under: {} });
+  await onDesks({ ...DESKS, 'Virtual-0': { ...DESKS['Virtual-0'], before: undefined }, 'Virtual-1': { ...DESKS['Virtual-1'], before: [{ ev: 'enter', dimmed: true, x: 300, y: 330 }] } });
+  run = await begin(2);
+  check('told of before the overlay there is: the bar is on that screen', shows(await last(run.from, 'Virtual-1'), 'bar').length === 1 && shows(await last(run.from, 'Virtual-0'), 'bar').length === 0);
+  // The same still pointer, told its place in the room: so that starts 30 down, below a taskbar along the top, and a deck dragged off it is that much lower.
+  await tell('Virtual-1', { ev: 'enter', dimmed: false, x: 300, y: 300 });
+  await down('Virtual-1', THERE.x + 48, THERE.y + 48);
+  await move('Virtual-1', 400 + 48 - 1536, 200 + 48);
+  await up('Virtual-1');
+  check('…and where its room starts comes of the two places the pointer is told', await until(async () => same(deckOn(await last(run.from, 'Virtual-0'), 1.25, 1), { ...THERE, x: 400, y: 230 }), 2000), deckOn(await last(run.from, 'Virtual-0'), 1.25, 1));
+  await giveUp(run);
 }
 
 console.log('no pointer told of, on KDE');

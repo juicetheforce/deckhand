@@ -281,20 +281,18 @@ static void emit_device(const char *ev, const char *path, const char *message) {
 
 static void emit_ready(void) {
   char line[500];
+  size_t n = (size_t)snprintf(line, sizeof line, "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%.10g,\"transform\":%d,\"surface\":\"%s\"",
+                              out.name, place.on ? out.picture_w : out.width, place.on ? out.picture_h : out.height, out.scale, out.transform, out.surface_kind);
   if (place.overlay) {
     int x, y, w, h, room_w, room_h, start_x, start_y;
     platform_layout(&x, &y, &w, &h, &room_w, &room_h);
     platform_room_start(&start_x, &start_y);
-    snprintf(line, sizeof line, "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%.10g,\"transform\":%d,\"surface\":\"%s\",\"screen\":[%d,%d,%d,%d],\"room\":[%d,%d],\"start\":[%d,%d]}",
-             out.name, out.width, out.height, out.scale, out.transform, out.surface_kind, x, y, w, h, room_w, room_h, start_x, start_y);
-    emit(line);
-    return;
+    n += (size_t)snprintf(line + n, sizeof line - n, ",\"screen\":[%d,%d,%d,%d],\"room\":[%d,%d],\"start\":[%d,%d]", x, y, w, h, room_w, room_h, start_x, start_y);
+  } else if (out.pixels_w > 0) {
+    n += (size_t)snprintf(line + n, sizeof line - n, ",\"pixels\":[%d,%d]", out.pixels_w, out.pixels_h);
   }
-  int n = snprintf(line, sizeof line, "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%.10g,\"transform\":%d,\"surface\":\"%s\"",
-                   out.name, place.on ? out.picture_w : out.width, place.on ? out.picture_h : out.height, out.scale, out.transform, out.surface_kind);
-  if (out.pixels_w > 0) n += snprintf(line + n, sizeof line - (size_t)n, ",\"pixels\":[%d,%d]", out.pixels_w, out.pixels_h);
-  if (place.on && out.screen_scale > 0) n += snprintf(line + n, sizeof line - (size_t)n, ",\"screenScale\":%.10g", out.screen_scale);
-  snprintf(line + n, sizeof line - (size_t)n, "}");
+  if ((place.on || place.overlay) && out.screen_scale > 0) n += (size_t)snprintf(line + n, sizeof line - n, ",\"screenScale\":%.10g", out.screen_scale);
+  snprintf(line + n, sizeof line - n, "}");
   emit(line);
 }
 

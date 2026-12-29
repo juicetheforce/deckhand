@@ -1,5 +1,5 @@
 import { DEFAULTS } from '../config-common.js';
-import { deckBox, frameOf, pixels, placedGeometry } from '../deck-place.js';
+import { deckBox, frameOf, pixels, placedGeometry, type Scaling } from '../deck-place.js';
 import { renderFramed } from '../deck-frame.js';
 import { geometryOfPanel } from '../geometry.js';
 import { remakeGrid } from '../placing.js';
@@ -27,15 +27,16 @@ export class NewDeck implements PreviewDevice {
     return this.look.panel;
   }
 
-  previewAt(virtual: VirtualDeckDef, scale: number): void {
-    if (this.look.panel) void this.draw(this.look.panel, virtual, scale).catch((err) => console.error(`[virtual] the new deck could not be drawn: ${(err as Error).message}`));
+  previewAt(virtual: VirtualDeckDef, scaling: Scaling): void {
+    if (this.look.panel) void this.draw(this.look.panel, virtual, scaling).catch((err) => console.error(`[virtual] the new deck could not be drawn: ${(err as Error).message}`));
   }
 
-  private async draw(panel: PanelDef, virtual: VirtualDeckDef, scale: number): Promise<void> {
+  private async draw(panel: PanelDef, virtual: VirtualDeckDef, scaling: Scaling): Promise<void> {
+    const { scale } = scaling;
     const place = virtual.place!;
     const frame = frameOf(virtual.frame);
     const { width, height, room } = deckBox(place, frame);
-    const picture = { scale, width: pixels(room.left + width + room.right, scale), height: pixels(room.top + height + room.bottom, scale) };
+    const picture = { ...scaling, width: pixels(room.left + width + room.right, scale), height: pixels(room.top + height + room.bottom, scale) };
     const ground = await renderFramed(this.look.background, place, frame, picture, { text: this.look.name, font: this.look.defaults?.labelFont });
     const { keys } = placedGeometry(geometryOfPanel(remakeGrid(panel, place.size), ''), place, frame, picture);
     const { builtinIconSize, labelColor, labelSize, labelPosition, background } = { ...DEFAULTS, ...this.look.defaults };
