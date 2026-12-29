@@ -1584,8 +1584,8 @@ Each has been hit more than once.
   calls on import).
 - **A test daemon on the desktop's own D-Bus buses sees the desktop's
   state.** The daemon follows logind's lock state on the system bus: while
-  the session is locked, or is not the active one, a Stream Deck sleeps —
-  its first press only wakes it — and a virtual deck takes no touches. A
+  the session is locked, or is not the active one, a Stream Deck is dark and
+  its keys do nothing, and a virtual deck takes no touches. A
   suite that presses a key then passes with the screen unlocked and fails
   if the screen locks during the run. On the session bus the daemon finds
   the desktop's media players and its power management's inhibitions.

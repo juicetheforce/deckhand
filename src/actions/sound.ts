@@ -66,6 +66,12 @@ function checkOutput(params: ActionDef, node: string | null): void {
   throw new Error(`output ${label} is not present`);
 }
 
+/**
+ * Hold to play: the newest press of each sound, until it is let go. One let go
+ * while its file is still being looked at must not start: nothing would stop it.
+ */
+const held = new Map<string, symbol>();
+
 export const play: ActionHandler = {
   async execute(ctx, params) {
     const spec = specOf(params);
@@ -78,8 +84,11 @@ export const play: ActionHandler = {
       ctx.log(`sound: stopped ${name}`);
       return;
     }
+    const press = Symbol(id);
+    if (mode === 'hold') held.set(id, press);
     await sounds.checkFile(spec.file);
     checkOutput(params, spec.node);
+    if (mode === 'hold' && held.get(id) !== press) return;
     // Restart, and a hold pressed again before the last one's release: from the beginning.
     if (mode === 'playRestart' || mode === 'hold') sounds.stop(id);
     if (mode === 'loopStop') await sounds.loop(id, spec);
@@ -94,9 +103,16 @@ export const play: ActionHandler = {
   async release(ctx, params) {
     if (modeOf(params) !== 'hold') return false;
     const id = idOf(params);
-    if (id === null || !sounds.stop(id)) return false;
+    if (id === null) return false;
+    held.delete(id);
+    if (!sounds.stop(id)) return false;
     ctx.log(`sound: let go, stopped ${String(params.file).split('/').pop()}`);
     return true;
+  },
+
+  /** Let go with no lift, by a lock say: a sound held to play stops then, for the finger's own lift no longer reaches it. */
+  async letGo(ctx, params) {
+    await play.release?.(ctx, params, 0);
   },
 
   iconState: (params) => {

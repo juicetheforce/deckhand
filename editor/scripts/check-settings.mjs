@@ -445,6 +445,8 @@ r.colourEscCloses = await inPage(editor, 'settings', "(() => { window.dispatchEv
 
 // Sleep when the screen locks: on by default, in config.json because the daemon sleeps the decks.
 r.sleepShown = await inPage(editor, 'settings', "[document.querySelector('#settings-sleep-on-lock').checked, document.querySelector('#settings-sleep-on-lock').disabled]");
+// The line under it, and that it fits on one: a locked session's decks do nothing whatever the switch says (src/sleep.ts).
+r.sleepLine = await inPage(editor, 'settings', "(() => { const line = document.querySelector('[data-settings-group=sleep] .sp-row-detail'); const text = document.createRange(); text.selectNodeContents(line); return { says: line.textContent, lines: text.getClientRects().length }; })()");
 await inPage(editor, 'settings', clickIn('#settings-sleep-on-lock'));
 r.sleepOffSaved = await until(async () => (await configJson()).defaults?.sleep?.onLock === false);
 
@@ -784,6 +786,7 @@ check('Tab out of an open list closes it, on its trigger, and leaves the browser
 });
 check('Sleep when the screen locks: on by default, off saved in config.json, and Reset to defaults turns it on', () => {
   assert.deepEqual(r.sleepShown, [true, false]);
+  assert.deepEqual(r.sleepLine, { says: 'Stream Decks go dark until you unlock. On or off, their keys do nothing while locked.', lines: 1 });
   assert.equal(r.sleepOffSaved, true);
   assert.equal(r.sleepBackOn, true);
 });

@@ -195,7 +195,7 @@ export function SettingsWindow() {
               <Group heading="Sleep" data-settings-group="sleep">
                 <Row
                   title="Sleep when the screen locks"
-                  detail={noConfig ? 'Needs config.json to be open' : 'Stream Decks go dark until you unlock or press a key'}
+                  detail={noConfig ? 'Needs config.json to be open' : 'Stream Decks go dark until you unlock. On or off, their keys do nothing while locked.'}
                   htmlFor="settings-sleep-on-lock"
                 >
                   <Switch id="settings-sleep-on-lock" checked={sleepOnLock ?? true} disabled={noConfig} onChange={(on) => changeSleep({ onLock: on })} />
