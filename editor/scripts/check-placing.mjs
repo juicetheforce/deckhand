@@ -11,7 +11,9 @@
 //   size of both; every grid page of the resized one made again for that size
 //   with its keys kept, in every profile; a custom page untouched; nothing of
 //   any other deck changed; and the rows follow.
-// - Esc changes nothing and says nothing.
+// - Esc changes nothing and says nothing: on the screens, whose overlay has the
+//   keyboard on KDE, and in Settings, which keeps it on GNOME. The key is heard
+//   there only while decks are being placed.
 // - Its screen unplugged: the row says only that it is not connected, with no
 //   Turn off; Reposition… brings it up on the main screen, and Done without
 //   moving it leaves its config as it was.
@@ -248,6 +250,26 @@ await sleep(600);
 r.afterEsc = JSON.stringify(await onDisk()) === JSON.stringify(r.after);
 r.escNotice = await noticeText();
 
+// ESC as on GNOME, where nothing on the screens has the keyboard: pressed in Settings, the button clicked greyed out meanwhile.
+await inPage(editor, 'settings', "(window.__keys = [], window.addEventListener('keydown', (e) => window.__keys.push(e.key)), true)");
+editor.send('settings-key Escape');
+await sleep(300);
+r.escAtRest = await inPage(editor, 'settings', 'window.__keys.splice(0)');
+run = await begin();
+await tell('eDP-1', at('eDP-1', 'down', 60 + 89, 60 + 89), at('eDP-1', 'move', 60 + 189, 60 + 189), at('eDP-1', 'up'));
+r.escKeyBefore = await inPage(editor, 'settings', `document.querySelector('${REPOSITION}').disabled`);
+editor.send('settings-key Escape');
+r.escKey = await until(async () => inPage(editor, 'settings', `!document.querySelector('${REPOSITION}').disabled`), 3000);
+await sleep(600);
+r.escKeySaved = JSON.stringify(await onDisk()) === JSON.stringify(r.after);
+r.escKeyNotice = await noticeText();
+r.escKeyHeard = await inPage(editor, 'settings', 'window.__keys.splice(0)');
+r.escKeyOverlays = (await frames()).slice(run.from).filter((f) => f.type === 'Q' && f.of).length;
+// Whatever became of it: the run goes on from a screen with nothing on it.
+if (!r.escKey) await tell('eDP-1', { ev: 'esc' });
+await ready();
+await sleep(300);
+
 // UNPLUGGED.
 await sysfs.plug('DP-1', 'disconnected');
 await scan();
@@ -333,6 +355,11 @@ check('…no other deck touched, the deck on that screen, its row saying so', ()
   assert.equal(r.rowAfter, `Side · ${place.size.width + 24} × ${place.size.height + 24}`);
 });
 check('Esc: nothing saved, nothing said', () => assert.deepEqual([r.afterEsc, r.escNotice], [true, null]));
+check('Esc in Settings, which keeps the keyboard on GNOME: given up, nothing saved, nothing said, and it goes no further', () => {
+  assert.equal(r.escKeyBefore, true);
+  assert.deepEqual([r.escKey, r.escKeySaved, r.escKeyNotice, r.escKeyHeard, r.escKeyOverlays], [true, true, null, [], 2]);
+});
+check('…and with nothing being placed it is the page\'s, as any key', () => assert.deepEqual(r.escAtRest, ['Escape']));
 check('its screen unplugged: only "not connected", with no Turn off; Reposition… brings it up on the built-in screen', () => {
   assert.deepEqual(r.missing, ['Media bar', 'not connected', 'Remove…']);
   assert.equal(r.missingUp, true);

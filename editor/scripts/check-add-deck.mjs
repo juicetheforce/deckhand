@@ -298,6 +298,16 @@ await quiet('cancelWhileDrawing', async () => {
   await until(async () => (await last(from0, 'DP-1')).length > 0, 8000);
   await click('[data-vd=cancel-add]');
 });
+// Esc in the dialog's own window, which keeps the keyboard on GNOME, with a grid up on the screens: the dialog goes, and Settings stays.
+await quiet('escKeyWhilePlacing', async () => {
+  await toWhat('DP-1');
+  await click('[data-vd-how=grid]');
+  const from0 = (await frames()).length;
+  await click('[data-vd=place]');
+  await until(async () => (await last(from0, 'DP-1')).some((e) => e.id === 8), 8000);
+  editor.send('settings-key Escape');
+});
+r.settingsStay = (await stateOf(editor)).settingsOpen;
 await quiet('escPage', async () => { await toWhat('DP-1'); const from0 = await draw('DP-1', 200, 200, 800, 500); await press(from0, 'DP-1', 'Place'); await until(() => exists('[data-vd-step=page]')); await esc(); });
 
 // DRAWN OUT, 600 × 300 with its padding on a screen of 3.6 units to the millimetre: the starting points for it.
@@ -464,8 +474,9 @@ check('…and its later pages are sized for its own area, in millimetres of its 
   assert.ok(Math.abs(widthMm - (w - 24) * (215 / 1600)) < 0.1 && Math.abs(heightMm - widthMm) < 0.1, JSON.stringify(r.areaFor));
 });
 check('Esc on the first step closes it', () => assert.equal(r.escWhere, true));
-for (const [key, what] of [['cancelWhere', 'Cancel on the first step'], ['escWhat', 'Esc on the second'], ['escOnScreen', 'Esc on the screen'], ['cancelOnScreen', 'Cancel beside the rectangle'], ['cancelWhileDrawing', "the dialog's Cancel while the screen is dimmed"], ['escPage', 'Esc at the starting points']])
+for (const [key, what] of [['cancelWhere', 'Cancel on the first step'], ['escWhat', 'Esc on the second'], ['escOnScreen', 'Esc on the screen'], ['cancelOnScreen', 'Cancel beside the rectangle'], ['cancelWhileDrawing', "the dialog's Cancel while the screen is dimmed"], ['escKeyWhilePlacing', 'Esc in Settings while the screens are dimmed'], ['escPage', 'Esc at the starting points']])
   check(`${what}: closed, no overlay left, nothing saved, nothing said`, () => assert.deepEqual(r[key], [true, true, true, null]));
+check('…and Settings is still open', () => assert.equal(r.settingsStay, true));
 check('Draw dims the chosen screen alone', () => assert.deepEqual(r.drawOn, ['DP-1']));
 check('the starting points, worked out for the rectangle, Medium chosen; the templates to choose from, not to change', () => {
   assert.deepEqual(r.starting.map((s) => s.split(':')[0]), ['small', 'medium', 'large', 'custom', 'blank']);

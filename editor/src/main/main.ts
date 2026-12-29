@@ -1090,7 +1090,11 @@ function registerIpc(): void {
       if (pairing === mine) pairing = null;
     }
   });
-  /** Something placed by hand, on the screens themselves: one at a time, and given up with Settings. */
+  /**
+   * Something placed by hand, on the screens themselves: one at a time, and given up with Settings, or by Esc.
+   * On KDE the screens have the keyboard meanwhile, and hear Esc. On GNOME nothing there can, and Settings, where it
+   * was started, keeps it: so Esc is heard here too, before the page, whatever in it has the focus.
+   */
   const byHand = async <T>(event: IpcMainInvokeEvent, run: (path: string, signal: AbortSignal) => Promise<T>): Promise<T | { ok: false; code: string; error: string }> => {
     if (!fromSettingsWindow(event) || !store) return { ok: false, code: 'not_allowed', error: 'not allowed' };
     const path = socketPath();
@@ -1100,11 +1104,19 @@ function registerIpc(): void {
     placing = mine;
     // Closing Settings gives it up, as quitting does: the connection closes.
     event.sender.once('destroyed', () => mine.abort());
+    const settings = event.sender;
+    const onKey = (e: Electron.Event, input: Electron.Input) => {
+      if (input.type !== 'keyDown' || input.key !== 'Escape') return;
+      e.preventDefault();
+      mine.abort();
+    };
+    settings.on('before-input-event', onKey);
     try {
       return await run(path, mine.signal);
     } catch (err) {
       return { ok: false, code: err instanceof DaemonError ? err.code : 'internal', error: (err as Error).message };
     } finally {
+      if (!settings.isDestroyed()) settings.off('before-input-event', onKey);
       placing = null;
     }
   };
@@ -1851,6 +1863,10 @@ function startTrayCheck(): void {
       if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow !== window) settingsWindow.emit('blur');
       window?.emit('focus');
     } else if (command === 'focus-editor') window?.emit('focus');
+    // A key pressed in the settings window, as the desktop would give it: through the main process, then the page.
+    else if (command === 'settings-key') {
+      for (const type of ['keyDown', 'keyUp'] as const) settingsWindow?.webContents.sendInputEvent({ type, keyCode: rest[0] });
+    }
     // Run script in a window's page, as a person clicking there would, and report what it returns.
     else if (command === 'editor-js' || command === 'settings-js') {
       const target = command === 'editor-js' ? window : settingsWindow;
