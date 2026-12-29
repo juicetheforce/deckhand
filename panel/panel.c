@@ -34,7 +34,8 @@
  *
  * With --overlay, the surface a deck is placed with, over a screen: everything
  * behind it dimmed ('D'), and pictures the daemon moves about on it ('S', 'A').
- * --keyboard: it has the keyboard while it is there, for Esc. Positions are the
+ * --keyboard: it has the keyboard while it is there, for Esc; through X11 (GNOME)
+ * it never does, and the app that asked for it hears Esc. Positions are the
  * pixels of the room other panels leave, which is what a deck's offset is
  * measured in. Every press is followed. It exits 6 as --place does.
  *
@@ -129,9 +130,10 @@
  *   --overlay: "ready" also has "screen":[x,y,w,h], the screen on the desktop,
  *        "room":[w,h], the size of what other panels leave of it, and
  *        "start":[x,y], where that is on the screen, or 0, 0 where the desktop
- *        does not say; all in the screen's own units
+ *        does not say; all in the screen's own units. Again when any of it changes
  *   {"ev":"enter","dimmed":true|false,"x":…,"y":…}  the pointer came onto the
- *        dimming (the whole screen) or the overlay (the room), in those units
+ *        dimming (the whole screen) or the overlay (the room), in those units.
+ *        Through X11 once, as onto the dimming, up to about 0.3 s after "ready"
  *   {"ev":"esc"}
  *   {"ev":"tap","device":…}   pairing: the first touchscreen touched
  *   {"ev":"unplaceable"}  before exit 6: --place on a desktop that cannot
@@ -307,7 +309,7 @@ static uint32_t u32_at(const unsigned char *p) {
 static void place_canvas(void) {
   int w, h, stride;
   platform_canvas(&w, &h, &stride);
-  if (place.on) {
+  if (place.on || place.overlay) {
     scale = canvas_w > 0 ? (double)out.picture_w / canvas_w : 1.0;
     origin_x = -out.cut_x;
     origin_y = -out.cut_y;
@@ -702,12 +704,13 @@ static void draw_sprites(int x0, int y0, int x1, int y1) {
   for (int i = 0; i < shown_n; i++) {
     const struct shown *at = &shown[i];
     const struct sprite *s = &sprites[at->id];
-    int left = at->x > x0 ? at->x : x0, right = at->x + (int)at->w < x1 ? at->x + (int)at->w : x1;
-    int top = at->y > y0 ? at->y : y0, bottom = at->y + (int)at->h < y1 ? at->y + (int)at->h : y1;
+    int from_x = at->x + origin_x, from_y = at->y + origin_y;
+    int left = from_x > x0 ? from_x : x0, right = from_x + (int)at->w < x1 ? from_x + (int)at->w : x1;
+    int top = from_y > y0 ? from_y : y0, bottom = from_y + (int)at->h < y1 ? from_y + (int)at->h : y1;
     for (int y = top; y < bottom; y++) {
-      const uint32_t *row = s->px + (size_t)((uint64_t)(y - at->y) * s->h / at->h) * s->w;
+      const uint32_t *row = s->px + (size_t)((uint64_t)(y - from_y) * s->h / at->h) * s->w;
       for (int x = left; x < right; x++) {
-        uint32_t p = row[at->w == s->w ? (unsigned)(x - at->x) : (unsigned)((uint64_t)(x - at->x) * s->w / at->w)];
+        uint32_t p = row[at->w == s->w ? (unsigned)(x - from_x) : (unsigned)((uint64_t)(x - from_x) * s->w / at->w)];
         uint32_t *d = &px[(size_t)y * stride + x];
         unsigned a = p >> 24, rest = 255 - a;
         if (a == 0) continue;
@@ -742,6 +745,11 @@ static int take_sprite(const unsigned char *body, size_t len) {
   return 0;
 }
 
+static void draw_where(const struct shown *at) {
+  int x = at->x + origin_x, y = at->y + origin_y;
+  draw_sprites(x, y, x + (int)at->w, y + (int)at->h);
+}
+
 /* An 'A' frame: which pictures are shown, where, in what order. Only what changed is drawn. */
 static int arrange(const unsigned char *body, size_t len) {
   if (!place.overlay || len % 17 || len / 17 > MAX_SHOWN) { emit_error("bad arrange frame"); return 5; }
@@ -763,8 +771,8 @@ static int arrange(const unsigned char *body, size_t len) {
   for (int i = 0; i < (n > was_n ? n : was_n); i++) {
     const struct shown *a = i < was_n ? &was[i] : NULL, *b = i < n ? &next[i] : NULL;
     if (a && b && a->id == b->id && a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h && !sprites[b->id].fresh) continue;
-    if (a) draw_sprites(a->x, a->y, a->x + (int)a->w, a->y + (int)a->h);
-    if (b) draw_sprites(b->x, b->y, b->x + (int)b->w, b->y + (int)b->h);
+    if (a) draw_where(a);
+    if (b) draw_where(b);
   }
   for (int i = 0; i < n; i++) sprites[next[i].id].fresh = 0;
   return 0;

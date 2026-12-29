@@ -30,7 +30,9 @@ struct panel_place {
    * The placing overlay, instead of a deck (on is 0): a clear surface over the
    * room other panels leave on the output, and behind it one that dims the
    * whole output (platform_dim), both taking the mouse and fingers. keyboard:
-   * it takes the keyboard too, for Esc, while it is there.
+   * it takes the keyboard too, for Esc, while it is there. Through X11 it is one
+   * picture of the whole output, the room starting at cut_x, cut_y in it (both
+   * below 0), dimmed by the caller; and it never has the keyboard.
    */
   int overlay, keyboard;
 };
@@ -69,15 +71,16 @@ int platform_open(const char *output, const struct panel_place *place, struct pa
 /* The output's place and size on the desktop, and the size of the surface on it, in its own units. */
 void platform_layout(int *x, int *y, int *w, int *h, int *surface_w, int *surface_h);
 
-/* Where the room the overlay covers starts on the output, in its own units, as far as the desktop says: 0, 0 when it does not. */
+/* Where the room the overlay covers starts on the output, in its own units, as far as the desktop says: 0, 0 when it does not. Through X11 it does, exactly. */
 void platform_room_start(int *x, int *y);
 
 /* The overlay's dimming: a premultiplied colour over the whole output. Returns 0 where this desktop cannot
- * stretch one pixel over it, and the caller has to draw the dimming itself. */
+ * stretch one pixel over it, or through X11, and the caller has to draw the dimming itself. */
 int platform_dim(uint32_t colour);
 
 /* The pointer came onto the overlay (dimmed 0) or onto the dimming behind it (1), at x, y in the output's units
- * from that surface's corner; and Esc, where the overlay has the keyboard. */
+ * from that surface's corner; and Esc, where the overlay has the keyboard. Through X11 it is told once, as on the
+ * dimming, a moment after the overlay is there; elsewhere before it is. */
 void platform_on_overlay(void (*entered)(int dimmed, double x, double y), void (*esc)(void));
 
 /* A placed deck's wheel: whole notches, up above 0, with the pointer at x, y in buffer pixels. */

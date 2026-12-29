@@ -37,7 +37,10 @@
  *                        turned off in the desktop's settings;
  *                        `before` said ahead of "ready", `dimmed` as soon as
  *                        it is dimmed; it listens on
- *                        <dir>/overlay-<output>.sock
+ *                        <dir>/overlay-<output>.sock. With surface:
+ *                        "x11-window", as on GNOME: `after`, { ms, events },
+ *                        is said that long after "ready", which is when the
+ *                        pointer's place is known there
  *
  * SIGUSR1: report a resize (ready again). SIGUSR2: the output goes away
  * ("output-lost"), as KWin does when a screen wakes; SIGHUP: it is back
@@ -101,7 +104,8 @@ const ready = () => {
   if (overlay) {
     const desk = JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output] ?? { screen: [0, 0, 1920, 1080], room: [1920, 1080], scale: 1 };
     for (const event of desk.before ?? []) say(event);
-    say({ ev: 'ready', output, width: Math.round(desk.room[0] * desk.scale), height: Math.round(desk.room[1] * desk.scale), scale: desk.scale, transform: 0, surface: 'layer-shell', screen: desk.screen, room: desk.room, start: desk.start ?? [0, 0] });
+    say({ ev: 'ready', output, width: Math.round(desk.room[0] * desk.scale), height: Math.round(desk.room[1] * desk.scale), scale: desk.scale, transform: 0, surface: desk.surface ?? 'layer-shell', screen: desk.screen, room: desk.room, start: desk.start ?? [0, 0] });
+    if (desk.after) setTimeout(() => desk.after.events.forEach(say), desk.after.ms);
     return;
   }
   const [w, h] = place ? pictureOf(place) : size();

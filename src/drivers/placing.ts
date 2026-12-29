@@ -35,10 +35,17 @@ import { arrangeFrame, dimFrame, quitFrame, spriteFrameParts, type Arranged } fr
  * a grid already there, bottom right, to be put on any. It has a bar of its own
  * beside it, with Cancel and Place, and no deck that exists is touched.
  *
+ * **On GNOME an overlay is a window through X11** (panel/x11.c), which differs in
+ * three things. It never has the keyboard, so Esc is the editor's to take, whose
+ * window keeps it, and to the daemon that is the one who asked going away. It says
+ * where the pointer is a moment after it is there, not before. And where the room
+ * starts on its screen is exact, so nothing is worked out from the pointer.
+ *
  * Nothing here writes the config: it ends with the places of the decks that
- * were moved or resized, which the editor saves. No timer: it runs on the
- * pointer's events, and is over on Done, Esc, the one who asked going away, a
- * lock, or a change of screens.
+ * were moved or resized, which the editor saves. It runs on the pointer's events,
+ * with no timer but, through X11, a short one-shot as it starts and as it ends,
+ * and is over on Done, Esc, the one who asked going away, a lock, or a change of
+ * screens.
  */
 
 /** A screen that can be placed on. */
@@ -99,6 +106,10 @@ export class PlacingError extends Error {
 
 const READY_MS = 5000;
 const QUIT_MS = 2000;
+/** How long the overlays are given to say which of them the pointer is on, through X11: about 0.3 s after they are there. */
+const POINTER_MS = 1000;
+/** Through X11 a window is seen a frame or two after its program has drawn it: the overlays stay this much longer, or for a moment there would be neither. */
+const SEEN_MS = 150;
 /** Board 31c: every screen dims. */
 const DIM: [[number, number, number], number] = [[6, 8, 18], Math.round(0.55 * 255)];
 /** The mouse's contact, as the helper numbers them (panel/wayland.c POINTER_CONTACT): any other is a finger. */
@@ -113,8 +124,8 @@ export const NEW_DECK_OFFSET = { x: 24, y: 24 };
 /** The bar's distance from the top of its screen's room. */
 const BAR_TOP = 12;
 
-/** The pictures every deck shares; each deck's own come after them (Item.id). */
-const ID = { edge: 0, handle: 1, was: 2, taskbar: 3, screenEdge: 4, across: 5, down: 6, bar: 7 } as const;
+/** The pictures every deck shares; each deck's own come after them (Item.id), up to 253. */
+const ID = { edge: 0, handle: 1, was: 2, taskbar: 3, screenEdge: 4, across: 5, down: 6, bar: 7, topBar: 254 } as const;
 /** And a deck being drawn out: its fill, its edges while it is drawn, and its name. No other deck is there, so these are past one deck's own. */
 const DRAWN = { tint: 20, across: 21, down: 22, name: 23 } as const;
 
@@ -198,9 +209,14 @@ class Overlay implements Desk {
   start = { x: 0, y: 0 };
   scale = 1;
   mm: number | null = null;
+  /** A window through X11: on GNOME. */
+  x11 = false;
   /** The pointer's place on the whole screen, if it was there as the overlay came. */
   private seen: { x: number; y: number } | null = null;
   pointerHere = false;
+  /** Once the pointer has been on it. */
+  readonly pointed: Promise<void>;
+  private sayPointed!: () => void;
   onEvent: (event: { ev: string } & Record<string, unknown>) => void = () => undefined;
   /** The pictures that change, as it has been given them. */
   private sent = new Map<number, Drawn>();
@@ -213,6 +229,7 @@ class Overlay implements Desk {
     private readonly proc: ChildProcessWithoutNullStreams,
   ) {
     this.connector = info.connector;
+    this.pointed = new Promise((resolve) => (this.sayPointed = resolve));
     proc.stdin.on('error', () => {});
     this.gone = new Promise((resolve) => proc.on('exit', () => { this.exited = true; resolve(); }));
   }
@@ -264,6 +281,7 @@ class Overlay implements Desk {
     const [sx, sy] = (event.start as number[] | undefined) ?? [0, 0];
     this.start = { x: Math.max(0, Math.min(sx, w - rw)), y: Math.max(0, Math.min(sy, h - rh)) };
     this.scale = Number(event.scale);
+    this.x11 = event.surface === 'x11-window';
     this.mm = mmPerUnit({ width: w, height: h, widthMm: this.info.widthMm, heightMm: this.info.heightMm });
     this.sent.clear();
     this.last = '';
@@ -272,6 +290,7 @@ class Overlay implements Desk {
   private entered(event: Record<string, unknown>): void {
     const at = { x: Number(event.x), y: Number(event.y) };
     this.pointerHere = true;
+    this.sayPointed();
     if (event.dimmed) {
       this.seen = at;
       return;
@@ -319,13 +338,16 @@ interface Labels {
   was: Drawn;
   taskbar: Drawn;
   screenEdge: Drawn;
+  /** GNOME's own word for the one along the top; another there is its dock. */
+  topBar: Drawn | null;
 }
 
 /** The pictures that are the same throughout, for one screen's scaling. */
 async function furnish(overlay: Overlay): Promise<Labels> {
   const s = overlay.scale;
-  const [grip, was, taskbar, screenEdge, across, down] = await Promise.all([
-    handle(s), tag('Where it was', s), tag('Taskbar', s), tag('Screen edge', s), guide(overlay.room.w, 'x', s), guide(overlay.room.h, 'y', s),
+  const [grip, was, taskbar, screenEdge, across, down, topBar] = await Promise.all([
+    handle(s), tag('Where it was', s), tag(overlay.x11 ? 'Dock' : 'Taskbar', s), tag('Screen edge', s), guide(overlay.room.w, 'x', s), guide(overlay.room.h, 'y', s),
+    overlay.x11 ? tag('Top bar', s) : null,
   ]);
   overlay.picture(ID.edge, EDGE);
   overlay.picture(ID.handle, grip);
@@ -334,7 +356,8 @@ async function furnish(overlay: Overlay): Promise<Labels> {
   overlay.picture(ID.screenEdge, screenEdge);
   overlay.picture(ID.across, across);
   overlay.picture(ID.down, down);
-  return { was, taskbar, screenEdge };
+  if (topBar) overlay.picture(ID.topBar, topBar);
+  return { was, taskbar, screenEdge, topBar };
 }
 
 export class Placing {
@@ -398,11 +421,12 @@ export class Placing {
       void overlay.gone.then(() => this.cancel(`the overlay on ${overlay.connector} went away`));
     }
     // The main screen: a laptop's own, else where the pointer is, else the first. The bar is there, and the decks whose screen is missing.
-    const main = (create && this.overlays[0]) ?? this.overlays.find((o) => o.info.builtIn) ?? this.overlays.find((o) => o.pointerHere) ?? this.overlays[0];
+    const known = (create && this.overlays[0]) ?? this.overlays.find((o) => o.info.builtIn) ?? this.overlays.find((o) => o.pointerHere);
     for (const overlay of this.overlays) {
       overlay.write(dimFrame(...DIM));
       this.labels.set(overlay, await furnish(overlay));
     }
+    const main = known ?? (await this.pointedAt(ended)) ?? this.overlays[0];
     if (create) await this.begin(main, create);
     else await this.showBar(main);
     if (!create) this.items = this.options.decks.map(({ id, virtual }, n) => {
@@ -417,6 +441,17 @@ export class Placing {
     this.over = true;
     if (result instanceof PlacingError) throw result;
     return result;
+  }
+
+  /** The overlay the pointer is on, as soon as one through X11 says so; null when none does, or it is over first. A layer surface has said it by the time it is there. */
+  private async pointedAt(ended: Promise<unknown>): Promise<Overlay | null> {
+    const asked = this.overlays.filter((o) => o.x11);
+    if (asked.length === 0) return null;
+    let deadline: NodeJS.Timeout | undefined;
+    const none = new Promise<null>((resolve) => (deadline = setTimeout(() => resolve(null), POINTER_MS)));
+    const at = await Promise.race([...asked.map((o) => o.pointed.then(() => o)), ended.then(() => null), none]);
+    clearTimeout(deadline);
+    return at;
   }
 
   /** A new deck: bottom right on the screen chosen, or, to be drawn out, nothing yet but what to do. */
@@ -498,6 +533,7 @@ export class Placing {
     let deadline: NodeJS.Timeout | undefined;
     await Promise.race([settled, new Promise((resolve) => (deadline = setTimeout(resolve, QUIT_MS)))]);
     clearTimeout(deadline);
+    if (this.items.length > 0 && this.overlays.some((o) => o.x11)) await new Promise((resolve) => setTimeout(resolve, SEEN_MS));
     await Promise.all(this.overlays.map((o) => o.quit()));
   }
 
@@ -777,8 +813,8 @@ export class Placing {
     const line = Math.max(1, Math.round(overlay.scale));
     // What is past each edge of the room: another panel, a taskbar most often, or the end of the screen.
     const beyond = { left: start.x, top: start.y, right: screen.w - room.w - start.x, bottom: screen.h - room.h - start.y };
-    const name = (side: keyof typeof beyond) => (beyond[side] > 0 ? ID.taskbar : ID.screenEdge);
-    const sized = (id: number) => (id === ID.taskbar ? labels.taskbar : labels.screenEdge);
+    const name = (side: keyof typeof beyond) => (beyond[side] <= 0 ? ID.screenEdge : side === 'top' && labels.topBar ? ID.topBar : ID.taskbar);
+    const sized = (id: number) => (id === ID.taskbar ? labels.taskbar : (id === ID.topBar && labels.topBar) || labels.screenEdge);
     for (const side of ['top', 'bottom'] as const) {
       if (!at[side]) continue;
       const t = sized(name(side));

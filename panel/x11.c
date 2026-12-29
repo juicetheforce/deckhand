@@ -45,6 +45,10 @@
  *   so a burst of changes is shown as the last of them.
  * - **Windows like this are stacked in the order they were shown**; mutter takes
  *   no notice of one raised, so one goes above the others by being shown again.
+ * - **The placing overlay is two windows**, its picture's last rows in one of their
+ *   own (struct fit's strip). mutter takes one exactly as large as its screen for a
+ *   fullscreen app's, and GNOME then hides its top bar and its dock: just what a
+ *   deck is being placed against.
  * - **Nothing is shown before the window manager has answered** (ask_manager).
  *   Xwayland starts with the first X11 program there is, which at a login can be
  *   this one, and a window shown before mutter has taken the windows over
@@ -82,9 +86,9 @@
 
 #define LIBX11(F) \
   F(XCloseDisplay) F(XConvertSelection) F(XCopyArea) F(XCreateColormap) F(XCreateGC) F(XCreateImage) F(XCreatePixmap) F(XCreateWindow) F(XEventsQueued) \
-  F(XFlush) F(XFree) F(XFreeEventData) F(XFreePixmap) F(XGetAtomName) F(XGetEventData) F(XGetWindowProperty) F(XInternAtom) F(XMapRaised) \
+  F(XFillRectangle) F(XFlush) F(XFree) F(XFreeEventData) F(XFreePixmap) F(XGetAtomName) F(XGetEventData) F(XGetWindowProperty) F(XInternAtom) F(XMapRaised) \
   F(XMatchVisualInfo) F(XMoveResizeWindow) F(XNextEvent) F(XOpenDisplay) F(XPutImage) F(XQueryExtension) F(XSelectInput) F(XSendEvent) \
-  F(XSetClipRectangles) F(XSetErrorHandler) F(XSetIOErrorHandler) F(XStoreName) F(XUnmapWindow)
+  F(XSetClipRectangles) F(XSetErrorHandler) F(XSetForeground) F(XSetIOErrorHandler) F(XStoreName) F(XUnmapWindow)
 #define LIBXEXT(F) F(XShapeCombineRectangles) F(XShapeQueryExtension)
 #define LIBXRANDR(F) F(XRRFreeMonitors) F(XRRGetMonitors) F(XRRQueryExtension) F(XRRQueryVersion) F(XRRSelectInput)
 #define LIBXI(F) F(XIAllowTouchEvents) F(XIQueryVersion) F(XISelectEvents)
@@ -119,7 +123,7 @@ static int load(void) {
 /* ---- the connection ---- */
 
 static Display *dpy;
-static Window root, win;
+static Window root, win, strip; /* strip: the overlay's second window; else None */
 static Visual *visual;
 static Colormap colormap;
 static Pixmap picture; /* what the window shows, whole */
@@ -130,7 +134,7 @@ static Window asker; /* never shown: the window manager's answer is sent to it *
 static int managed;  /* it has answered */
 static int randr_event, xi_opcode;
 static struct x11_input input;
-static int pressable; /* a placed deck's window: the mouse and the fingers are told of */
+static int pressable; /* a placed deck's window, or the overlay's: the mouse and the fingers are told of */
 
 /* The connection was lost, Xwayland having stopped: Xlib ends the program after this, whatever is done here. */
 static int lost(Display *d) {
@@ -204,10 +208,11 @@ struct fit {
   int left, top;            /* where in it the window starts: below 0 where that is a little before it */
   int shown_w, shown_h;     /* how much of it the window shows */
   int scale120;             /* pixels drawn to a unit of the screen, in 120ths */
+  int strip;                /* the overlay: the last rows, in X11's pixels, that its second window has; else 0 */
 };
 static struct fit now;
 static XRectangle screen_now; /* the screen it is on, in X11's pixels */
-static struct { int x, y, w, h; } window_at; /* the window as last put */
+static struct { int x, y, w, h, strip; } window_at; /* the window as last put, an overlay's two as one */
 static int up; /* it is shown */
 
 static int gcd(int a, int b) {
@@ -355,8 +360,8 @@ static int work_out(const struct x11_screen *s, const struct panel_place *p, con
   f->shown_w = f->picture_w = full_w;
   f->shown_h = f->picture_h = full_h;
   f->left = f->top = 0;
+  if (p->on || p->overlay) find_room(s->name, on, factor);
   if (p->on) {
-    find_room(s->name, on, factor);
     fit_axis(p->right, room.left, room.w, p->x, p->w, p->shadow_left, p->shadow_right, full_w, step_drawn, f->scale120, &left, &f->shown_w, &f->left, &f->picture_w);
     fit_axis(p->bottom, room.top, room.h, p->y, p->h, p->shadow_top, p->shadow_bottom, full_h, step_drawn, f->scale120, &top, &f->shown_h, &f->top, &f->picture_h);
   }
@@ -365,7 +370,15 @@ static int work_out(const struct x11_screen *s, const struct panel_place *p, con
   f->y = on->y + top / step_drawn * step_x11;
   f->w = f->shown_w / step_drawn * step_x11;
   f->h = f->shown_h / step_drawn * step_x11;
+  f->strip = p->overlay ? step_x11 : 0;
   return 1;
+}
+
+void x11_room(int *x_at, int *y_at, int *w, int *h) {
+  *x_at = room.left;
+  *y_at = room.top;
+  *w = room.w;
+  *h = room.h;
 }
 
 /* What the window does not have yet, in pixels drawn from its corner. */
@@ -405,32 +418,43 @@ void x11_damage(int left, int top, int w, int h) {
   damage[damage_n++] = r;
 }
 
-static void make_window(void) {
-  colormap = x.XCreateColormap(dpy, root, visual, AllocNone);
-  /* A pointer passing over it is not told of: only what is held. */
-  long events = ExposureMask | (pressable ? ButtonPressMask | ButtonReleaseMask | ButtonMotionMask : 0);
+/* What a window hears of. A pointer passing over it only until an overlay has been told where it is: then only what is held. */
+static long events_for(int passing) {
+  return ExposureMask | (pressable ? ButtonPressMask | ButtonReleaseMask | ButtonMotionMask : 0) | (passing ? PointerMotionMask : 0);
+}
+
+/* A window with `high` rows of X11's pixels of the picture, from the row `top` down. */
+static Window make_window(int top, int high) {
+  long events = events_for(input.entered != NULL);
   XSetWindowAttributes a = { .background_pixel = 0, .border_pixel = 0, .bit_gravity = NorthWestGravity, .override_redirect = True, .colormap = colormap, .event_mask = events };
-  win = x.XCreateWindow(dpy, root, now.x, now.y, (unsigned)now.w, (unsigned)now.h, 0, 32, InputOutput, visual,
-                        CWBackPixel | CWBorderPixel | CWBitGravity | CWOverrideRedirect | CWColormap | CWEventMask, &a);
-  window_at.x = now.x, window_at.y = now.y, window_at.w = now.w, window_at.h = now.h;
-  x.XStoreName(dpy, win, "Deckhand panel");
-  /* No event for each copy that had nothing missing. */
-  XGCValues quiet = { .graphics_exposures = False };
-  gc = x.XCreateGC(dpy, win, GCGraphicsExposures, &quiet);
-  clipped = x.XCreateGC(dpy, win, GCGraphicsExposures, &quiet);
-  int event, error, major = 2, minor = 2;
-  if (pressable && x.XIQueryVersion && x.XISelectEvents && x.XIAllowTouchEvents && x.XQueryExtension(dpy, "XInputExtension", &xi_opcode, &event, &error) &&
-      x.XIQueryVersion(dpy, &major, &minor) == Success && major * 100 + minor >= 202) {
+  Window made = x.XCreateWindow(dpy, root, now.x, now.y + top, (unsigned)now.w, (unsigned)high, 0, 32, InputOutput, visual,
+                                CWBackPixel | CWBorderPixel | CWBitGravity | CWOverrideRedirect | CWColormap | CWEventMask, &a);
+  x.XStoreName(dpy, made, "Deckhand panel");
+  if (xi_opcode) {
     /* On the devices the others come together in: on every device, each finger comes twice. */
     unsigned char bits[XIMaskLen(XI_LASTEVENT)] = { 0 };
     XIEventMask mask = { .deviceid = XIAllMasterDevices, .mask_len = sizeof bits, .mask = bits };
     XISetMask(bits, XI_TouchBegin);
     XISetMask(bits, XI_TouchUpdate);
     XISetMask(bits, XI_TouchEnd);
-    x.XISelectEvents(dpy, win, &mask, 1);
-  } else {
-    xi_opcode = 0;
+    x.XISelectEvents(dpy, made, &mask, 1);
   }
+  return made;
+}
+
+static void make_windows(void) {
+  int event, error, major = 2, minor = 2;
+  if (!pressable || !x.XIQueryVersion || !x.XISelectEvents || !x.XIAllowTouchEvents || !x.XQueryExtension(dpy, "XInputExtension", &xi_opcode, &event, &error) ||
+      x.XIQueryVersion(dpy, &major, &minor) != Success || major * 100 + minor < 202)
+    xi_opcode = 0;
+  colormap = x.XCreateColormap(dpy, root, visual, AllocNone);
+  win = make_window(0, now.h - now.strip);
+  if (now.strip) strip = make_window(now.h - now.strip, now.strip);
+  window_at.x = now.x, window_at.y = now.y, window_at.w = now.w, window_at.h = now.h, window_at.strip = now.strip;
+  /* No event for each copy that had nothing missing. */
+  XGCValues quiet = { .graphics_exposures = False };
+  gc = x.XCreateGC(dpy, win, GCGraphicsExposures, &quiet);
+  clipped = x.XCreateGC(dpy, win, GCGraphicsExposures, &quiet);
 }
 
 /* Where a placed deck takes clicks, in canvas pixels. */
@@ -461,9 +485,17 @@ void x11_clickable(const struct panel_rect *rects, int count) {
 }
 
 static void put_window(void) {
-  if (window_at.x == now.x && window_at.y == now.y && window_at.w == now.w && window_at.h == now.h) return;
-  x.XMoveResizeWindow(dpy, win, now.x, now.y, (unsigned)now.w, (unsigned)now.h);
-  window_at.x = now.x, window_at.y = now.y, window_at.w = now.w, window_at.h = now.h;
+  if (window_at.x == now.x && window_at.y == now.y && window_at.w == now.w && window_at.h == now.h && window_at.strip == now.strip) return;
+  x.XMoveResizeWindow(dpy, win, now.x, now.y, (unsigned)now.w, (unsigned)(now.h - now.strip));
+  if (strip) x.XMoveResizeWindow(dpy, strip, now.x, now.y + now.h - now.strip, (unsigned)now.w, (unsigned)now.strip);
+  window_at.x = now.x, window_at.y = now.y, window_at.w = now.w, window_at.h = now.h, window_at.strip = now.strip;
+}
+
+/* All that a window has of the picture. */
+static void show_all(Window in) {
+  int high = window_at.h - window_at.strip;
+  if (in == win) x.XCopyArea(dpy, picture, win, gc, 0, 0, (unsigned)window_at.w, (unsigned)high, 0, 0);
+  else x.XCopyArea(dpy, picture, strip, gc, 0, high, (unsigned)window_at.w, (unsigned)window_at.strip, 0, 0);
 }
 
 enum x11_fit x11_fit(const struct x11_screen *screen, const struct panel_place *place, struct panel_output *info) {
@@ -478,7 +510,7 @@ enum x11_fit x11_fit(const struct x11_screen *screen, const struct panel_place *
   int same_part = same_picture && next.left == now.left && next.top == now.top && next.w == now.w && next.h == now.h && next.own == now.own && next.theirs == now.theirs;
   now = next;
   screen_now = on;
-  if (first) make_window();
+  if (first) make_windows();
   if (same_part) {
     /* What is still in it is another size's, where this one's picture has not come: they change together (x11_present). */
     if (pictured || !up) put_window();
@@ -497,7 +529,9 @@ enum x11_fit x11_fit(const struct x11_screen *screen, const struct panel_place *
   info->width = info->picture_w = now.picture_w;
   info->height = info->picture_h = now.picture_h;
   info->scale = now.scale120 / 120.0;
-  info->cut_x = info->cut_y = 0;
+  /* An overlay's pictures are placed in the room, and its own is the whole screen. */
+  info->cut_x = place->overlay ? -to_pixels(room.left, now.scale120) : 0;
+  info->cut_y = place->overlay ? -to_pixels(room.top, now.scale120) : 0;
   return same_picture ? X11_THERE : X11_NEW;
 }
 
@@ -632,6 +666,18 @@ static void take_row(uint32_t *to, const uint32_t *canvas, void (*copy_out)(uint
   else memcpy(to + first, from, (size_t)(last - first) * 4);
 }
 
+/* Whether some rows of the window's pixels are all of one colour, row[0] then: nearly all of a dimmed screen is. */
+static int one_colour(uint32_t *row, const uint32_t *canvas, void (*copy_out)(uint32_t *dst, const uint32_t *src, size_t count), int left, int top, int w, int high) {
+  uint32_t first = 0;
+  for (int y = 0; y < high; y++) {
+    take_row(row, canvas, copy_out, left, top + y, w);
+    if (y == 0) first = row[0];
+    for (int i = 0; i < w; i++)
+      if (row[i] != first) return 0;
+  }
+  return 1;
+}
+
 /* A part of the window into the pixmap, as X11's pixels: the whole blocks it touches. Returns which part of the window that is. */
 static XRectangle draw_part(const uint32_t *canvas, void (*copy_out)(uint32_t *dst, const uint32_t *src, size_t count), struct panel_rect r) {
   static uint32_t *pixels, *band;
@@ -654,6 +700,12 @@ static XRectangle draw_part(const uint32_t *canvas, void (*copy_out)(uint32_t *d
   if (!pixels || !band) return put;
   for (int y = top; y < bottom; y += BAND) {
     int blocks = least(BAND, bottom - y);
+    if (one_colour(pixels, canvas, copy_out, left * own, y * own, w, blocks * own)) {
+      /* The server's to fill: the whole of a large screen is 59 MB to send it. */
+      x.XSetForeground(dpy, gc, pixels[0]);
+      x.XFillRectangle(dpy, picture, gc, left * theirs, y * theirs, (unsigned)stride, (unsigned)(blocks * theirs));
+      continue;
+    }
     for (int b = 0; b < blocks; b++) {
       uint32_t *rows[5], *out = band + stride * (size_t)(b * theirs);
       for (int i = 0; i < own; i++) {
@@ -702,19 +754,22 @@ void x11_present(const uint32_t *canvas, void (*copy_out)(uint32_t *dst, const u
     if (all) shown(all, now.picture_w, now.picture_h, now.picture_w);
     free(all);
   }
-  int whole = !up || window_at.w != now.w || window_at.h != now.h;
+  int whole = !up || window_at.w != now.w || window_at.h != now.h || window_at.strip != now.strip;
   put_window();
   if (!up) {
     /* Raised, for the server gives a press to the highest window at that place: the order it was shown in, as mutter draws them. */
+    if (strip) x.XMapRaised(dpy, strip);
     x.XMapRaised(dpy, win);
     up = 1;
   }
   if (whole) {
-    x.XCopyArea(dpy, picture, win, gc, 0, 0, (unsigned)now.w, (unsigned)now.h, 0, 0);
+    show_all(win);
   } else {
     x.XSetClipRectangles(dpy, clipped, 0, 0, changed, n, Unsorted);
     x.XCopyArea(dpy, picture, win, clipped, left, top, (unsigned)(right - left), (unsigned)(bottom - top), left, top);
   }
+  /* A few rows: all of them, whatever changed there. */
+  if (strip && (whole || bottom > now.h - now.strip)) show_all(strip);
   /* Back to this program once the server has come to it, everything before it done. */
   XEvent taken = { .xclient = { .type = ClientMessage, .window = win, .message_type = XA_INTEGER, .format = 32 } };
   x.XSendEvent(dpy, win, False, NoEventMask, &taken);
@@ -733,11 +788,11 @@ void x11_present(const uint32_t *canvas, void (*copy_out)(uint32_t *dst, const u
  */
 static int held, moved; /* the left button is down on it; it has moved since that was last told */
 static double held_x, held_y;
-static struct { int used, id, device, moved; double x, y; } fingers[MAX_FINGERS];
+static struct { int used, id, device, moved; Window on; double x, y; } fingers[MAX_FINGERS];
 
-/* A place in the window as one on the canvas: the middle of X11's pixel. */
+/* A place in a window as one on the canvas: the middle of X11's pixel. The overlay's second window has the last rows. */
 static double across(double at) { return (at + 0.5) * now.own / now.theirs + now.left; }
-static double down(double at) { return (at + 0.5) * now.own / now.theirs + now.top; }
+static double down(Window on, double at) { return ((on == strip ? now.h - now.strip : 0) + at + 0.5) * now.own / now.theirs + now.top; }
 
 /* Movement is told once for all that has come, and before anything that comes after it. */
 static void tell_moves(void) {
@@ -760,7 +815,7 @@ static void finger(const XIDeviceEvent *e) {
   if (e->evtype == XI_TouchUpdate) {
     if (at < 0) return;
     fingers[at].x = across(e->event_x);
-    fingers[at].y = down(e->event_y);
+    fingers[at].y = down(e->event, e->event_y);
     fingers[at].moved = 1;
     return;
   }
@@ -776,8 +831,9 @@ static void finger(const XIDeviceEvent *e) {
   fingers[at].used = 1;
   fingers[at].id = e->detail;
   fingers[at].device = e->deviceid;
+  fingers[at].on = e->event;
   fingers[at].moved = 0;
-  input.contact(FINGER_CONTACT + at, 1, across(e->event_x), down(e->event_y));
+  input.contact(FINGER_CONTACT + at, 1, across(e->event_x), down(e->event, e->event_y));
 }
 
 static void button(const XButtonEvent *e) {
@@ -787,13 +843,13 @@ static void button(const XButtonEvent *e) {
     if (e->button == Button1) lift();
     return;
   }
-  double to_x = across(e->x), to_y = down(e->y);
+  double to_x = across(e->x), to_y = down(e->window, e->y);
   if (e->button == Button1 && !held) {
     held = 1;
     input.contact(POINTER_CONTACT, 1, to_x, to_y);
-  } else if (e->button == Button3) {
+  } else if (e->button == Button3 && input.menu) {
     input.menu(to_x, to_y);
-  } else if ((e->button == Button4 || e->button == Button5) && e->time != wheel_at) {
+  } else if ((e->button == Button4 || e->button == Button5) && input.wheel && e->time != wheel_at) {
     /* A notch is a press; several at the same moment are one movement of the wheel, and one step (platform.h). */
     wheel_at = e->time;
     input.wheel(to_x, to_y, e->button == Button4 ? 1 : -1);
@@ -817,7 +873,7 @@ int x11_dispatch(void) {
       busy = 0;
     } else if (e.type == Expose) {
       /* What it showed is gone, as when the size of the whole X11 desktop changes with the screens. */
-      if (e.xexpose.count == 0 && up && pictured) x.XCopyArea(dpy, picture, win, gc, 0, 0, (unsigned)window_at.w, (unsigned)window_at.h, 0, 0);
+      if (e.xexpose.count == 0 && up && pictured) show_all(e.xexpose.window);
     } else if (e.type == ClientMessage) {
       if (e.xclient.message_type == new_manager && (Atom)e.xclient.data.l[1] == manager && !managed) ask_manager();
     } else if (!pressable) {
@@ -832,8 +888,15 @@ int x11_dispatch(void) {
       button(&e.xbutton);
     } else if (e.type == MotionNotify && held) {
       held_x = across(e.xmotion.x);
-      held_y = down(e.xmotion.y);
+      held_y = down(e.xmotion.window, e.xmotion.y);
       moved = 1;
+    } else if (e.type == MotionNotify && input.entered) {
+      /* By its moving, which Xwayland has from the desktop as the pointer comes. That it entered, Xwayland also says of a window that
+       * appears where the pointer was when it last knew. */
+      input.entered(across(e.xmotion.x) * 120 / now.scale120, down(e.xmotion.window, e.xmotion.y) * 120 / now.scale120);
+      input.entered = NULL;
+      x.XSelectInput(dpy, win, events_for(0));
+      if (strip) x.XSelectInput(dpy, strip, events_for(0));
     }
   }
   if (pressable) tell_moves();
@@ -866,10 +929,11 @@ void x11_hide(void) {
       if (!fingers[i].used) continue;
       input.contact(FINGER_CONTACT + i, 0, 0, 0);
       /* Given up first: Xwayland never ends one whose window went, and every X11 program is then told the left button is held. */
-      if (up) x.XIAllowTouchEvents(dpy, fingers[i].device, (unsigned)fingers[i].id, win, XIRejectTouch);
+      if (up) x.XIAllowTouchEvents(dpy, fingers[i].device, (unsigned)fingers[i].id, fingers[i].on, XIRejectTouch);
       fingers[i].used = 0;
     }
   }
+  if (up && strip) x.XUnmapWindow(dpy, strip);
   if (up) x.XUnmapWindow(dpy, win);
   up = 0;
 }

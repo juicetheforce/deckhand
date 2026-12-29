@@ -5,7 +5,7 @@
  * what the screens show, by their own pixels, frame by frame. smoke-placed has
  * the same under KDE's KWin, and everything that no desktop changes.
  *
- * Three parts, each on a GNOME of its own:
+ * Five parts, each on a GNOME of its own:
  *
  * - window: the helper alone. A deck at its place to the pixel, clear of the top
  *   bar and the dock, its shadow over them and never on the next screen; the
@@ -16,6 +16,17 @@
  *   comes and goes; nothing shown before there is a window manager (a window
  *   there crashes Xwayland, and GNOME with it); one finger without libXi; no X11
  *   library linked;
+ * - overlay: what a deck is placed on, the helper alone. The whole screen dimmed,
+ *   the top bar and the dock with it, which GNOME goes on showing; each picture at
+ *   its place in the room they leave, to the pixel, at each scaling; a press
+ *   followed past its edge onto the next screen, exactly; its last row like the
+ *   others; where the pointer is as it comes, and not where X11 thinks it is; never
+ *   the keyboard; the room changed, or its screen gone, said so;
+ * - placing: Reposition… and adding a deck, by the real driver on real overlays, with
+ *   the mouse and a finger: between two screens at two scalings, against the bar and
+ *   the dock, resized, Done and given up, a lock, the overview, a deck whose screen is
+ *   missing, one drawn out and a grid; the deck there in every frame as its own window
+ *   takes over;
  * - placed: the real driver and session. A click and a finger reach the key under
  *   them, and what is clear lets them through; two fingers; the lock; a slider by
  *   mouse and by finger, past the deck's edge; the wheel; Turn off; a page
@@ -27,7 +38,7 @@
  * On this machine's GNOME, or in an Ubuntu container; skipped, saying so, with
  * neither, or without the helper's build.
  *
- *   make -C panel && npm run build:ts && node scripts/smoke-placed-gnome.mjs [window|placed|touchscreen]
+ *   make -C panel && npm run build:ts && node scripts/smoke-placed-gnome.mjs [window|placed|touchscreen|overlay|placing]
  *   DECKHAND_GNOME=container for the container
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -41,7 +52,7 @@ import { inside, startGnome } from './test/headless-gnome.mjs';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const HELPER = path.join(REPO, 'panel/deckhand-panel');
-const PARTS = ['window', 'placed', 'touchscreen'];
+const PARTS = ['window', 'placed', 'touchscreen', 'overlay', 'placing'];
 const part = process.argv[2];
 
 if (part && !PARTS.includes(part)) {
@@ -89,7 +100,7 @@ const began = Date.now();
 const SCREENS = [{ width: 1920, height: 1080, scale: 1 }, { width: 1920, height: 720, scale: 1.5 }];
 const cleared = () => rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 /** Off but where they are asked for: one like the first, and one that can be scaled above 200%, which only a larger one can. */
-const MORE = { window: [SCREENS[0], { width: 2560, height: 1440, scale: 1 }], placed: [], touchscreen: [{ width: 2560, height: 1440, scale: 1 }] }[part];
+const MORE = { window: [SCREENS[0], { width: 2560, height: 1440, scale: 1 }], placed: [], touchscreen: [{ width: 2560, height: 1440, scale: 1 }], overlay: [], placing: [] }[part];
 const starting = startGnome({ dir: TMP, screens: [...SCREENS, ...MORE] });
 // However it ends, while GNOME is starting too; and after GNOME's own, which was asked for first.
 process.on('exit', cleared);
@@ -103,7 +114,7 @@ console.log(`${part} (GNOME${gnome.ubuntu ? ', Ubuntu\'s own session' : ''}, up 
 Object.assign(process.env, gnome.env);
 
 const load = (file) => import(path.join(REPO, 'dist', file));
-const { brightnessFrame, canvasFrame, followFrame, groundFrame, imageFrame, lockFrame, placeFrame, quitFrame, touchFrame, whereFrame } = await load('drivers/panel-frames.js');
+const { arrangeFrame, brightnessFrame, canvasFrame, dimFrame, followFrame, groundFrame, imageFrame, lockFrame, placeFrame, quitFrame, spriteFrameParts, touchFrame, whereFrame } = await load('drivers/panel-frames.js');
 const { pixels } = await load('deck-place.js');
 
 /** The real helper by itself, everything it says kept. */
@@ -249,6 +260,8 @@ async function windowPart() {
     check('…and could not without X11', can(without) === '{"ev":"unplaceable"}', can(without));
     const placed = spawnSync(HELPER, ['--output', OTHER, '--place', 'top-left,10,10,100,100,0,0,0,0,0,1'], { env: { ...process.env, ...without } });
     check('…a placed deck says so and exits 6', placed.status === 6 && /"unplaceable"/.test(placed.stdout.toString()), [placed.status, placed.stdout.toString()]);
+    const over = spawnSync(HELPER, ['--output', OTHER, '--overlay', '--keyboard'], { env: { ...process.env, ...without } });
+    check('…and so does what one is placed on', over.status === 6 && /"unplaceable"/.test(over.stdout.toString()), [over.status, over.stdout.toString()]);
     const whole = new Helper(['--output', OTHER], without);
     check('…and one that fills its screen has the window it had', (await whole.ready())?.surface === 'fullscreen-window', whole.events);
     await whole.quit();
@@ -261,7 +274,7 @@ async function windowPart() {
     // A server of its own with none, on this GNOME: the window shown there crashes it, as it would GNOME's own Xwayland at a login, and then GNOME.
     const display = 90 + (process.pid % 100);
     const socket = `/tmp/.X11-unix/X${display}`;
-    for (const [what, args] of [['one that fills its screen', []], ['a placed one', ['--place', 'top-left,10,10,100,100,0,0,0,0,0,1']]]) {
+    for (const [what, args] of [['one that fills its screen', []], ['a placed one', ['--place', 'top-left,10,10,100,100,0,0,0,0,0,1']], ['the placing overlay', ['--overlay', '--keyboard']]]) {
       const server = spawn('Xwayland', [`:${display}`, '-rootless', '-noreset', '-ac'], { stdio: 'ignore' });
       const crashed = () => server.exitCode !== null || server.signalCode !== null;
       await until(() => existsSync(socket) || crashed());
@@ -726,9 +739,9 @@ async function daemonSide(configOf, { key }) {
     const was = console[stream].bind(console);
     console[stream] = (...args) => (/^\[/.test(args.join(' ')) ? logged.push(args.join(' ')) : was(...args));
   }
-  const config = validateConfig(configOf());
+  let config = validateConfig(configOf());
   const driver = createVirtualDriver(() => config);
-  driver.watch(() => undefined);
+  driver.watch((why) => void side.scan?.(why));
   const linesOf = async (file) => {
     const text = await fs.readFile(file, 'utf8');
     return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map((line) => JSON.parse(line));
@@ -746,10 +759,36 @@ async function daemonSide(configOf, { key }) {
     async start(id) {
       const found = (await driver.list()).find((d) => d.id === id);
       const device = found ? await found.open() : null;
-      if (!device) return null;
+      return device ? { device, session: await side.session0(id, device) } : null;
+    },
+    /** Its screens and decks followed from now on, as src/index.ts follows them: a deck no longer listed is closed, a new one shown. */
+    sessions: new Map(),
+    follow() {
+      let scanning = Promise.resolve();
+      side.scan = () => (scanning = scanning.then(async () => {
+        const found = await driver.list();
+        for (const [id, session] of side.sessions) {
+          if (found.some((f) => f.id === id)) continue;
+          await session.close();
+          side.sessions.delete(id);
+        }
+        for (const f of found) {
+          if (side.sessions.has(f.id) || !config.profiles.p.layouts[f.id]) continue;
+          const started = await f.open().then((device) => device && side.session0(f.id, device));
+          if (started) side.sessions.set(f.id, started);
+        }
+      }));
+      return side.scan();
+    },
+    /** Another configuration, as a reload brings it. */
+    become(next) {
+      config = validateConfig(next);
+      return side.scan();
+    },
+    async session0(id, device) {
       const session = new DeckSession(device, { serial: id, hardware: config.decks[id], layout: config.profiles.p.layouts[id], defaults: {}, switchProfile: async () => {}, failures: new KeyFailures(), profileOf: () => 'p' });
       await session.start();
-      return { device, session };
+      return session;
     },
     async attach() {
       const started = await side.start(key);
@@ -757,6 +796,8 @@ async function daemonSide(configOf, { key }) {
       return started !== null;
     },
     async close() {
+      side.scan = undefined;
+      for (const session of side.sessions.values()) await session.close().catch(() => undefined);
       await side.session?.close().catch(() => undefined);
       side.session = null;
       await driver.list();
@@ -1021,8 +1062,6 @@ async function placedPart() {
     check(`at rest for 3 s: no CPU time used by the helper (${ticks(helper) - h0} ticks), nor by Xwayland for it (${ticks(server) - s0})`, ticks(helper) === h0 && ticks(server) - s0 <= 1);
 
     check('the driver says a deck can be placed on this desktop', (await deck.driver.canPlace()) === true);
-    const refused = await deck.driver.place().then(() => 'placed', (err) => err.code);
-    check('…though not moved by hand yet: that is refused, and the deck is as it was', refused === 'unplaceable' && (await shows(OTHER, (f) => pageOf(f) === 'red', 4000, { area })) !== false && (await since(() => pointer.click(key().x, key().y))) === 'TAP', refused);
 
     await pointer.click(key().x, key().y, 0x111);
     await sleep(250);
@@ -1204,7 +1243,398 @@ async function touchscreenPart() {
   }
 }
 
-const run = { window: windowPart, placed: placedPart, touchscreen: touchscreenPart }[part];
+/** What a deck is placed on (src/drivers/placing.ts): a screen dimmed, pictures moved about on it, every press followed. The helper alone. */
+async function overlayPart() {
+  const DIM = [[6, 8, 18], 140];
+  const overlay = (connector) => new Helper(['--output', connector, '--overlay', '--keyboard']);
+  /** The room other windows have on a screen: [x, y, w, h] on the desktop, as GNOME has it. */
+  const roomOf = (monitor) => gnome.ask(`(() => { const a = Main.layoutManager.getWorkAreaForMonitor(${monitor}); return [a.x, a.y, a.width, a.height]; })()`);
+  const bars = () => gnome.ask(`({ bar: Main.layoutManager.panelBox.visible, full: Main.layoutManager.monitors.some((m) => m.inFullscreen) })`);
+  const [barX, barY, ...barRoom] = await roomOf(0);
+  if (gnome.ubuntu) check('the main screen has a top bar, and a dock at its left', barX > 0 && barY > 0, [barX, barY]);
+  /** How much of a screen is what it was with a colour laid over it: the share of its pixels further off than the rounding. */
+  const dimmedBy = (now, was, [color, alpha]) => {
+    let off = 0;
+    for (let i = 0; i < now.data.length; i += 4) for (let c = 0; c < 3; c++) if (Math.abs(now.data[i + c] - (was.data[i + c] * (255 - alpha)) / 255 - (color[c] * alpha) / 255) > 2) { off++; break; }
+    return off / (now.data.length / 4);
+  };
+
+  console.log('a screen dimmed');
+  const before = { [MAIN]: await nowOn(MAIN), [OTHER]: await nowOn(OTHER) };
+  await pointer.move(400, 1080 + 200);
+  const a = overlay(MAIN);
+  const b = overlay(OTHER);
+  const [onMain, onOther] = [await a.ready(), await b.ready()];
+  check('on the main screen: its place and its size, and the room the bar and the dock leave, exactly', onMain?.surface === 'x11-window' && onMain.scale === 1 && onMain.screen.join() === '0,0,1920,1080' && onMain.room.join() === barRoom.join() && onMain.start.join() === [barX, barY].join(), a.events);
+  check('…and on the other, at 150%, all of it', onOther?.surface === 'x11-window' && onOther.scale === 1.5 && onOther.screen.join() === '0,1080,1280,480' && onOther.room.join() === '1280,480' && onOther.start.join() === '0,0', b.events);
+  if (!onMain || !onOther) return;
+  check('the one the pointer is on says where', await until(() => b.said('enter').length > 0, 2000), b.events);
+  // X11's own idea of it is the middle of the desktop, where no program's window has been under it yet: on the main screen.
+  const came = b.said('enter')[0];
+  check('…on the whole screen, in its own units, and the other says nothing', came?.dimmed === true && Math.abs(came.x - 400) <= 1 && Math.abs(came.y - 200) <= 1 && a.said('enter').length === 0, [came, a.said('enter')]);
+  a.send(dimFrame(...DIM));
+  b.send(dimFrame(...DIM));
+  for (const screen of [MAIN, OTHER]) {
+    const dimmed = await shows(screen, (f) => dimmedBy(f, before[screen], DIM) < 0.002);
+    check(`all of ${screen === MAIN ? 'the main screen, its top bar and its dock too' : 'the other one'}, to its last row`, dimmed !== false && dimmedBy({ ...dimmed, data: dimmed.data.subarray(-dimmed.width * 4 * 5) }, { ...before[screen], data: before[screen].data.subarray(-dimmed.width * 4 * 5) }, DIM) === 0, dimmed || dimmedBy(await nowOn(screen), before[screen], DIM));
+  }
+  const kept = await bars();
+  check('GNOME does not take it for a fullscreen app, and hides nothing', kept.bar && !kept.full && (await roomOf(0)).join() === [barX, barY, ...barRoom].join(), kept);
+
+  console.log('pictures on it');
+  const sprite = (helper, id, w, h, color, alpha = 255) => helper.send(...spriteFrameParts(id, w, h, filled(color, alpha)(w, h)));
+  sprite(a, 0, 1, 1, BLUE);
+  sprite(a, 1, 40, 30, RED);
+  sprite(a, 2, 60, 20, GREEN);
+  const last = { x: barRoom[0] - 200, y: barRoom[1] - 100 };
+  a.send(arrangeFrame([{ id: 0, x: 100, y: 50, w: 300, h: 200 }, { id: 1, x: 120, y: 70, w: 40, h: 30 }, { id: 0, ...last, w: 200, h: 100 }]));
+  let frame = await shows(MAIN, (f) => boxOf(f, RED)?.join() === [barX + 120, barY + 70, barX + 160, barY + 100].join());
+  check('each where it is put in the room, to the pixel', frame !== false, boxOf(await nowOn(MAIN), RED));
+  check('…one stretched, and one that ends in the corner of the screen, whole to its last row', frame && boxOf(frame, BLUE).join() === [barX + 100, barY + 50, 1920, 1080].join() && near(frame, (1079 * 1920 + 1919) * 4, BLUE) && near(frame, (1079 * 1920 + barX + last.x) * 4, BLUE) && !near(frame, (1079 * 1920 + barX + last.x - 1) * 4, BLUE), frame && boxOf(frame, BLUE));
+  a.send(arrangeFrame([{ id: 2, x: -30, y: -10, w: 60, h: 20 }]));
+  frame = await shows(MAIN, (f) => boxOf(f, GREEN)?.join() === [barX - 30, barY - 10, barX + 30, barY + 10].join());
+  check('one that begins outside the room is seen there too, over the bar and the dock, as a deck\'s shadow is', frame !== false && boxOf(frame, RED) === null, boxOf(await nowOn(MAIN), GREEN));
+  sprite(b, 1, 45, 30, RED);
+  for (const scale of [1.5, 1.25]) {
+    const asked = b.said('ready').length + 1;
+    if (scale !== 1.5) {
+      await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale }]);
+      // The room there is said by the desktop a moment after the screen's size.
+      await until(() => b.said('ready').length >= asked && b.said('ready').at(-1).room.join() === '1536,576', 3000);
+      const again = b.said('ready').at(-1);
+      check('its screen at another scaling: it says so, and is at that one\'s pixels', again.scale === scale && again.screen.join() === '0,1080,1536,576' && again.room.join() === '1536,576', b.said('ready'));
+      b.send(dimFrame(...DIM));
+    }
+    b.send(arrangeFrame([{ id: 1, x: 301, y: 203, w: 45, h: 30 }, { id: 1, x: 1875, y: 690, w: 45, h: 30 }]));
+    frame = await shows(OTHER, (f) => boxOf(f, RED, EDGE)?.join() === '301,203,1920,720');
+    check(`at ${scale * 100}%: to the pixel, and to the corner of the screen`, frame !== false && [[301, 203], [345, 232], [1875, 690], [1919, 719]].every(([x, y]) => near(frame, (y * 1920 + x) * 4, RED, EDGE)) && !near(frame, (702 * 1920 + 1874) * 4, RED, EDGE), boxOf(await nowOn(OTHER), RED, EDGE));
+  }
+  await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 1.5 }]);
+  await until(() => b.said('ready').at(-1).scale === 1.5 && b.said('ready').at(-1).room.join() === '1280,480');
+  b.send(dimFrame(...DIM));
+
+  console.log('a press');
+  /** Where on the desktop an overlay says a press is: its events are in the pixels of its room. */
+  const onDesktop = (helper, e) => {
+    const { screen, start, scale } = helper.said('ready').at(-1);
+    return [screen[0] + start[0] + e.x / scale, screen[1] + start[1] + e.y / scale];
+  };
+  const wrong = (helper, events, at) => events.map((e, i) => [e, at[i]]).filter(([e, want]) => !want || !onDesktop(helper, e).every((v, k) => Math.abs(v - want[k]) <= 0.6));
+  /** A press dragged by the mouse along some points, and what each overlay is told of it. */
+  const drag = async (points) => {
+    const from = [a.events.length, b.events.length];
+    await pointer.move(...points[0]);
+    await sleep(60);
+    await pointer.down();
+    for (const p of points.slice(1)) {
+      await pointer.move(...p);
+      await sleep(40);
+    }
+    await pointer.up();
+    await sleep(150);
+    return [a, b].map((h, i) => h.events.slice(from[i]).filter((e) => e.ev === 'touch'));
+  };
+  const down = [[300, 400], [305, 700], [310.5, 1078], [320, 1100], [400.5, 1300.5], [1279, 1559]];
+  let [toMain, toOther] = await drag(down);
+  check('begun on the main screen and dragged onto the other: the one it began on goes on saying where it is, exactly', toMain.map((e) => e.edge).join() === `down,${down.slice(1).map(() => 'move').join()},up` && wrong(a, toMain.slice(0, -1), down).length === 0, [toMain, wrong(a, toMain.slice(0, -1), down)]);
+  check('…and the other nothing', toOther.length === 0, toOther);
+  const up = [[640, 1400], [640.5, 1200], [900, 1079], [1700, 300], [3, 2]];
+  [toMain, toOther] = await drag(up);
+  check('begun on the other, at 150%, and dragged onto the main one: the same', toOther.map((e) => e.edge).join() === `down,${up.slice(1).map(() => 'move').join()},up` && wrong(b, toOther.slice(0, -1), up).length === 0 && toMain.length === 0, [toOther, wrong(b, toOther.slice(0, -1), up), toMain]);
+  const low = [[900, 1079.5], [900, 900], [960, 1079.5]];
+  [toMain] = await drag(low);
+  check('one that begins in the last row of the screen is where it is, and so is one that ends there', toMain.map((e) => e.edge).join() === 'down,move,move,up' && wrong(a, toMain.slice(0, -1), low).length === 0, toMain);
+  const count = a.events.length;
+  await pointer.click(500, 500, 0x111);
+  await pointer.click(500, 500, 0x112);
+  await pointer.wheel(1);
+  await sleep(150);
+  check('the right and middle buttons, and the wheel, are nothing', a.events.length === count, a.events.slice(count));
+  const touched = b.events.length;
+  await pointer.touch(1, 200, 1080 + 100);
+  await pointer.drag(1, 260, 1080 + 140);
+  await pointer.drag(1, 300, 1080 + 479.5);
+  await pointer.lift(1);
+  await sleep(150);
+  const finger = b.events.slice(touched).filter((e) => e.ev === 'touch');
+  check('a finger: down, moved, up, where it is', finger.map((e) => e.edge).join() === 'down,move,move,up' && finger[0].contact !== 9000 && wrong(b, finger.slice(0, -1), [[200, 1180], [260, 1220], [300, 1559.5]]).length === 0, finger);
+  const low2 = b.events.length;
+  await pointer.tap(640, 1080 + 479.5);
+  await sleep(100);
+  const lowFinger = b.events.slice(low2).filter((e) => e.ev === 'touch');
+  check('…in the last row too', lowFinger.map((e) => e.edge).join() === 'down,up' && wrong(b, lowFinger.slice(0, 1), [[640, 1559.5]]).length === 0, lowFinger);
+
+  console.log('among other windows');
+  await a.quit();
+  await b.quit();
+  {
+    // The pointer over the top bar as it comes: that is GNOME Shell's own, and the overlay is over it.
+    await pointer.move(960, 10);
+    await sleep(100);
+    const c = overlay(MAIN);
+    await c.ready();
+    check('come over the top bar, the pointer on that: it says where', (await until(() => c.said('enter').length > 0, 2000)) && Math.abs(c.said('enter')[0].x - 960) <= 1 && Math.abs(c.said('enter')[0].y - 10) <= 1, c.events);
+    const pressed = await c.during(() => pointer.click(960, 10));
+    check('…and a press there is its own, above the room it says', pressed.filter((e) => e.ev === 'touch').length === 2 && wrong(c, pressed.filter((e) => e.edge === 'down'), [[960, 10]]).length === 0, pressed);
+    await c.quit();
+  }
+  {
+    const front = await openWindow('the window in front', { fullscreen: true });
+    const deck = new Helper(['--output', MAIN, '--place', 'top-left,300,300,300,200,0,0,0,0,0,1']);
+    await deck.ready();
+    deck.show(filled(BLUE));
+    await shows(MAIN, (f) => boxOf(f, BLUE) !== null);
+    const keysBefore = front.keys();
+    const c = overlay(MAIN);
+    await c.ready();
+    c.send(dimFrame([255, 255, 255], 255));
+    check('over a deck that is there and a fullscreen window', (await shows(MAIN, (f) => near(f, (450 * 1920 + 450) * 4, [255, 255, 255]) && near(f, (900 * 1920 + 1700) * 4, [255, 255, 255]))) !== false);
+    const heard = await deck.during(() => pointer.click(450, 450));
+    check('…and takes the presses of both', heard.length === 0 && front.heard.every((l) => l !== 'pressed') && c.said('touch').length === 2, [heard, front.heard, c.events]);
+    await pointer.tap(1500, 700);
+    await type();
+    check('the keyboard stays with the window that had it, through its coming, a click and a finger', (await until(() => front.keys() === keysBefore + 1, 1500)) && (await gnome.focused()) === 'the window in front', [front.keys(), keysBefore, await gnome.focused()]);
+    deck.send(whereFrame(MAIN));
+    await deck.ready(2);
+    deck.show(filled(BLUE));
+    check('a deck shown after it is over it', (await shows(MAIN, (f) => boxOf(f, BLUE)?.join() === [barX + 300, barY + 300, barX + 600, barY + 500].join())) !== false, boxOf(await nowOn(MAIN), BLUE));
+    c.send(dimFrame([0, 0, 0], 0));
+    await c.quit();
+    await type();
+    check('…and as it goes', await until(() => front.keys() === keysBefore + 2, 1500), front.keys());
+    await deck.quit();
+    await front.close();
+  }
+
+  console.log('what changes under it');
+  {
+    const c = overlay(MAIN);
+    await c.ready();
+    await gnome.ask(`(() => { const { St } = imports.gi; Main.layoutManager.addChrome(global.test.bar = new St.Widget({ x: 0, y: 0, width: 1920, height: 90, opacity: 0 }), { affectsStruts: true }); })()`);
+    const again = await c.ready(2, 3000);
+    check('another panel on its screen: it says the room there is now', again?.room[1] === 990 && again.start[1] === 90, c.events);
+    await gnome.ask('(() => { Main.layoutManager.removeChrome(global.test.bar); global.test.bar.destroy(); global.test.bar = null; })()');
+    await c.ready(3, 3000);
+    await sleep(300);
+    const said = c.said('ready').length;
+    await gnome.layout([{ connector: MAIN, scale: 1 }]);
+    await sleep(500);
+    check('the other screen gone: nothing to say', c.said('ready').length === said && c.said('output-lost').length === 0, c.events.slice(-3));
+    await gnome.layout([{ connector: OTHER, scale: 1.5 }]);
+    check('its own screen gone: it says so, and is on no other', (await until(() => c.said('output-lost').length === 1)) && dimmedBy(await nowOn(OTHER, { area: [600, 100, 1200, 500] }), before[OTHER].width ? await nowOn(OTHER, { area: [600, 100, 1200, 500] }) : null, [[0, 0, 0], 0]) === 0, c.events.slice(-3));
+    await gnome.layout([{ connector: MAIN, scale: 1 }, { connector: OTHER, scale: 1.5 }]);
+    check('…and is back with it', (await c.ready(said + 1)) !== undefined, c.events.slice(-3));
+    const pid = c.proc.pid;
+    await sleep(500);
+    const at = ticks(pid);
+    await sleep(3000);
+    check('at rest it costs nothing', ticks(pid) - at === 0, ticks(pid) - at);
+    check('nothing X11 refused', c.errors === '' && a.errors === '' && b.errors === '', [a.errors, b.errors, c.errors]);
+    await c.quit();
+  }
+}
+
+/** Reposition… and adding a deck (src/drivers/placing.ts): the real driver, the real overlays, the mouse and a finger. */
+async function placingPart() {
+  const { bar, newBar } = await load('placing-art.js');
+  const { placeText, frameOf, deckBox } = await load('deck-place.js');
+  const KEYS = { bar: [255, 0, 0], pads: [0, 255, 0], away: [0, 0, 255], made: [255, 0, 255] };
+  const hex = (c) => `#${Buffer.from(c).toString('hex')}`;
+  const page = (panel, color, key = {}) => ({ startPage: 'one', pages: { one: { panel, background: { color: '#202020' }, buttons: Object.fromEntries(panel.controls.map(({ id }, i) => [id, { background: hex(color), ...(i === 0 ? key : {}) }])) } } });
+  const at = (screen, corner, x, y, panel, more = {}) => ({ screen, screenName: screen, corner, offset: { x, y }, size: panel.size, ...more });
+  const [BAR, PADS] = [grid(6, 2), grid(2, 2)];
+  const HOME = { bar: { output: OTHER, panel: BAR, place: at('TST-0002', 'bottom-right', 24, 24, BAR) }, pads: { output: MAIN, panel: PADS, place: at('TST-0001', 'top-left', 300, 200, PADS) } };
+  const AWAY = { output: 'DP-9', panel: PADS, place: at('TST-0009', 'top-left', 40, 40, PADS) };
+  const configWith = (decks) => ({
+    version: 2,
+    decks: Object.fromEntries(Object.entries(decks).map(([id, virtual]) => [id, { name: id, virtual }])),
+    profiles: { p: { layouts: Object.fromEntries(Object.entries(decks).map(([id, { panel }]) => [id, page(panel, KEYS[id], { action: { type: 'hotkey', keys: 'a' } })])) } },
+  });
+  const deck = await daemonSide(() => configWith(HOME), { key: 'bar' });
+  const { driver } = deck;
+  const [barX, barY, roomW, roomH] = await gnome.ask('(() => { const a = Main.layoutManager.getWorkAreaForMonitor(0); return [a.x, a.y, a.width, a.height]; })()');
+  /** Each screen: where it is on the desktop, where its room starts there, how large that is, and its scaling. */
+  const DESK = { [MAIN]: { y: 0, start: [barX, barY], room: [roomW, roomH], scale: 1 }, [OTHER]: { y: 1080, start: [0, 0], room: [1280, 480], scale: 1.5 } };
+  /** Where a deck's keys are to be on its screen, in its pixels, with its outside at a place in the room. */
+  const keysAt = (connector, [x, y], panel) => {
+    const { start, scale } = DESK[connector];
+    const px = (v) => pixels(v, scale);
+    return [px(start[0] + x) + px(12), px(start[1] + y) + px(12), px(start[0] + x) + px(12 + panel.size.width), px(start[1] + y) + px(12 + panel.size.height)];
+  };
+  const SOFT = 70;
+  const alike = (box, want, by = 1) => box !== null && box.every((v, i) => Math.abs(v - want[i]) <= by);
+  const sees = (connector, id, want, ms = 4000) => shows(connector, (f) => (want === null ? boxOf(f, KEYS[id], SOFT) === null : alike(boxOf(f, KEYS[id], SOFT), want)), ms);
+  const seen = async (connector, id) => boxOf(await nowOn(connector), KEYS[id], SOFT);
+  /** Where on the desktop a point of a screen's room is. */
+  const inRoom = (connector, x, y) => [DESK[connector].start[0] + x, DESK[connector].y + DESK[connector].start[1] + y];
+  const drag = async (from, ...to) => {
+    await pointer.move(...from);
+    await sleep(40);
+    await pointer.down();
+    for (const p of to) {
+      await pointer.move(...p);
+      await sleep(60);
+    }
+    await pointer.up();
+    await sleep(120);
+  };
+  const placing = (how) => {
+    const abort = new AbortController();
+    const state = { abort, over: null };
+    state.done = how(abort.signal).then((ok) => (state.over = { ok }), (err) => (state.over = { code: err.code, message: err.message }));
+    return state;
+  };
+  /** Dimmed: a place on the screen with nothing but the desktop's background is darker than it was. */
+  const bright = (f, x, y) => f.data[(y * f.width + x) * 4] + f.data[(y * f.width + x) * 4 + 1] + f.data[(y * f.width + x) * 4 + 2];
+  const plain = { [MAIN]: [1700, 900], [OTHER]: [200, 650] };
+  const undimmed = {};
+  const isDimmed = (connector, yes = true) => shows(connector, (f) => (bright(f, ...plain[connector]) < undimmed[connector] * 0.75) === yes);
+  /** Done, on the bar along the top of a screen: pressed with the mouse, or a finger. */
+  const pressDone = async (connector, press = pointer.click) => {
+    const b = await bar(DESK[connector].scale);
+    await press(...inRoom(connector, Math.max(0, Math.round((DESK[connector].room[0] - b.width) / 2)) + b.done.x + b.done.w / 2, 12 + b.done.y + b.done.h / 2));
+  };
+  try {
+    await deck.follow();
+    const own = { bar: keysAt(OTHER, [1280 - 24 - 506, 480 - 24 - 178], BAR), pads: keysAt(MAIN, [300, 200], PADS) };
+    check('both decks are shown', (await sees(OTHER, 'bar', own.bar)) !== false && (await sees(MAIN, 'pads', own.pads)) !== false, [await seen(OTHER, 'bar'), own.bar, await seen(MAIN, 'pads'), own.pads]);
+    for (const connector of [MAIN, OTHER]) undimmed[connector] = bright(await nowOn(connector), ...plain[connector]);
+
+    console.log('repositioned by the mouse');
+    // The pointer on the lower screen, which is not the first of them.
+    await pointer.move(300, 1080 + 100);
+    let run = placing((signal) => driver.place(signal));
+    check('both screens dim', (await isDimmed(MAIN)) !== false && (await isDimmed(OTHER)) !== false && run.over === null, run.over);
+    check('each deck is where it was, to the pixel', (await sees(OTHER, 'bar', own.bar)) !== false && (await sees(MAIN, 'pads', own.pads)) !== false, [await seen(OTHER, 'bar'), own.bar, await seen(MAIN, 'pads'), own.pads]);
+    const DONE = [0x52, 0x65, 0xe0];
+    check('the bar with Done is on the screen the pointer is on', (await shows(OTHER, (f) => boxOf(f, DONE, 6) !== null)) !== false && boxOf(await nowOn(MAIN), DONE, 6) === null);
+    const [ox, oy] = inRoom(OTHER, 1280 - 24 - 506, 480 - 24 - 178);
+    const typed = (await deck.typed()).length;
+    // By the middle of its first key, up over the edge between the screens and into the corner by the bar and the dock.
+    await drag([ox + 48, oy + 48], [ox - 100, oy - 60], [900, 1100], [700, 900], [barX + 60, barY + 58]);
+    const corner = keysAt(MAIN, [0, 0], BAR);
+    check('dragged to the main screen, whose scaling is another, and to the corner by the top bar and the dock: it goes to it, at that screen\'s pixels', alike((await sees(MAIN, 'bar', corner)) && (await seen(MAIN, 'bar')), corner, 0) && (await sees(OTHER, 'bar', null)) !== false, [await seen(MAIN, 'bar'), corner]);
+    check('…a press on its key having pressed nothing', (await deck.typed()).length === typed);
+    // By its lower right handle.
+    await drag(inRoom(MAIN, 506, 178), inRoom(MAIN, 600, 200), inRoom(MAIN, 800, 260));
+    const large = (await shows(MAIN, (f) => (boxOf(f, KEYS.bar, SOFT)?.[2] ?? 0) > corner[2] + 200)) && (await seen(MAIN, 'bar'));
+    check('its handle makes it larger, its keys with it, the other corner still', large && large[0] === corner[0] && large[1] === corner[1] && Math.abs((large[2] - large[0]) / (large[3] - large[1]) - 482 / 154) < 0.05, large);
+    // Every frame of the main screen from Done to the end: the deck is in each, first on the overlay, then its own window.
+    const area = [large[0] - 4, large[1] - 4, 400, 100];
+    const film = await gnome.record(MAIN, { area });
+    await sleep(150);
+    await film.frames();
+    await pressDone(OTHER);
+    await until(() => run.over !== null);
+    const placed = run.over.ok?.[0];
+    check('Done: it answers with that screen, that corner and that size, and names no other deck', run.over.ok?.length === 1 && placed.deck === 'bar' && placed.output === MAIN && placed.place.screen === 'TST-0001' && placed.place.corner === 'top-left' && placed.place.offset.x === 0 && placed.place.offset.y === 0 && placed.place.size.width === large[2] - large[0], [run.over, large]);
+    const moved = { ...HOME, bar: { ...HOME.bar, output: placed.output, place: placed.place } };
+    await deck.become(configWith({ ...moved, bar: { ...moved.bar, panel: (await load('placing.js')).remakeGrid(BAR, placed.place.size) } }));
+    check('the screens are as they were', (await isDimmed(MAIN, false)) !== false && (await isDimmed(OTHER, false)) !== false);
+    await sleep(700);
+    const frames = await film.frames();
+    await film.close();
+    const without = frames.filter((f) => boxOf(f, KEYS.bar, SOFT) === null).length;
+    check(`…and it is there in every one of the ${frames.length} frames till then, its own window where its picture was`, frames.length > 0 && without === 0 && alike(await seen(MAIN, 'bar'), large, 0), [without, await seen(MAIN, 'bar'), large]);
+    check('…its key working there', await (async () => {
+      const n = (await deck.typed()).length;
+      await pointer.click(large[0] + 20, large[1] + 20);
+      return until(async () => (await deck.typed()).length > n);
+    })());
+
+    console.log('and given up');
+    run = placing((signal) => driver.place(signal));
+    await isDimmed(OTHER);
+    await sees(MAIN, 'pads', own.pads);
+    await drag([own.pads[0] + 20, own.pads[1] + 20], [900, 500], [1000, 1080 + 200]);
+    check('the other deck, taken down to the lower screen', (await shows(OTHER, (f) => boxOf(f, KEYS.pads, SOFT) !== null)) !== false && (await sees(MAIN, 'pads', null)) !== false);
+    run.abort.abort();
+    await until(() => run.over !== null);
+    check('the one who asked goes: both are back where they were, and nothing is dimmed', run.over.code === 'cancelled' && (await sees(MAIN, 'pads', own.pads)) !== false && (await sees(OTHER, 'pads', null)) !== false && alike(await seen(MAIN, 'bar'), large, 0) && (await isDimmed(OTHER, false)) !== false, [run.over, await seen(MAIN, 'pads'), own.pads]);
+
+    console.log('a lock, and the overview');
+    run = placing((signal) => driver.place(signal));
+    await isDimmed(OTHER);
+    await gnome.overview(true);
+    check('nothing of it is in the overview', (await sees(MAIN, 'pads', null)) !== false);
+    await gnome.overview(false);
+    check('…and it is there after, as it was', (await sees(MAIN, 'pads', own.pads)) !== false && (await isDimmed(OTHER)) !== false && run.over === null, run.over);
+    await gnome.lock(true);
+    await until(() => run.over !== null);
+    check('a lock ends it', run.over.code === 'cancelled', run.over);
+    await gnome.lock(false);
+    check('…and the decks are where they were after it', (await sees(MAIN, 'pads', own.pads)) !== false && (await isDimmed(MAIN, false)) !== false && (await isDimmed(OTHER, false)) !== false, await seen(MAIN, 'pads'));
+
+    console.log('by a finger, and a deck whose screen is missing');
+    await deck.become(configWith({ ...HOME, away: AWAY }));
+    await sees(OTHER, 'bar', own.bar);
+    await pointer.move(300, 1080 + 60);
+    run = placing((signal) => driver.place(signal));
+    const awayAt = keysAt(OTHER, [40, 40], PADS);
+    check('its deck comes up on the screen the pointer is on', (await sees(OTHER, 'away', awayAt)) !== false, [await seen(OTHER, 'away'), awayAt]);
+    await sees(OTHER, 'bar', own.bar);
+    await pointer.touch(1, ox + 250, oy + 90);
+    for (const [x, y] of [[ox + 200, oy + 60], [ox + 100, oy], [ox + 50, oy - 40]]) {
+      await pointer.drag(1, x, y);
+      await sleep(60);
+    }
+    await pointer.lift(1);
+    const touched = keysAt(OTHER, [1280 - 24 - 506 - 200, 480 - 24 - 178 - 130], BAR);
+    check('a finger drags a deck on its screen', (await sees(OTHER, 'bar', touched)) !== false, [await seen(OTHER, 'bar'), touched]);
+    await pressDone(OTHER, pointer.tap);
+    await until(() => run.over !== null);
+    check('…and presses Done: that deck alone is named, not the one left on another\'s screen', run.over.ok?.map((d) => d.deck).join() === 'bar', run.over);
+    await deck.become(configWith({ ...HOME, bar: { ...HOME.bar, place: run.over.ok?.[0]?.place ?? HOME.bar.place }, away: AWAY }));
+    check('…which is gone again', (await sees(OTHER, 'away', null)) !== false && alike(await seen(OTHER, 'bar'), touched, 0), await seen(OTHER, 'away'));
+
+    console.log('a new deck, drawn out');
+    await deck.become(configWith(HOME));
+    await sees(OTHER, 'bar', own.bar);
+    run = placing((signal) => driver.placeNew({ name: 'New', output: MAIN }, signal));
+    check('only the screen chosen dims', (await isDimmed(MAIN)) !== false && bright(await nowOn(OTHER), ...plain[OTHER]) === undimmed[OTHER]);
+    await sleep(400);
+    // Begun over the deck that is there, which stays where it is and presses nothing.
+    const pressed = (await deck.typed()).length;
+    await drag([own.pads[0] + 20, own.pads[1] + 20], [800, 500], [1100, 640]);
+    const about = await newBar('0'.repeat(`${1100 - own.pads[0] - 20} × ${640 - own.pads[1] - 20} px`.length), 1);
+    const drawn = { x: own.pads[0] + 20 - barX, y: own.pads[1] + 20 - barY, w: 1100 - own.pads[0] - 20, h: 640 - own.pads[1] - 20 };
+    await sleep(300);
+    const place = { x: drawn.x + (drawn.w - about.width) / 2 + about.done.x + about.done.w / 2, y: drawn.y - 12 - about.height + about.done.y + about.done.h / 2 };
+    await pointer.click(...inRoom(MAIN, place.x, place.y));
+    await until(() => run.over !== null, 3000);
+    const made = run.over?.ok?.place;
+    const { width, height } = made ? deckBox(made, frameOf(undefined)) : {};
+    check('drawn from over a deck that is there, and Place: where it was drawn, that deck untouched', made && made.screen === 'TST-0001' && made.corner === 'top-left' && made.offset.x === drawn.x && made.offset.y === drawn.y && width === drawn.w && height === drawn.h && (await deck.typed()).length === pressed && alike(await seen(MAIN, 'pads'), own.pads, 0), [run.over, drawn, await seen(MAIN, 'pads')]);
+
+    console.log('…and a grid');
+    const NEW = { columns: 4, rows: 2, key: 72 };
+    run = placing((signal) => driver.placeNew({ name: 'made', output: OTHER, grid: NEW }, signal));
+    await isDimmed(OTHER);
+    await isDimmed(MAIN);
+    await sleep(500);
+    const four = { width: 4 * 72 + 3 * 10 + 24, height: 2 * 72 + 10 + 24 };
+    const from = inRoom(OTHER, 1280 - 24 - four.width + 48, 480 - 24 - four.height + 48);
+    await drag(from, [1200, 1200], [1100, 900], inRoom(MAIN, 900 + 48, 600 + 48));
+    await sleep(400);
+    const note = await newBar(`4 × 2 · 72 px keys · ${four.width} × ${four.height}`, 1);
+    await pointer.click(...inRoom(MAIN, 900 + (four.width - note.width) / 2 + note.done.x + note.done.w / 2, 600 - 12 - note.height + note.done.y + note.done.h / 2));
+    await until(() => run.over !== null, 3000);
+    const grided = run.over?.ok;
+    check('carried from the lower screen to the main one, and Place: where it was put', grided?.output === MAIN && grided.place.screen === 'TST-0001' && Math.abs(grided.place.offset[grided.place.corner.endsWith('right') ? 'x' : 'x'] - (grided.place.corner.endsWith('right') ? roomW - 900 - four.width : 900)) <= 1 && grided.place.size.width === four.width - 24, [run.over, four]);
+    if (grided) {
+      const panel = (await load('panel-presets.js')).gridIn(4, 2, grided.place.size);
+      await deck.become(configWith({ ...HOME, made: { output: MAIN, panel, place: grided.place } }));
+      const there = keysAt(MAIN, [900, 600], panel);
+      check('the deck made from it is there', alike((await sees(MAIN, 'made', there)) && (await seen(MAIN, 'made')), there, 0) && (await isDimmed(MAIN, false)) !== false, [await seen(MAIN, 'made'), there]);
+    }
+    check('nothing X11 refused', !deck.logged.some((l) => /X11 refused/.test(l)), deck.logged.filter((l) => /X11|placing on/.test(l)));
+    void placeText;
+  } finally {
+    await deck.close();
+  }
+}
+
+const run = { window: windowPart, placed: placedPart, touchscreen: touchscreenPart, overlay: overlayPart, placing: placingPart }[part];
 try {
   await run();
 } catch (err) {

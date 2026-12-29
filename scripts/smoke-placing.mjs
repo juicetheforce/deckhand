@@ -27,6 +27,11 @@
  *   grid there at its size to be put on any; the answer says where, and how large
  *   in millimetres; no deck there is touched; a grid's picture stays until its
  *   deck is shown; given up as above, and by Cancel, nothing is left;
+ * - on GNOME, whose overlays are windows through X11: the bar, and a deck whose
+ *   screen is missing, on the screen the pointer is on, which is told of only a
+ *   moment after they are there, and on the first when it is not told of at all;
+ *   where a room starts exactly as said, whatever the pointer says after; GNOME's
+ *   own words for what is past its edges;
  * - one at a time; a deck that cannot be shown holds up no other; with none turned
  *   on, or on a desktop that cannot, it says so.
  *
@@ -205,7 +210,7 @@ check('both decks are shown', await until(() => sessions.size === 2));
 await sleep(300);
 
 /** What an overlay shows now: its last arrangement with something in it, by picture. A deck's own pictures by its place in the list. */
-const ID = { edge: 0, handle: 1, was: 2, taskbar: 3, screenEdge: 4, across: 5, down: 6, bar: 7 };
+const ID = { edge: 0, handle: 1, was: 2, taskbar: 3, screenEdge: 4, across: 5, down: 6, bar: 7, topBar: 254 };
 const own = (n) => ({ deck: 8 + 3 * n, ghost: 9 + 3 * n, size: 10 + 3 * n });
 async function last(from, of = null) {
   const all = (await frames()).slice(from).filter((f) => f.type === 'A' && (of === null || f.of === of));
@@ -796,6 +801,65 @@ await onDesks({ ...DESKS, 'Virtual-1': { off: true } });
   check('a screen turned off in the desktop\'s settings: it says so, and no other is left dimmed', code === 'action_failed' && (await until(async () => (await frames()).slice(from1).filter((f) => f.type === 'Q').length === 1)), [code, (await frames()).slice(from1).map((f) => f.type + (f.output ?? ''))]);
 }
 await onDesks(DESKS);
+
+console.log('on GNOME');
+{
+  // Through X11: where the pointer is comes after "ready", always on the whole screen, and where the room starts is exact: here with a panel at the bottom too.
+  const pointer = { ev: 'enter', dimmed: true, x: 300, y: 300 };
+  const settles = (o, scale, n, want) => until(async () => same(deckOn(await last(run.from, o), scale, n), want), 2000);
+  const GNOME = {
+    'Virtual-0': { ...DESKS['Virtual-0'], before: undefined, surface: 'x11-window' },
+    'Virtual-1': { ...DESKS['Virtual-1'], room: [1853, 1008], start: [67, 32], surface: 'x11-window', after: { ms: 350, events: [pointer] } },
+  };
+  await onDesks(GNOME);
+  await become({ [KEY]: {}, away: AWAY });
+  await sleep(300);
+  run = await begin(2);
+  let on = { 0: await last(run.from, 'Virtual-0'), 1: await last(run.from, 'Virtual-1') };
+  check('the pointer told of a moment after the overlays are there: the bar is on its screen, and so is the deck whose own is missing', shows(on[1], 'bar').length === 1 && shows(on[0], 'bar').length === 0 && deckOn(on[1], 1, 1) !== null && same(deckOn(on[0], 1.25), HOME), on);
+  all = (await frames()).slice(run.from);
+  const [dimmed, first] = [all.filter((f) => f.type === 'D').length, all.findIndex((f) => f.type === 'A' && f.entries.length > 0)];
+  check('…both dimmed at once, before it is known', dimmed === 2 && all.slice(0, first).filter((f) => f.type === 'D').length === 2, [dimmed, first]);
+  // From the first screen onto that one's corner by the bar and the dock, and back.
+  await down('Virtual-0', HOME.x + 48, HOME.y + 48);
+  await move('Virtual-0', 1536 + 67 + 48 + 3, 32 + 48 + 4);
+  const cornered = await settles('Virtual-1', 1, 0, { x: 0, y: 0, w: 506, h: 178 });
+  seen = await last(run.from, 'Virtual-1');
+  check('against the top bar and the dock: at the room\'s corner, each edge by its own name there', cornered && shows(seen, 'topBar').length === 1 && shows(seen, 'taskbar').length === 1 && shows(seen, 'screenEdge').length === 0 && shows(seen, 'taskbar')[0].w < shows(seen, 'topBar')[0].w, seen.map((e) => e.id));
+  await move('Virtual-0', 1536 + 67 + 700, 32 + 400);
+  await up('Virtual-0');
+  // Moved on before it is told of there: what it says then is of no use for where the room starts, which is known.
+  await tell('Virtual-1', { ...pointer, x: 900, y: 700 });
+  await down('Virtual-1', 700, 400);
+  await move('Virtual-1', 700 - 1603, 400);
+  check('let go over that screen, and dragged back: exact, by where its room was said to start', await settles('Virtual-0', 1.25, 0, { ...HOME, x: 700 - 48, y: 400 + 32 - 48 }), deckOn(await last(run.from, 'Virtual-0'), 1.25));
+  await up('Virtual-1');
+  run.abort.abort();
+  await until(() => run.over !== null);
+  await sleep(400);
+  check('no overlay says Esc there: the app that asked goes, and all is as it was', run.over.code === 'cancelled' && shownOn(KEY) === 'Virtual-0' && (await until(() => !sessions.has('away'))), run.over);
+
+  await onDesks({ ...GNOME, 'Virtual-1': { ...GNOME['Virtual-1'], after: undefined } });
+  run = await begin(2);
+  check('no pointer told of at all, as with none but a touchscreen: on the first screen', await until(async () => shows(await last(run.from, 'Virtual-0'), 'bar').length === 1, 2000), await last(run.from, 'Virtual-0'));
+  run.abort.abort();
+  await until(() => run.over !== null);
+  await sleep(400);
+  run = { from: (await frames()).length, over: null, abort: new AbortController() };
+  void driver.place(run.abort.signal).then(() => (run.over = {}), (err) => (run.over = { code: err.code }));
+  await until(async () => (await frames()).slice(run.from).filter((f) => f.type === 'D').length === 2);
+  await sleep(300);
+  const asked = Date.now();
+  run.abort.abort();
+  await until(() => run.over !== null);
+  check('given up while that is waited for: at once', run.over?.code === 'cancelled' && Date.now() - asked < 300, [run.over, Date.now() - asked]);
+  await sleep(400);
+  await onDesks({ ...GNOME, 'Virtual-0': { ...GNOME['Virtual-0'], after: { ms: 200, events: [pointer] } }, 'Virtual-1': { ...GNOME['Virtual-1'], after: undefined } });
+  run = await beginNew({ grid: GRID });
+  check('a new grid is on the screen chosen for it, wherever the pointer is', deckOn(await last(run.from, 'Virtual-1'), 1) !== null && (await last(run.from, 'Virtual-0')).length === 0, await last(run.from, 'Virtual-1'));
+  await pressNew(run, 'Cancel');
+  await onDesks(DESKS);
+}
 
 console.log('refused');
 await become({ [KEY]: {} });
