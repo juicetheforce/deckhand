@@ -130,7 +130,7 @@ export const quitFrame = (): Buffer => frame('Q', Buffer.alloc(0));
  * mode 2 pairing (each 't' read without a grab, the first touched named), 0
  * none. Replaces whatever was read before.
  */
-export function touchFrame(mode: 0 | 1 | 2, entries: ReadonlyArray<readonly ['t' | 's', string]>): Buffer {
+export function touchFrame(mode: 0 | 1 | 2 | 3, entries: ReadonlyArray<readonly ['t' | 's', string]>): Buffer {
   const parts = [Buffer.from([mode])];
   for (const [role, path] of entries) parts.push(Buffer.from(role, 'latin1'), Buffer.from(path, 'utf8'), Buffer.from([0]));
   return frame('T', Buffer.concat(parts));

@@ -324,7 +324,7 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
         <>
           <span className="sp-row-title">Tap the screen that says “Tap this screen”</span>
           <p className="muted small">
-            Enter your password first if asked: until you tap, Deckhand can read every touchscreen; after, {step.at === 'tap' ? 'only the one you tapped' : 'none'}. You have
+            Enter your password first if asked: until you tap, Deckhand can read every touchscreen; after, {step.at === 'tap' ? 'only the one you tapped' : 'only those paired as decks'}. You have
             30 seconds from when the screen says to tap.
           </p>
         </>

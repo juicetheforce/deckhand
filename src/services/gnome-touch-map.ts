@@ -66,6 +66,7 @@ export const MAP_PATH = path.join(STATE_DIR, 'gnome-touch-map.json');
 /** `dconf`; overridable for tests only. */
 const DCONF = process.env.DECKHAND_DCONF ?? 'dconf';
 const DISPLAY_CONFIG = 'org.gnome.Mutter.DisplayConfig';
+const INPUT_MAPPING = 'org.gnome.Mutter.InputMapping';
 /** How long mutter is given to answer: a one-shot deadline per ask, never at rest. */
 const ASK_MS = 5000;
 
@@ -173,17 +174,14 @@ async function putBack(key: string, before: string | null): Promise<void> {
 
 // ---- mutter ----
 
-/** A screen as mutter names it, whether it is the computer's own, and whether it is on. */
+/** A screen as mutter names it, whether it is the computer's own, and its corner on the desktop: null when it is off. */
 interface MutterScreen {
   connector: string;
   vendor: string;
   product: string;
   serial: string;
   builtIn: boolean;
-  on: boolean;
-  /** Its size, 0 where mutter does not say; read only when asked for (`mutterScreens`). */
-  widthMm: number;
-  heightMm: number;
+  at: string | null;
 }
 
 interface DbusInterface {
@@ -191,18 +189,18 @@ interface DbusInterface {
 }
 type MutterName = [connector: string, vendor: string, product: string, serial: string];
 interface DisplayConfig {
-  GetCurrentState(): Promise<[number, Array<[MutterName, unknown, Record<string, dbus.Variant>]>, Array<[number, number, number, number, boolean, MutterName[], unknown]>, unknown]>;
-  GetResources(): Promise<[number, unknown, Array<[number, bigint, number, unknown, connector: string, unknown, unknown, Record<string, dbus.Variant>]>, unknown, number, number]>;
+  GetCurrentState(): Promise<[number, Array<[MutterName, unknown, Record<string, dbus.Variant>]>, Array<[x: number, y: number, number, number, boolean, MutterName[], unknown]>, unknown]>;
+}
+interface InputMapping {
+  GetDeviceMapping(node: string): Promise<[x: number, y: number, number, number]>;
 }
 
 /**
- * The connected screens as mutter names them, or null when mutter's
- * DisplayConfig is not on the session bus (not GNOME), or there is no session
- * bus. Asked by name first, so nothing is started by asking. `sizes`: their
- * sizes too, which are in another answer (GetCurrentState's own description
- * promises them, and 50.1 does not send them).
+ * What mutter answers to `ask`, or null when its DisplayConfig is not on the
+ * session bus (not GNOME), or there is no session bus. Asked by name first, so
+ * nothing is started by asking.
  */
-async function mutterScreens(why?: (reason: string) => void, sizes = false): Promise<MutterScreen[] | null> {
+async function askMutter<T>(ask: (bus: dbus.MessageBus) => Promise<T>, why?: (reason: string) => void): Promise<T | null> {
   let bus: dbus.MessageBus;
   try {
     bus = dbus.sessionBus();
@@ -226,25 +224,15 @@ async function mutterScreens(why?: (reason: string) => void, sizes = false): Pro
     (bus as unknown as { _connection?: NodeJS.EventEmitter })._connection?.on('end', () => end('the session bus closed the connection'));
     deadline = setTimeout(() => end(`mutter did not answer within ${ASK_MS / 1000} s`), ASK_MS);
   });
-  const ask = async (): Promise<MutterScreen[] | null> => {
+  const answer = async (): Promise<T | null> => {
     const daemon = await bus.getProxyObject('org.freedesktop.DBus', '/org/freedesktop/DBus');
     const names = daemon.getInterface('org.freedesktop.DBus') as unknown as DbusInterface;
-    if (!(await names.NameHasOwner(DISPLAY_CONFIG))) {
-      why?.(`${DISPLAY_CONFIG} is not on the session bus`);
-      return null;
-    }
-    const object = await bus.getProxyObject(DISPLAY_CONFIG, '/org/gnome/Mutter/DisplayConfig');
-    const config = object.getInterface(DISPLAY_CONFIG) as unknown as DisplayConfig;
-    const [, monitors, logical] = await config.GetCurrentState();
-    const on = new Set(logical.flatMap(([, , , , , shown]) => shown.map(([connector]) => connector)));
-    const size = new Map(sizes ? (await config.GetResources())[2].map(([, , , , connector, , , more]) => [connector, [more['width-mm'], more['height-mm']].map((mm) => Number(mm?.value ?? 0))]) : []);
-    return monitors.map(([[connector, vendor, product, serial], , more]) => {
-      const [widthMm, heightMm] = size.get(connector) ?? [0, 0];
-      return { connector, vendor, product, serial, builtIn: more['is-builtin']?.value === true, on: on.has(connector), widthMm, heightMm };
-    });
+    if (await names.NameHasOwner(DISPLAY_CONFIG)) return ask(bus);
+    why?.(`${DISPLAY_CONFIG} is not on the session bus`);
+    return null;
   };
   try {
-    return await Promise.race([ask(), lost]);
+    return await Promise.race([answer(), lost]);
   } catch (err) {
     why?.(`mutter did not answer (${(err as Error).message})`);
     return null;
@@ -252,6 +240,25 @@ async function mutterScreens(why?: (reason: string) => void, sizes = false): Pro
     clearTimeout(deadline);
     bus.disconnect();
   }
+}
+
+/** The connected screens as mutter names them, or null away from GNOME. */
+function mutterScreens(why?: (reason: string) => void): Promise<MutterScreen[] | null> {
+  return askMutter(async (bus) => {
+    const object = await bus.getProxyObject(DISPLAY_CONFIG, '/org/gnome/Mutter/DisplayConfig');
+    const [, monitors, logical] = await (object.getInterface(DISPLAY_CONFIG) as unknown as DisplayConfig).GetCurrentState();
+    const at = new Map(logical.flatMap(([x, y, , , , shown]) => shown.map(([connector]) => [connector, `${x},${y}`])));
+    return monitors.map(([[connector, vendor, product, serial], , more]) => ({ connector, vendor, product, serial, builtIn: more['is-builtin']?.value === true, at: at.get(connector) ?? null }));
+  }, why);
+}
+
+/** Where mutter sends each of these touchscreens' touches now: the corner of a screen, or null for no one screen, or for a mutter that cannot say. */
+async function sentTo(nodes: readonly string[]): Promise<Array<string | null>> {
+  const said = await askMutter(async (bus) => {
+    const mapping = (await bus.getProxyObject(INPUT_MAPPING, '/org/gnome/Mutter/InputMapping')).getInterface(INPUT_MAPPING) as unknown as InputMapping;
+    return Promise.all(nodes.map((node) => mapping.GetDeviceMapping(node).then(([x, y]) => `${x},${y}`, () => null)));
+  });
+  return said ?? nodes.map(() => null);
 }
 
 /** The screen on the kernel's connector `output`: as given, else as mutter spells it. */
@@ -266,50 +273,72 @@ function valueFor(screen: MutterScreen, screens: MutterScreen[]): string[] {
   return twin ? [...three, screen.connector] : three;
 }
 
+/** A screen that says nothing of itself, as one behind an adapter may: "unknown" is mutter's word for it here, and no mapping that says so matches it (50.1, `meta-monitor.c`, read). */
+const nameless = (screen: MutterScreen): boolean => [screen.vendor, screen.product, screen.serial].includes('unknown');
+
+/** The connected screen a mapping names, as mutter finds it: by the three strings, and by the connector only among those that share them. */
+function namedBy(mapping: string, screens: MutterScreen[]): MutterScreen | undefined {
+  const said = [...mapping.matchAll(/'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"/g)].map(([, one, other]) => (one ?? other).replace(/\\(.)/g, '$1'));
+  if (said.length < 3) return undefined;
+  return screens.find((s) => !nameless(s) && valueFor(s, screens).every((part, i) => i >= said.length || part === said[i]));
+}
+
 // ---- the screens a touch may miss ----
 
-/** A touchscreen that is attached, by what mutter goes by: its name, and its size as it reports it, 0 where it does not. */
+/** A touchscreen that is attached. */
 export interface Attached extends TouchModel {
-  name: string;
-  widthMm: number;
-  heightMm: number;
+  devnode: string;
   /** One that is not is the computer's own. */
   usb: boolean;
 }
 
-/** How well mutter takes a screen to be an unmapped touchscreen's: by its maker, its serial or a word of its name being in the touchscreen's, and above all by their sizes, within a twentieth (50.1's `meta-input-mapper.c`, `guess_candidates`, read). */
-function likeness(touch: Attached, screen: MutterScreen): number {
-  const named = (part: string) => touch.name.toLowerCase().includes(part.toLowerCase());
-  const alike = (of: number, by: number) => by > 0 && Math.abs(1 - of / by) < 0.05;
-  const byName = !named(screen.vendor) ? 0 : named(screen.serial) ? 4 : screen.product.split(' ').some(named) ? 2 : 1;
-  return byName + (alike(screen.widthMm, touch.widthMm) && alike(screen.heightMm, touch.heightMm) ? 8 : 0);
-}
-
-/** Whether mutter sends an unmapped touchscreen to the right screen by itself: the one that is most like it, or, with none, the computer's own, for its own touchscreen. Of two as like it, it takes the first. */
-function known(touch: Attached, on: MutterScreen[]): boolean {
-  const best = Math.max(...on.map((s) => likeness(touch, s)));
-  return best > 0 ? on.filter((s) => likeness(touch, s) === best).length === 1 : !touch.usb && on.some((s) => s.builtIn);
+/**
+ * Of the touchscreens, those whose screen nobody has said, and the screens the others are said to be. Said: by a mapping that
+ * names a screen that is connected, for mutter can do nothing with any other. Nor is a laptop's own a question, its screen
+ * being off or not.
+ */
+async function sortOut<T extends Attached>(attached: readonly T[], screens: MutterScreen[]): Promise<{ loose: T[]; taken: Set<MutterScreen> }> {
+  const loose: T[] = [];
+  const taken = new Set<MutterScreen>();
+  for (const touch of attached) {
+    const model = modelOf(touch);
+    if (!model || (!touch.usb && screens.some((s) => s.builtIn))) continue;
+    const mapping = await readKey(settingKey(model));
+    const screen = mapping === null ? undefined : namedBy(mapping, screens);
+    if (screen) taken.add(screen);
+    else loose.push(touch);
+  }
+  return { loose, taken };
 }
 
 /**
  * On GNOME, those of the screens (`connectors`, the kernel's names) that touches may miss: a
- * touchscreen is attached that nobody has mapped and mutter cannot place, and it
- * sends such a one to the computer's own screen, or spreads it over all of them.
- * Which screen it is only a tap can tell, so that is every screen that is on but
- * the computer's own. `attached`: the touchscreens no virtual deck is paired
- * with. None anywhere else, or with one screen on, and no more is read than it
- * takes to say so.
+ * touchscreen is attached whose screen nobody has said, and mutter sends its
+ * touches to another, or to all of them as one. Whether the screen is that touchscreen's
+ * only a tap can tell. Never the computer's own, nor one another touchscreen is said to be,
+ * nor one that no mapping can name; and none where all that is on shows one
+ * picture, or anywhere else. `attached`: the touchscreens no virtual deck is paired with.
+ * No more is read than it takes to say so. **What mutter goes by for one nobody has mapped is
+ * not taken for right**: before all else a screen as large as the touchscreen says it is, and
+ * a controller can say it is as large as another screen (touchscreens.ts).
  */
 export async function astray(connectors: readonly string[], attached: readonly Attached[]): Promise<string[]> {
-  if (attached.length === 0 || connectors.length < 2) return [];
-  const on = (await mutterScreens(undefined, true))?.filter((s) => s.on) ?? [];
-  if (on.length < 2) return [];
-  for (const touch of attached) {
-    const model = modelOf(touch);
-    if (!model || known(touch, on) || (await readKey(settingKey(model))) !== null) continue;
-    return connectors.filter((connector) => screenOn(on, connector)?.builtIn === false);
-  }
-  return [];
+  if (attached.length === 0 || connectors.length === 0) return [];
+  const screens = (await mutterScreens()) ?? [];
+  if (new Set(screens.flatMap((s) => s.at ?? [])).size < 2) return [];
+  const { loose, taken } = await sortOut(attached, screens);
+  if (loose.length === 0) return [];
+  const sent = await sentTo(loose.map((t) => t.devnode));
+  return connectors.filter((connector) => {
+    const screen = screenOn(screens, connector);
+    return screen !== undefined && screen.at !== null && !screen.builtIn && !taken.has(screen) && !nameless(screen) && sent.some((at) => at !== screen.at);
+  });
+}
+
+/** On GNOME, those of the touchscreens a tap can say the screen of: no other is to be sent anywhere by it. */
+export async function tappable<T extends Attached>(attached: readonly T[]): Promise<T[]> {
+  const screens = await mutterScreens();
+  return screens === null ? [] : (await sortOut(attached, screens)).loose;
 }
 
 // ---- what was written ----
@@ -397,9 +426,11 @@ async function releaseFrom(state: State, model: string, deck: string): Promise<v
  * `savedAt`, the time of config.json once it had the pairing: a configuration
  * written after that without the pairing removes it again, whenever this runs.
  * For the decks placed on a screen, `deck` is that screen (`screenOwner`), and
- * what the configuration has to have is one of them.
+ * what the configuration has to have is one of them. `twin`: another touchscreen of
+ * its model is connected, which the one mapping there is may be; without one the
+ * newest tap says whose it is, so one made on the wrong screen is put right by the next.
  */
-export function mapPairing(deck: string, output: string, touch: TouchModel, savedAt = Date.now()): Promise<MapResult> {
+export function mapPairing(deck: string, output: string, touch: TouchModel, savedAt = Date.now(), twin = false): Promise<MapResult> {
   return oneAtATime(async () => {
     const model = modelOf(touch);
     if (!model) throw new Error(`a touchscreen's vendor and product are four hex digits each, not ${touch.vendor}:${touch.product}`);
@@ -419,10 +450,15 @@ export function mapPairing(deck: string, output: string, touch: TouchModel, save
       log(`mutter has no screen on ${output} (${mutterConnector(output)}): nothing written for ${model}`);
       return { mapped: false, says: `mutter has no screen on ${output}` };
     }
+    if (nameless(screen)) {
+      log(`the screen on ${output} says nothing of itself, so GNOME cannot be told it is ${model}'s`);
+      return { mapped: false, says: 'that screen says nothing of itself, so GNOME cannot be told which it is' };
+    }
     const value = gvariantStrings(valueFor(screen, screens));
     const key = settingKey(model);
     const entry = state.touchscreens[model];
-    if (entry && entry.writer !== deck) {
+    const now = await readKey(key);
+    if (entry && entry.writer !== deck && now === entry.wrote && (twin || value === entry.decks[entry.writer])) {
       entry.decks[deck] = value;
       (entry.pairedAt ??= {})[deck] = savedAt;
       await save(state);
@@ -431,8 +467,16 @@ export function mapPairing(deck: string, output: string, touch: TouchModel, save
       return { mapped: false, shared: true, says: `GNOME sends every ${model} touchscreen to one screen, that of ${who(entry.writer)}` };
     }
     // This deck again (Tap again), or the first of its model.
-    const was = entry ? { wrote: entry.wrote, value: entry.decks[deck], at: entry.pairedAt?.[deck] } : null;
-    const fresh: Entry = entry ?? { before: await readKey(key), wrote: value, writer: deck, decks: {} };
+    const was = structuredClone(entry);
+    const fresh: Entry = entry ?? { before: now, wrote: value, writer: deck, decks: {} };
+    // Someone has changed it since: theirs is what there was before this.
+    if (now !== fresh.wrote) fresh.before = now;
+    // The only one of its model is on one screen: said to be on another before, by a tap made on the wrong one, it is not.
+    for (const [other, its] of Object.entries(fresh.decks)) {
+      if (twin || its === value) continue;
+      delete fresh.decks[other];
+      delete fresh.pairedAt?.[other];
+    }
     fresh.decks[deck] = value;
     (fresh.pairedAt ??= {})[deck] = savedAt;
     fresh.writer = deck;
@@ -444,14 +488,8 @@ export function mapPairing(deck: string, output: string, touch: TouchModel, save
       await dconf(['write', key, value]);
     } catch (err) {
       // As it was: nothing was written.
-      if (was) {
-        fresh.wrote = was.wrote;
-        fresh.decks[deck] = was.value;
-        if (was.at === undefined) delete fresh.pairedAt?.[deck];
-        else fresh.pairedAt![deck] = was.at;
-      } else {
-        delete state.touchscreens[model];
-      }
+      if (was) state.touchscreens[model] = was;
+      else delete state.touchscreens[model];
       await save(state);
       throw err;
     }

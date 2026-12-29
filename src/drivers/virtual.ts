@@ -7,7 +7,7 @@ import { geometryAt, geometryOfPanel, type DeckGeometry } from '../geometry.js';
 import { controlAt, type HitControl } from '../hit-test.js';
 import { OUTLINE_PX, renderMessage } from '../render.js';
 import { findScreen, isScreenOff, listScreens, type Screen } from '../screens.js';
-import { astray } from '../services/gnome-touch-map.js';
+import { astray, tappable } from '../services/gnome-touch-map.js';
 import * as sessionLock from '../services/session-lock.js';
 import * as power from '../services/virtual-power.js';
 import { watchScreensAndTouch } from '../services/hotplug.js';
@@ -1262,7 +1262,8 @@ export interface VirtualDriver extends DeckDriver {
    * touchscreen to its screen. A virtual deck on that screen is closed meanwhile, and
    * comes back after. Ends early, rejected, when `signal` aborts. `forPlaced`:
    * for the decks placed there, whose touches the desktop gives them, and not to
-   * make a deck of it, as the screen then says.
+   * make a deck of it, as the screen then says. They stay where they are, and only the
+   * touchscreens touchAstray is about are read, and held from the desktop.
    */
   pair(connector: string, signal?: AbortSignal, forPlaced?: boolean): Promise<Pairing>;
   /** On GNOME, the connectors of the screens touches may miss, for a deck placed on one (services/gnome-touch-map.ts). */
@@ -1298,7 +1299,14 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
   let unplaceable = false;
 
   /** Connectors being paired: no virtual deck is shown on them meanwhile. */
-  const pairing = new Set<string>();
+  /** The connectors a tap is waited for on, and whether the decks there are taken down for it. */
+  const pairing = new Map<string, { away: boolean }>();
+  /** The touchscreens that are connected and no deck is paired with. */
+  const unpaired = (): InputNode[] => {
+    const nodes = listInputNodes();
+    const paired = Object.values(config()?.decks ?? {}).flatMap(({ virtual }) => (virtual?.touch ? [findTouch(nodes, virtual.touch)?.touchscreen] : []));
+    return nodes.filter((n) => n.touchscreen && !paired.includes(n));
+  };
   const warnedAmbiguous = new Set<string>();
   let rescan: ((why: string) => void) | null = null;
   let asked: Promise<boolean | null> | null = null;
@@ -1458,7 +1466,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
           continue;
         }
         warnedAmbiguous.delete(id);
-        if (!screen || pairing.has(screen.connector)) continue;
+        if (!screen || pairing.get(screen.connector)?.away) continue;
         if (placed && filled.has(screen.connector)) {
           hidden.add(id);
           continue;
@@ -1692,25 +1700,28 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
     inUse: (id) => hidden.has(id),
 
     touchAstray() {
-      const nodes = listInputNodes();
-      const paired = new Set(Object.values(config()?.decks ?? {}).flatMap((d) => (d.virtual?.touch ? (findTouch(nodes, d.virtual.touch)?.touchscreen.devnode ?? []) : [])));
-      return astray(listScreens().map((s) => s.connector), nodes.filter((n) => n.touchscreen && !paired.has(n.devnode)));
+      const screens = listScreens();
+      // One that is a touchscreen deck's has its touchscreen, that deck being off too.
+      const paired = Object.entries(config()?.decks ?? {}).map(([key, { virtual }]) => (virtual?.touch ? findScreen(screens, key, virtual.output) : null));
+      return astray(screens.filter((s) => !paired.includes(s)).map((s) => s.connector), unpaired());
     },
 
     async pair(connector, signal, forPlaced) {
       await leaving;
       const screen = listScreens().find((s) => s.connector === connector);
       if (!screen) throw new PairingError('not_found', `no screen is connected on ${connector}`);
-      const touchscreens = listInputNodes().filter((n) => n.touchscreen);
-      if (touchscreens.length === 0) throw new PairingError('not_found', 'no touchscreen is connected');
+      // For the decks placed there, only those it can be about: a finger on any other touchscreen meanwhile, a laptop's own, says nothing.
+      const touchscreens = forPlaced ? await tappable(unpaired()) : listInputNodes().filter((n) => n.touchscreen);
+      if (touchscreens.length === 0) throw new PairingError('not_found', forPlaced ? 'no touchscreen is connected that needs it' : 'no touchscreen is connected');
       if (pairing.has(connector)) throw new PairingError('busy', `${connector} is being paired already`);
       if (placing) throw new PairingError('busy', 'decks are being placed');
-      pairing.add(connector);
+      // Decks placed there read no touchscreen, so for them all stay, under what says to tap.
+      pairing.set(connector, { away: !forPlaced });
       let proc: ChildProcessWithoutNullStreams | null = null;
       try {
         // A virtual deck on this screen goes first: its helper holds the grab,
         // and a grabbed touchscreen tells nobody else it was touched.
-        const showing = [...open.values()].filter((d) => d.connector === connector);
+        const showing = forPlaced ? [] : [...open.values()].filter((d) => d.connector === connector);
         if (showing.length > 0) {
           rescan?.(`pairing ${connector}`);
           let deadline: NodeJS.Timeout | undefined;
@@ -1726,7 +1737,8 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
         const message = await renderMessage(['Tap this screen', forPlaced ? 'to set up its touch' : 'to use it as a deck'], drawn.width, drawn.height);
         proc.stdin.write(canvasFrame(drawn.width, drawn.height));
         proc.stdin.write(imageFrame(0, 0, drawn.width, drawn.height, message));
-        proc.stdin.write(touchFrame(2, touchscreens.map((n) => ['t', n.devnode] as ['t', string])));
+        // Such a one's touches go to another screen, so the desktop is not to have this one: it would press whatever is there.
+        proc.stdin.write(touchFrame(forPlaced ? 3 : 2, touchscreens.map((n) => ['t', n.devnode] as ['t', string])));
 
         const helper = proc;
         const tapped = await new Promise<string>((resolve, reject) => {
@@ -1777,7 +1789,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
           clearTimeout(deadline);
         }
         pairing.delete(connector);
-        rescan?.(`pairing ${connector} finished`);
+        if (!forPlaced) rescan?.(`pairing ${connector} finished`);
       }
     },
   };

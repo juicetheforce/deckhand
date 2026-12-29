@@ -5,10 +5,12 @@
 // - Add a virtual deck…: once the deck is made, the tap is offered, in one line, on the screens a touch may miss. Skip and Esc
 //   leave the deck as it is, and nothing is asked, read or written.
 // - A placed deck's row offers it as well, for as long as it may be needed, and not on a laptop's own screen.
+// - Only the touchscreens whose screen nobody has said are read for it, not the laptop's own, and the desktop has none of the tap.
 // - The password refused, or no tap: said, and it can be tried again. Cancelled: nothing said.
-// - Tapped: the mapping is that touchscreen's, to that screen; the temporary access is dropped and no rule is ever written; it is
-//   not offered again, there or in Add. It stays until no placed deck is left on that screen, and is then as it was before.
+// - Tapped: the mapping is that touchscreen's, to that screen; the temporary access is dropped and no rule is ever written; the
+//   deck stays up through it; it is not offered again, there or in Add. It stays until no placed deck is left on that screen, and is then as it was before.
 // - It is the screen the deck was put on that counts, not the one chosen for it first.
+// - A deck that is not saved: said, and nothing asked.
 // - The last deck on a screen gone while the tap is waited for: nothing written. Nor is it offered for a touchscreen a deck is
 //   paired with, or while the decks are being placed.
 // - A deck started empty (Blank): the tap first, and then Settings closes on Edit layout.
@@ -44,6 +46,7 @@ await sysfs.plug('HDMI-A-1', 'connected', edid({ maker: 'GRA', product: '544b', 
 // On USB: one that is not is the laptop's own.
 await sysfs.usbDevice('pci0/usb3/3-2.3', '222a');
 for (const node of ILITEK_NODES) await sysfs.inputNode(node);
+await sysfs.inputNode({ event: 'event7', minor: 71, physical: 'pci0/i2c-0/i2c-ELAN2097:00', parent: '0018:04F3:2A15.0001', input: 'input13', name: 'ELAN2097:00 04F3:2A15', vendor: '04f3', product: '2a15', direct: true, udev: { ID_INPUT: 1, ID_INPUT_TOUCHSCREEN: 1 } });
 // As GNOME's helper says a screen: where its room starts, and the pointer a moment after.
 const DESKS = {
   'eDP-1': { screen: [0, 0, 2048, 1280], room: [1981, 1248], start: [67, 32], scale: 1.25, surface: 'x11-window' },
@@ -75,9 +78,11 @@ const { startFakeLogind } = await from('scripts/test/fake-logind.mjs');
 const logind = await startFakeLogind(process.env.DBUS_SESSION_BUS_ADDRESS);
 const { startFakeMutter } = await from('scripts/test/fake-mutter.mjs');
 const mutter = await startFakeMutter(process.env.DBUS_SESSION_BUS_ADDRESS, [
-  ['eDP-1', 'BOE', '0x0d79', '0x00000000', { builtIn: true, widthMm: 345, heightMm: 215 }],
-  ['HDMI-1', 'GRA', 'Panel', '0x00000000', { widthMm: 243, heightMm: 91 }],
+  ['eDP-1', 'BOE', '0x0d79', '0x00000000', { builtIn: true }],
+  ['HDMI-1', 'GRA', 'Panel', '0x00000000'],
 ]);
+// Nobody has said whose the panel's is, so mutter sends it to the laptop's own screen.
+await mutter.sends({ [`${sysfs.dev}/event7`]: 'eDP-1', [`${sysfs.dev}/event15`]: 'eDP-1' });
 const { startDaemon, reloadLikeTheDaemon, sleep } = await from('scripts/test/control-harness.mjs');
 const { createVirtualDriver } = await from('dist/drivers/virtual.js');
 const virtualPower = await from('dist/services/virtual-power.js');
@@ -223,8 +228,8 @@ const offered = () => until(() => exists('[data-vd-step=touch]'), 2500);
 /** Once the dialog is gone, or stays to offer the tap: whether it does. */
 const offers = async () => (await until(async () => !(await exists('dialog')) || (await exists('[data-vd-step=touch]')), 4000)) && (await exists('[data-vd-step=touch]'));
 const button = (key) => `[data-vd-deck="${key}"] [data-vd=set-up-touch]`;
-/** Once the tap is waited for on the panel: the helper that says so, reading every touchscreen and grabbing none. */
-const waiting = (since) => until(async () => (await frames()).slice(since).some((f) => f.type === 'T' && f.mode === 2), 5000);
+/** Once the tap is waited for on the panel: the helper that says so, with the touchscreens it reads and holds from the desktop. */
+const waiting = (since) => until(async () => (await frames()).slice(since).some((f) => f.type === 'T' && f.mode === 3), 5000);
 const tap = () => tell('HDMI-A-1', { ev: 'tap', device: `${sysfs.dev}/event15` });
 async function remove(key) {
   await click(`[data-vd-deck="${key}"] [data-vd=remove]`);
@@ -272,6 +277,7 @@ let since = (await frames()).length;
 await click(button(first));
 r.waits = await waiting(since);
 r.waitsOn = (await frames()).slice(since).filter((f) => f.type === 'start' && !f.place).map((f) => f.output);
+r.reads = (await frames()).slice(since).filter((f) => f.type === 'T').flatMap((f) => f.entries.map((e) => e.join(' ')));
 r.whileWaiting = [(await acl()) !== '', await inSettings(`document.querySelector('[data-vd-deck="${first}"] .vd-confirm').innerText.replace(/\\s+/g, ' ').trim()`)];
 await click(`[data-vd-deck="${first}"] [data-vd=cancel-tap]`);
 r.cancelled = [await until(() => exists(button(first))), await noticeText(), await noAccess(), await dconfWrites()];
@@ -280,6 +286,15 @@ r.cancelled = [await until(() => exists(button(first))), await noticeText(), awa
 await click(button(first));
 await until(async () => (await noticeText()) !== null, 8000);
 r.noTap = [await noticeText(), await until(() => exists(button(first))), await noAccess(), await dconfWrites()];
+
+// NOT SAVED: an edit the file cannot take yet.
+const asked = (await passwords()).length;
+await fs.chmod(configDir, 0o555);
+await inPage(editor, 'editor', "window.deckhand.apply({ kind: 'setLabelSize', size: 19 })");
+await click(button(first));
+await until(async () => (await noticeText()) !== null);
+r.notSaved = [await noticeText(), (await passwords()).length - asked, await dconfWrites()];
+await fs.chmod(configDir, 0o755);
 
 // WHILE THE DECKS ARE PLACED, as nothing else there.
 await click('[data-vd=reposition]');
@@ -314,6 +329,7 @@ await until(() => exists(button(first)));
 
 // TAPPED.
 since = (await frames()).length;
+const before = daemon.sessions.get(first);
 await click(button(first));
 await waiting(since);
 await tap();
@@ -321,7 +337,7 @@ r.mapped = await until(async () => (await mapping()) === TO_PANEL);
 await until(async () => !(await exists(`[data-vd-deck="${first}"] .vd-confirm`)));
 r.gone = await until(async () => !(await exists(button(first))));
 r.tapped = [await noticeText(), await noAccess(), (await onDisk()).decks[first].virtual.touch ?? null, JSON.stringify((await onDisk()).decks[first]) === JSON.stringify(daemon.state.config.decks[first])];
-r.shownAgain = await until(async () => daemon.sessions.has(first));
+r.stayed = before !== undefined && daemon.sessions.get(first) === before && !(await frames()).slice(since).some((f) => f.type === 'start' && f.place);
 
 // Mapped now: another on that screen is not offered it.
 const second = await add('HDMI-A-1');
@@ -440,9 +456,10 @@ check("a deck's row offers it too, and not one on the laptop's own screen, which
   assert.equal(r.rowSays.trim(), 'Set up touch');
 });
 check('the password refused: said, and it can be tried again', () => assert.deepEqual(r.refused, ['Not set up: it needs your password.', true, true]));
-check('the tap is waited for on that screen, which every touchscreen can be read for meanwhile', () => {
+check("the tap is waited for on that screen, and only on the touchscreen whose screen nobody has said: not the laptop's own", () => {
   assert.equal(r.waits, true);
   assert.deepEqual(r.waitsOn, ['HDMI-A-1']);
+  assert.deepEqual(r.reads, [`t ${sysfs.dev}/event15`]);
   assert.deepEqual(r.whileWaiting, [true, 'Tap the screen that says “Tap this screen”… Cancel']);
 });
 check('Cancel: nothing said, the access dropped, nothing written', () => assert.deepEqual(r.cancelled, [true, null, true, []]));
@@ -450,16 +467,16 @@ check('nobody taps: said, and it can be tried again', () => assert.deepEqual(r.n
 check('tapped: GNOME sends that touchscreen to that screen, the access is dropped and no rule written, and the deck is as it was', () => {
   assert.equal(r.mapped, true);
   assert.deepEqual(r.tapped, [null, true, null, true]);
-  assert.equal(r.shownAgain, true);
 });
+check('…which stays where it is meanwhile, on the page it shows', () => assert.equal(r.stayed, true));
 check('…and it is offered no more, nor for another deck there', () => assert.deepEqual([r.gone, r.notAgain], [true, true]));
 check('one of the two decks removed: the mapping stays; the last: it is as it was before, unset', () => {
   assert.equal(r.oneLeft, TO_PANEL);
   assert.deepEqual([r.noneLeft, r.reset], [true, `reset ${MAPPING}`]);
 });
 check('Esc is Skip', () => assert.deepEqual(r.escSkips, [true, true, null]));
-check('the tap from the dialog: what to do, that nothing is readable after, and a way out', () => {
-  assert.deepEqual(r.tapStep, [['Tap the screen that says “Tap this screen”', 'Enter your password first if asked: until you tap, Deckhand can read every touchscreen; after, none. You have 30 seconds from when the screen says to tap.'], ['Cancel']]);
+check('the tap from the dialog: what to do, what is readable until then and after, and a way out', () => {
+  assert.deepEqual(r.tapStep, [['Tap the screen that says “Tap this screen”', 'Enter your password first if asked: until you tap, Deckhand can read every touchscreen; after, only those paired as decks. You have 30 seconds from when the screen says to tap.'], ['Cancel']]);
 });
 check('…not tapped: said there, and tried again; tapped: closed, mapped, nothing said', () => {
   assert.deepEqual(r.triedInVain, ['No touch was detected on Panel.', true]);
@@ -469,12 +486,13 @@ check('the last deck there moved to another screen: the mapping is as it was bef
 check('a deck started empty: Settings stays for the tap, and then closes on Edit layout', () => assert.deepEqual([r.blankOffered, r.blankStays, ...r.blank], [true, true, true, TO_PANEL, true]));
 check('carried to that screen from another: offered; from it to another: not', () => assert.deepEqual([r.carriedThere, r.carriedBack], [['HDMI-A-1', true], ['eDP-1', false]]));
 check('given up while the dialog waits for the tap, by Cancel and by Esc: closed, the deck there, nothing written, the access dropped', () => assert.deepEqual(r.dialogGivenUp, [[true, true, null, true, null], [true, true, null, true, null]]));
+check('a deck that is not saved yet: said, with no password asked and nothing written', () => assert.deepEqual(r.notSaved, ['Not set up: the deck is not saved yet.', 0, []]));
 check('while the decks are being placed it is off', () => assert.equal(r.whilePlacing, true));
 check('the last deck there gone as the tap is waited for: nothing written', () => assert.deepEqual(r.goneMeanwhile, [null, [], true]));
 check('a touchscreen that is a deck of its own, off: nothing offered for it', () => assert.deepEqual(r.pairedOffers, [false, false, null]));
 check('without mutter, as on KDE: nothing offered, and dconf never run', () => assert.deepEqual(r.onKde, [false, false, 0]));
-const asked = await passwords();
-check('every password was for a tap: none to write a rule', () => assert.ok(asked.length === 10 && asked.every((l) => l === 'pair'), asked.join(' | ')));
+const all = await passwords();
+check('every password was for a tap: none to write a rule', () => assert.ok(all.length === 10 && all.every((l) => l === 'pair'), all.join(' | ')));
 
 console.log(`\nrecorded: ${JSON.stringify(r)}`);
 editor.child.kill();

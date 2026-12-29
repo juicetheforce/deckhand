@@ -286,7 +286,9 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
       }
       if (args.savedAt !== undefined && (typeof args.savedAt !== 'number' || !Number.isFinite(args.savedAt))) throw new ControlError('bad_request', '"savedAt" must be a time in ms');
       // When config.json had the pairing; without it, now (before any queue).
-      return touchMap.mapPairing(deck, output, { vendor: touch.vendor, product: touch.product }, (args.savedAt as number | undefined) ?? Date.now());
+      const model = touchMap.modelOf({ vendor: touch.vendor, product: touch.product });
+      const alike = new Set((deps.virtual?.screens().touchscreens ?? []).filter((t) => touchMap.modelOf(t) === model).map((t) => t.physical));
+      return touchMap.mapPairing(deck, output, { vendor: touch.vendor, product: touch.product }, (args.savedAt as number | undefined) ?? Date.now(), alike.size > 1);
     },
 
     /**

@@ -79,7 +79,7 @@
  *                same device, such as a touchscreen's mouse twin), grabbed only
  *                so the desktop does not see it. Mode 2, pairing: every 't'
  *                read without a grab, and the first to be touched is named.
- *                Mode 0: none.
+ *                Mode 3: as 2, and grabbed. Mode 0: none.
  *   'M' follow   u32 contact: report this contact's movement ("move") until it
  *                lifts — a slider's or dial's, which the daemon hit-tested on
  *                its way down. Ignored for a contact not down. Movement of any
@@ -611,7 +611,7 @@ static int parse_place(const char *text, struct panel_place *p) {
 
 /* ---- touch ---- */
 
-/* 0 none, 1 a deck (grabbed, contacts reported), 2 pairing (not grabbed, the first touched named). */
+/* 0 none, 1 a deck (grabbed, contacts reported), 2 pairing (not grabbed, the first touched named), 3 as 2 and grabbed. */
 static int touch_mode;
 /* Per source: whether its contacts are reported ('t'), or it is a sibling only grabbed ('s'). */
 static char touch_role[MAX_TOUCH_SOURCES];
@@ -780,7 +780,7 @@ static int arrange(const unsigned char *body, size_t len) {
 /* A touchscreen Deckhand reads itself. */
 static void on_contact(int source, int contact, int down, double u, double v) {
   if (touch_role[source] != 't') return;
-  if (touch_mode == 2) {
+  if (touch_mode >= 2) {
     if (down && !tapped) {
       tapped = 1;
       emit_device("tap", touch_path(source), NULL);
@@ -797,7 +797,7 @@ static void on_contact(int source, int contact, int down, double u, double v) {
 
 /* A 'T' frame: close what was read, open what it names. */
 static int set_touch(const unsigned char *body, size_t len) {
-  if (len < 1 || body[0] > 2) { emit_error("bad touch frame"); return 5; }
+  if (len < 1 || body[0] > 3) { emit_error("bad touch frame"); return 5; }
   touch_close_all();
   contacts_down_n = 0;
   touch_mode = body[0];
@@ -809,9 +809,9 @@ static int set_touch(const unsigned char *body, size_t len) {
     if (!end || (role != 't' && role != 's')) { emit_error("bad touch frame"); return 5; }
     const char *path = (const char *)body + at;
     at = (size_t)(end - body) + 1;
-    if (touch_mode == 0 || (touch_mode == 2 && role != 't')) continue;
+    if (touch_mode == 0 || (touch_mode >= 2 && role != 't')) continue;
     char err[400];
-    int source = touch_open(path, touch_mode == 1, touch_test_max, err, sizeof err);
+    int source = touch_open(path, touch_mode == 1 || touch_mode == 3, touch_test_max, err, sizeof err);
     if (source < 0) {
       emit_device("touch-failed", path, err);
       continue;

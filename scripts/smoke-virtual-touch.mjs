@@ -25,7 +25,8 @@
  * - the touchscreen unplugged and back; one that cannot be opened; none paired;
  * - **pairing**: "Tap this screen" on the whole screen, every touchscreen read
  *   without a grab, the one tapped named as the config keeps it; a deck on that
- *   screen closed meanwhile; cancelled; every touchscreen refused.
+ *   screen closed meanwhile; cancelled; every touchscreen refused; and for the
+ *   decks placed there, on GNOME.
  *
  *   npm run build:ts && node scripts/smoke-virtual-touch.mjs
  */
@@ -46,7 +47,7 @@ const LOG = path.join(TMP, 'panel.log');
 const SOCKS = path.join(TMP, 'socks');
 await fs.mkdir(SOCKS);
 
-// A bus nothing can be started on, standing in for the system bus.
+// A bus nothing can be started on, standing in for the system bus and for the session's.
 await fs.writeFile(
   path.join(TMP, 'bus.conf'),
   `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
@@ -64,6 +65,10 @@ Object.assign(process.env, {
   FAKE_PANEL_LOG: LOG,
   FAKE_PANEL_INPUT_DIR: SOCKS,
   DBUS_SYSTEM_BUS_ADDRESS: busAddress,
+  DBUS_SESSION_BUS_ADDRESS: busAddress,
+  DECKHAND_DCONF: path.join(REPO, 'scripts/test/fake-dconf.mjs'),
+  FAKE_DCONF_DB: path.join(TMP, 'dconf.json'),
+  FAKE_DCONF_LOG: path.join(TMP, 'dconf.log'),
 });
 
 const { parseEdid, screenKey, listScreens, findScreen, isScreenOff } = await import(path.join(REPO, 'dist/screens.js'));
@@ -76,6 +81,7 @@ const { KeyFailures } = await import(path.join(REPO, 'dist/key-failures.js'));
 const { sleep: decksAsleep } = await import(path.join(REPO, 'dist/sleep.js'));
 const lock = await import(path.join(REPO, 'dist/services/session-lock.js'));
 const { startFakeLogind } = await import('./test/fake-logind.mjs');
+const { startFakeMutter } = await import('./test/fake-mutter.mjs');
 
 let failures = 0;
 const check = (name, ok, detail = '') => {
@@ -546,12 +552,22 @@ await settle('pairing', async () => {
   check('every touchscreen read without a grab (pairing mode), nothing else', t?.mode === 2 && t.entries.map((e) => e.join(':')).join() === `t:${DEVI}/event7,t:${DEVI}/event15,t:${DEVI}/event20,t:${DEVI}/event256`, JSON.stringify(t));
   check('the helper is quit after', shown.some((f) => f.type === 'Q'));
 
-  // The same tap for the decks placed on it, which make no deck of it: the screen says what it is for.
+  // The same tap for the decks placed on it, on GNOME, which make no deck of it: the screen says what it is for, and only a touchscreen whose
+  // screen nobody has said is read, held so that the desktop does not send the tap to another screen. Not the laptop's own, nor one that is
+  // a deck's; and here one is mapped.
+  const refusedThere = await driver.pair('DP-6', undefined, true).then(() => 'paired', (err) => `${err.code}: ${err.message}`);
+  check('for the decks placed there, with no GNOME: nothing to tap', refusedThere === 'not_found: no touchscreen is connected that needs it', refusedThere);
+  const mutter = await startFakeMutter(busAddress, [['eDP-1', 'SHP', '0x1517', '0x00000000', { builtIn: true }], ['DP-4', 'GRA', 'HD Display', '0x00000000'], ['DP-6', 'MSI', 'MSI G241V E2', '0x00000546']]);
+  await fs.writeFile(process.env.FAKE_DCONF_DB, JSON.stringify({ '/org/gnome/desktop/peripherals/touchscreens/222a:0001/output': "['GRA', 'HD Display', '0x00000000']" }));
+  const missed = await driver.touchAstray();
+  check('…on GNOME: a touch may miss the screens but the laptop\'s own, and not one that is a touchscreen deck\'s', missed.join() === 'DP-6', missed.join());
   const placed = driver.pair('DP-6', undefined, true);
   await helperSays('DP-6', { ev: 'tap', device: `${DEVI}/event256` });
   const forPlaced = await placed;
   const said2 = (await frames()).slice(all.length);
-  check('for the decks placed there: the same tap, read the same way, in other words', forPlaced.touch.serial === '9LQ0172005164' && said2.find((f) => f.type === 'T')?.mode === 2 && said2.some((f) => f.type === 'Q') && said2.find((f) => f.type === 'I').sum !== shown.find((f) => f.type === 'I').sum, JSON.stringify(said2.map((f) => f.type)));
+  const t2 = said2.find((f) => f.type === 'T');
+  check('…and the same tap, in other words, on the one touchscreen it can be about, held from the desktop', forPlaced.touch.serial === '9LQ0172005164' && t2?.mode === 3 && t2.entries.map((e) => e.join(':')).join() === `t:${DEVI}/event256` && said2.some((f) => f.type === 'Q') && said2.find((f) => f.type === 'I').sum !== shown.find((f) => f.type === 'I').sum, JSON.stringify(said2.map((f) => [f.type, f.entries])));
+  await mutter.stop();
 
   const abort = new AbortController();
   const cancelled = driver.pair('DP-6', abort.signal).then(() => 'paired', (err) => err.message);

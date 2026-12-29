@@ -627,15 +627,18 @@ try {
   console.log('pairing');
   const a = fifo('pair-a');
   const b = fifo('pair-b');
-  mark = t.events.length;
-  t.proc.stdin.write(touchFrame(2, [['t', a.path], ['t', b.path]]));
-  await until(() => t.events.slice(mark).filter((e) => e.ev === 'touch-open').length === 2);
-  send(b, ev(EV.KEY, C.BTN_TOUCH, 1), ev(EV.ABS, C.ABS_X, 400), ev(EV.ABS, C.ABS_Y, 400), syn());
-  await until(() => t.events.slice(mark).some((e) => e.ev === 'tap'));
-  send(a, ev(EV.KEY, C.BTN_TOUCH, 1), ev(EV.ABS, C.ABS_X, 400), ev(EV.ABS, C.ABS_Y, 400), syn());
-  await sleep(150);
-  const taps = t.events.slice(mark).filter((e) => e.ev === 'tap');
-  check('the first touchscreen touched is named, once, and no touch is reported', taps.length === 1 && taps[0].device === b.path && touches(t, mark).length === 0, JSON.stringify(t.events.slice(mark)));
+  // As a deck is paired, and as the touch of a screen with decks placed on it is set up on GNOME, held from the desktop (which a stand-in device cannot show).
+  for (const [mode, what] of [[2, 'to pair it'], [3, 'to know its screen']]) {
+    mark = t.events.length;
+    t.proc.stdin.write(touchFrame(mode, [['t', a.path], ['t', b.path]]));
+    await until(() => t.events.slice(mark).filter((e) => e.ev === 'touch-open').length === 2);
+    send(b, ev(EV.KEY, C.BTN_TOUCH, 1), ev(EV.ABS, C.ABS_X, 400), ev(EV.ABS, C.ABS_Y, 400), syn());
+    await until(() => t.events.slice(mark).some((e) => e.ev === 'tap'));
+    send(a, ev(EV.KEY, C.BTN_TOUCH, 1), ev(EV.ABS, C.ABS_X, 400), ev(EV.ABS, C.ABS_Y, 400), syn());
+    await sleep(150);
+    const taps = t.events.slice(mark).filter((e) => e.ev === 'tap');
+    check(`${what}: the first touchscreen touched is named, once, and no touch is reported`, taps.length === 1 && taps[0].device === b.path && touches(t, mark).length === 0, JSON.stringify(t.events.slice(mark)));
+  }
   t.proc.stdin.write(quitFrame());
   check('quit: exit 0', (await t.exited) === 0);
   for (const f of [sibling, a, b]) closeSync(f.fd);

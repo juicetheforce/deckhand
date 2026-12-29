@@ -156,8 +156,8 @@ try {
     const was = console.log;
     console.log = (line, ...rest) => (String(line).startsWith('[touch-map]') ? said.push(String(line)) : was(line, ...rest));
     try {
-      await map.mapPairing('deck-a', 'HDMI-A-1', TOUCH);
-      result = await map.mapPairing('deck-b', 'HDMI-A-2', TOUCH);
+      await map.mapPairing('deck-a', 'HDMI-A-1', TOUCH, Date.now(), true);
+      result = await map.mapPairing('deck-b', 'HDMI-A-2', TOUCH, Date.now(), true);
     } finally {
       console.log = was;
     }
@@ -168,6 +168,39 @@ try {
     check('the first removed: the other deck\'s screen is written', db()[KEY] === "['GRA', 'HD Display', '0x00000000', 'HDMI-2']", db()[KEY]);
     await map.releasePairing('deck-b');
     check('both removed: unset again', !(KEY in db()) && record() === null);
+
+    // ---- one touchscreen, tapped while the wrong screen asked: the next tap puts it right ----
+    mutter.monitors = [ACER, PANEL];
+    const ACER_VALUE = "['ACR', 'KA272U', '1312158E04202']";
+    await fresh();
+    await map.mapPairing(map.screenOwner('ACR-0afd'), 'DP-2', TOUCH);
+    check('tapped while the other screen asked: said to be that one\'s', db()[KEY] === ACER_VALUE, db()[KEY]);
+    process.env.FAKE_DCONF_FAIL = 'write';
+    const wrong = JSON.stringify(record());
+    const failed = await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH).then(() => false, () => true);
+    delete process.env.FAKE_DCONF_FAIL;
+    check('…a second tap that dconf refuses changes nothing of that', failed && JSON.stringify(record()) === wrong && db()[KEY] === ACER_VALUE, JSON.stringify(record()));
+    result = await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH);
+    check('…and one it takes: the screen of the last tap, the only one there is being on one', result.mapped && db()[KEY] === PANEL_VALUE && Object.keys(record().touchscreens['222a:0001'].decks).join() === 'GRA-544b', `${JSON.stringify(result)} ${JSON.stringify(record())}`);
+    await map.releasePairing('GRA-544b');
+    check('…removed: as it was before the first, unset', !(KEY in db()) && record() === null, JSON.stringify(db()));
+
+    // ---- a value that is no longer Deckhand's, as another deck is paired ----
+    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH);
+    await setDb({});
+    result = await map.mapPairing(map.screenOwner('GRA-544b'), 'HDMI-A-1', TOUCH);
+    check('cleared by someone since, and set up for the same screen again: written, not taken to be there', result.mapped && db()[KEY] === PANEL_VALUE, `${JSON.stringify(result)} ${JSON.stringify(db())}`);
+    await setDb({ [KEY]: "['X', 'Y', 'Z']" });
+    await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH);
+    await map.releasePairing('GRA-544b');
+    await map.releasePairing(map.screenOwner('GRA-544b'));
+    check('…set by someone since: theirs is what is put back', db()[KEY] === "['X', 'Y', 'Z']" && record() === null, `${JSON.stringify(db())} ${JSON.stringify(record())}`);
+
+    // ---- a screen that says nothing of itself, as one behind an adapter may ----
+    await fresh();
+    mutter.monitors = [ACER, ['HDMI-1', 'unknown', 'unknown', 'unknown']];
+    result = await map.mapPairing('HDMI-A-1', 'HDMI-A-1', TOUCH);
+    check('a screen mutter has no name for: no mapping can name it, so none is written, and it is said', !result.mapped && !(KEY in db()) && record() === null && /says nothing of itself/.test(result.says), `${JSON.stringify(result)} ${JSON.stringify(db())}`);
 
     // ---- Tap again onto another touchscreen model ----
     mutter.monitors = [ACER, PANEL];
@@ -233,56 +266,118 @@ try {
 
     // ---- which screens a touch may miss: asked before the tap is offered ----
     {
-      const ILITEK = { vendor: '222a', product: '0001', name: 'ILITEK ILITEK-TP', widthMm: 528, heightMm: 300, usb: true };
-      const LAPTOP = ['eDP-1', 'BOE', '0x0d79', '0x00000000', { builtIn: true, widthMm: 345, heightMm: 215 }];
-      const [Panel, Acer] = [[...PANEL, { widthMm: 243, heightMm: 91 }], [...ACER, { widthMm: 597, heightMm: 336 }]];
+      const ILITEK = { vendor: '222a', product: '0001', devnode: '/dev/input/event8', usb: true };
+      const ELAN = { vendor: '04f3', product: '2a15', devnode: '/dev/input/event7', usb: false };
+      const EGALAX = { vendor: '0eef', product: 'c000', devnode: '/dev/input/event9', usb: true };
+      const LAPTOP = ['eDP-1', 'BOE', '0x0d79', '0x00000000', { builtIn: true }];
+      const CLOSED = [...LAPTOP.slice(0, 4), { builtIn: true, off: true }];
       const BOTH = ['DP-2', 'HDMI-A-1'];
       const asks = async (connectors, attached) => JSON.stringify(await map.astray(connectors, attached));
-      mutter.monitors = [Acer, Panel];
+      const taps = async (attached) => (await map.tappable(attached)).map((t) => t.devnode).join();
+      mutter.monitors = [ACER, PANEL];
       await fresh();
       let got = await asks(BOTH, [ILITEK]);
-      check('a touchscreen nobody has mapped, and no screen of the computer\'s own: a touch may miss either screen', got === JSON.stringify(BOTH), got);
+      check('a touchscreen nobody has mapped, its touches spread over both screens: a touch may miss either', got === JSON.stringify(BOTH), got);
       check('…found by reading alone', calls().join() === `read ${KEY}` && record() === null, calls().join(' | '));
+      // The 10.3" panel's controller says it is as large as a 24" screen, and mutter believes it (measured, and read).
+      await mutter.sends({ '/dev/input/event8': 'DP-2' });
+      got = await asks(BOTH, [ILITEK]);
+      check('mutter sends its touches to one of them: a touch may miss the other', got === JSON.stringify(['HDMI-A-1']), got);
+      await mutter.sends({ '/dev/input/event8': 'HDMI-1' });
+      got = await asks(BOTH, [ILITEK]);
+      check('…and to its own, if it does: a deck there is touched, and only a deck on the other is asked about', got === JSON.stringify(['DP-2']), got);
+      await mutter.sends(null);
+      got = await asks(BOTH, [ILITEK]);
+      check('a mutter that cannot say where: either', got === JSON.stringify(BOTH), got);
+      await mutter.sends({});
       await fresh({ [KEY]: PANEL_VALUE });
+      const before = mutter.calls.length;
       got = await asks(BOTH, [ILITEK]);
-      check('mapped already, by hand or by Deckhand: none', got === '[]', got);
-      await fresh({ [KEY]: "['', '', '']" });
-      got = await asks(BOTH, [ILITEK]);
-      check('…or set to what mutter takes as set: none', got === '[]', got);
+      check('mapped already, by hand or by Deckhand: none, and mutter is not asked where', got === '[]' && !mutter.calls.slice(before).some((c) => c.startsWith('GetDeviceMapping')), got);
+      for (const [what, value] of [['to nothing, which mutter takes as set', "['', '', '']"], ['to a screen that is not there', "['X', 'Y', 'Z']"], ['to what is no mapping', '@as []']]) {
+        await fresh({ [KEY]: value });
+        got = await asks(BOTH, [ILITEK]);
+        check(`set ${what}: a touch may miss either, as with none`, got === JSON.stringify(BOTH) && (await taps([ILITEK])) === '/dev/input/event8', got);
+      }
       await fresh();
-      mutter.monitors = [LAPTOP, Acer, Panel];
-      got = await asks(['eDP-1', ...BOTH], [ILITEK]);
+      mutter.monitors = [LAPTOP, ACER, PANEL];
+      await mutter.sends({ '/dev/input/event7': 'eDP-1', '/dev/input/event8': 'eDP-1' });
+      got = await asks(['eDP-1', ...BOTH], [ELAN, ILITEK]);
       check('a laptop: mutter sends it to the laptop\'s own screen, so a touch may miss the others', got === JSON.stringify(BOTH), got);
-      got = await asks(['eDP-1', ...BOTH], [{ ...ILITEK, widthMm: 345, heightMm: 214 }]);
-      check('…its own touchscreen, as large as its screen: none, on the others either', got === '[]', got);
-      got = await asks(['eDP-1', ...BOTH], [{ ...ILITEK, usb: false }]);
-      check('…or not on USB, whatever size it says: the laptop\'s own, so none', got === '[]', got);
-      mutter.monitors = [[...LAPTOP.slice(0, 4), { ...LAPTOP[4], off: true }], Panel];
+      got = await asks(['eDP-1', ...BOTH], [ELAN]);
+      check('…its own touchscreen, not on USB: none, on the others either', got === '[]', got);
+      got = await taps([ELAN, ILITEK]);
+      check('…and that one is not what a tap is waited for on', got === '/dev/input/event8', got);
+      mutter.monitors = [[...ACER, { off: true }], PANEL, ['DP-3', 'TST', 'Third', '1']];
+      got = await asks([...BOTH, 'DP-3'], [ILITEK]);
+      check('a screen turned off in the desktop\'s settings: not that one', got === JSON.stringify(['HDMI-A-1', 'DP-3']), got);
+      mutter.monitors = [CLOSED, PANEL];
       got = await asks(['eDP-1', 'HDMI-A-1'], [ILITEK]);
       check('a laptop closed, one screen on beside it: a touch cannot miss that', got === '[]', got);
-      mutter.monitors = [[...LAPTOP.slice(0, 4), { ...LAPTOP[4], off: true }], Acer, Panel];
+      mutter.monitors = [CLOSED, ACER, PANEL];
       got = await asks(['eDP-1', ...BOTH], [ILITEK]);
       check('…and two: either of them, not the one that is off', got === JSON.stringify(BOTH), got);
-      mutter.monitors = [Acer, Panel];
-      got = await asks(BOTH, [{ ...ILITEK, widthMm: 250, heightMm: 94 }]);
-      const reads = calls().filter((c) => c.startsWith('read')).length;
-      check('one as large as a screen, which mutter then knows it by: none', got === '[]', got);
-      await asks(BOTH, [{ ...ILITEK, widthMm: 250, heightMm: 94 }]);
-      check('…and no mapping read for it', calls().filter((c) => c.startsWith('read')).length === reads, calls().join(' | '));
-      mutter.monitors = [Acer, Panel, ['DP-3', 'GRA', 'HD Display', '0x00000001', { widthMm: 243, heightMm: 91 }]];
-      got = await asks([...BOTH, 'DP-3'], [{ ...ILITEK, widthMm: 250, heightMm: 94 }]);
-      check('…two screens as large as it: mutter takes the first, which may be the other one', got === JSON.stringify([...BOTH, 'DP-3']), got);
-      mutter.monitors = [Acer, Panel];
-      got = await asks(BOTH, [{ ...ILITEK, widthMm: 250, heightMm: 120 }]);
-      check('…as wide and not as high: not known by it', got === JSON.stringify(BOTH), got);
-      got = await asks(BOTH, [{ ...ILITEK, name: 'Gra Touch 2' }]);
-      check('one with a screen\'s maker in its name, the same: none', got === '[]', got);
+      got = await asks(['eDP-1', ...BOTH], [ELAN]);
+      check('…its own touchscreen, under the lid: none', got === '[]' && (await taps([ELAN])) === '', got);
+      mutter.monitors = [ACER, PANEL];
+      got = await asks(BOTH, [ELAN]);
+      check('one not on USB, and no screen of the computer\'s own: either', got === JSON.stringify(BOTH), got);
+      await mutter.sends({ '/dev/input/event8': 'DP-2', '/dev/input/event9': 'HDMI-1' });
+      got = await asks(BOTH, [ILITEK, EGALAX]);
+      check('two, each sent to a screen: a touch may miss either, one or the other\'s', got === JSON.stringify(BOTH), got);
+      await fresh({ [KEY]: PANEL_VALUE });
+      got = await asks(BOTH, [ILITEK, EGALAX]);
+      check('…the one mapped: the other\'s alone, and only that one is waited for', got === JSON.stringify(['DP-2']) && (await taps([ILITEK, EGALAX])) === '/dev/input/event9', got);
+      await mutter.sends({});
+      got = await asks(BOTH, [ILITEK, EGALAX]);
+      check('…and never the screen the mapped one is on, wherever the other\'s touches go', got === JSON.stringify(['DP-2']), got);
+      await fresh();
+      mutter.monitors = [ACER, ['HDMI-1', 'unknown', 'unknown', 'unknown']];
+      got = await asks(BOTH, [ILITEK]);
+      check('a screen no mapping can name: not that one', got === JSON.stringify(['DP-2']), got);
+      mutter.monitors = [ACER, [...PANEL, { shows: 'DP-2' }]];
+      got = await asks(BOTH, [ILITEK]);
+      check('two screens that show one picture: a touch cannot miss it', got === '[]', got);
+      mutter.monitors = [ACER, PANEL];
+      const ran = calls().length;
       got = await asks(BOTH, []);
-      check('none attached that no deck is paired with: none', got === '[]', got);
-      mutter.monitors = [Panel];
+      check('none attached that no deck is paired with: none', got === '[]' && calls().length === ran, got);
+      mutter.monitors = [PANEL];
       got = await asks(['HDMI-A-1'], [ILITEK]);
       check('a computer with one screen: a touch cannot miss it', got === '[]', got);
       mutter.monitors = [ACER, PANEL];
+    }
+
+    // ---- over the socket: what is refused, and how many of the model there are ----
+    {
+      const { createHandlers } = await import(path.join(REPO, 'dist/control/commands.js'));
+      const attached = [];
+      const asked = [];
+      const handlers = createHandlers({ virtual: { screens: () => ({ screens: [], touchscreens: attached }), pair: async (...args) => (asked.push(args[2]), {}) } });
+      const refusal = (cmd, args) => handlers[cmd](args, { onClose: () => undefined }).then(() => 'taken', (err) => err.code);
+      const codes = [];
+      for (const [cmd, args] of [
+        ['virtual.pair', { output: 'DP-1', forPlaced: 'yes' }],
+        ['virtual.mapTouch', { output: 'HDMI-A-1', touch: TOUCH }],
+        ['virtual.mapTouch', { screen: '', output: 'HDMI-A-1', touch: TOUCH }],
+        ['virtual.mapTouch', { screen: 'GRA-544b', output: 'HDMI-A-1', touch: { vendor: '222a' } }],
+      ]) codes.push(await refusal(cmd, args));
+      check('asked for the wrong way: refused, and nothing done', codes.every((c) => c === 'bad_request') && asked.length === 0, codes.join());
+      await handlers['virtual.pair']({ output: 'DP-1', forPlaced: true }, { onClose: () => undefined });
+      check('…for the decks placed there: said to be so', asked.join() === 'true', asked.join());
+      const one = { ...TOUCH, physical: 'usb1' };
+      for (const [what, there, want] of [
+        ['two of the model attached: the first one\'s screen stays', [one, { ...one, physical: 'usb2' }], ACER_VALUE],
+        ['one, with two nodes of its own: the last tap says whose it is', [one, { ...one }], PANEL_VALUE],
+      ]) {
+        await fresh();
+        attached.splice(0, Infinity, ...there);
+        await handlers['virtual.mapTouch']({ screen: 'ACR-0afd', output: 'DP-2', touch: TOUCH });
+        await handlers['virtual.mapTouch']({ screen: 'GRA-544b', output: 'HDMI-A-1', touch: TOUCH });
+        check(what, db()[KEY] === want, `${db()[KEY]} ${JSON.stringify(record())}`);
+        await map.releasePairing(map.screenOwner('ACR-0afd'));
+        await map.releasePairing(map.screenOwner('GRA-544b'));
+      }
     }
 
     // ---- a write that fails keeps nothing ----
