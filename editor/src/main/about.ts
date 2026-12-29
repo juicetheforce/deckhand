@@ -16,9 +16,11 @@ export const RELEASES_URL = 'https://github.com/juicetheforce/deckhand/releases'
  * (`scripts/release.sh`), or `git describe` for a developer install. The
  * installed editor lives in that directory (`<app>/editor/`), and its bundled
  * `dist/main/` is three levels below it — the same reckoning as
- * builtin-icons.ts's checkout path — so this names the build that is
- * running, not whatever was installed since. Null when there is none: an
- * editor run from a checkout. A check may name a file of its own.
+ * builtin-icons.ts's checkout path. It reads what is on disk now, which an
+ * install replaces under a running editor, so main.ts reads it once at its
+ * start (`startedFrom`), for About and the update check, and again to see
+ * whether it should restart. Null when there is none: an editor run from a
+ * checkout. A check may name a file of its own.
  */
 export function editorVersion(file: string = path.resolve(import.meta.dirname, '../../../VERSION')): string | null {
   try {

@@ -104,6 +104,13 @@ export function setPower(deck: string, on?: boolean): boolean {
   return want;
 }
 
+/** Turn off every virtual deck that is on. Returns which. */
+export function allOff(): string[] {
+  const on = [...known()].filter((deck) => !off.has(deck));
+  for (const deck of on) setPower(deck, false);
+  return on;
+}
+
 /** Forget a deck that is no longer a virtual deck (removed in Settings): it comes back on if it is added again. */
 export function forgetMissing(): void {
   const before = off.size;

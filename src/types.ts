@@ -193,6 +193,14 @@ export interface FrameDef {
   /** Between its edge and the page. */
   padding?: number;
   shadow?: boolean;
+  /** Leave a key with nothing on it undrawn. Off unless set. */
+  hideEmpty?: boolean;
+  /**
+   * Its name (DeckDef.name) in a strip above the page, which adds to its
+   * height: the Deckhand logo beside it when `logo`, at the left unless
+   * `align` says "center". Absent: not shown.
+   */
+  name?: { logo?: boolean; align?: 'left' | 'center' };
 }
 
 /** A touchscreen, as a pairing remembers it (src/touchscreens.ts): its serial when it has one, else its IDs and the port it hangs from. */
@@ -305,9 +313,10 @@ export interface Defaults {
   /** Default refresh interval for buttons that render live state. */
   refreshMs?: number;
   /**
-   * Deck sleep (src/sleep.ts). `onLock`: sleep when the screen locks, on unless
-   * false. `dimAfter` and `sleepAfter`: seconds the desktop is idle before every
-   * Stream Deck dims, and goes dark; off unless set. `dimTo`: a percent, 20 unless set.
+   * Deck sleep (src/sleep.ts). `onLock`: Stream Decks dark while the session is
+   * locked, on unless false; their keys do nothing then either way. `dimAfter`
+   * and `sleepAfter`: seconds the desktop is idle before every Stream Deck dims,
+   * and goes dark; off unless set. `dimTo`: a percent, 20 unless set.
    */
   sleep?: { onLock?: boolean; dimAfter?: number; dimTo?: number; sleepAfter?: number };
 }
@@ -431,21 +440,37 @@ export interface DeckHandle {
   /**
    * Latching toggle: press once and the combo stays
    * down, press again and it releases. The session owns the state because it
-   * owns the lifecycle — leaving the page, the deck going away or the helper
-   * restarting all have to release it, and nothing may leave a key held.
+   * owns the lifecycle — leaving the page, the deck going away, the session
+   * locking or the helper restarting all have to release it, and nothing may
+   * leave a key held.
    * Throws if another key on this deck already latches an overlapping combo.
+   * Resolves false for a press a lock has ended (input.ts mayPress).
    */
-  toggleLatch(key: string, combo: string): Promise<void>;
+  toggleLatch(key: string, combo: string, by: Asker): Promise<boolean>;
   /** Whether this key is latched down, for its face. */
   isLatched(key: string | null): boolean;
 }
 
-export interface ActionContext {
+/**
+ * Who asked for a key to be held: a deck key press, or an action run over the
+ * control socket. Tracked so that everything a socket action holds down can
+ * be released when it finishes, without releasing a key a physical deck
+ * press is holding.
+ */
+export type InputSource = 'deck' | 'socket';
+
+/** Who asks for a key to be pressed: an action, by its context. Here rather than in input.ts, which the editor's own type check cannot read. */
+export interface Asker {
+  source: InputSource;
+  /** `input.lockChanges` as the action began: see input.ts lockedSince(). */
+  lockChanges: number;
+}
+
+/** Made for one action as it begins, and shared by its steps. As an Asker it says whose keys are pressed, and since when. */
+export interface ActionContext extends Asker {
   deck: DeckHandle;
   /** The key pressed, by control id (src/devices.ts); null for an action run over the control socket, which belongs to no key. */
   key: string | null;
-  /** A deck key press, or an action run over the control socket. Keys held are tracked per source. */
-  source: 'deck' | 'socket';
   /** Switch the active profile on every connected deck, by ID or name. */
   switchProfile(profile: string): Promise<void>;
   /** Re-render buttons whose action type is in the given list. */
@@ -508,6 +533,14 @@ export interface ActionHandler {
    * the press left it — the press's own failure must not be cleared by it.
    */
   release?(ctx: ActionContext, params: ActionDef, heldMs: number): Promise<boolean>;
+  /**
+   * Optional, beside release(): the key was let go with no finger lifting,
+   * because the session locked, or a virtual deck lost its screen or its
+   * touchscreen or is being moved (DeckSession.letGo). Only for what must not go
+   * on with nobody holding it, a sound held to play; a hold that means
+   * something, obs.stream's, is dropped and does nothing.
+   */
+  letGo?(ctx: ActionContext, params: ActionDef): Promise<void>;
   /**
    * Optional: the action carries a value, so a slider or dial can take it
    * (src/value-controls.ts). Only these: Volume, Brightness and Discord's

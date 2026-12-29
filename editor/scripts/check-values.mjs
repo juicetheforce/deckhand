@@ -231,6 +231,12 @@ await mustSee('the virtual deck alone', () => exists(`[data-deck-panel="${KEY}"]
 await mustSee('the custom page', () => exists(`[data-deck-panel="${KEY}"] [data-edit-layout]`));
 
 // ---- EDIT LAYOUT: THE PALETTE ----
+// A new slider is sized by the screen's millimetres, which the editor asks the daemon for as Edit layout opens. The
+// first answer of a daemon's life waits on the display helper's --can-place: the real helper gives it in a few
+// milliseconds, the stand-in here (a Node script) in well over a hundred, and this check clicks the
+// palette sooner after the mode opens than a hand can reach it. So the daemon is asked once first, and the mode's
+// own question is then the round trip a person meets.
+await inEditor(`window.deckhand.virtualScreenSize(${JSON.stringify(KEY)}).then(() => true)`);
 await click(`[data-deck-panel="${KEY}"] [data-edit-layout]`);
 await mustSee('the palette', () => exists('[data-controls-palette]'));
 r.palette = await inEditor(`[...document.querySelectorAll('[data-controls-palette] [data-palette]')].map((p) => p.dataset.palette + ':' + p.textContent.trim())`);

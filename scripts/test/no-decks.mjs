@@ -5,5 +5,7 @@
  * their own thread and are loaded by specifier.
  */
 import { register } from 'node:module';
+// Never the desktop's own D-Bus buses (no-live-buses.mjs).
+import './no-live-buses.mjs';
 
 register('./no-decks-hooks.mjs', import.meta.url);

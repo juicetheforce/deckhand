@@ -13,12 +13,14 @@ import * as discordService from '../services/discord.js';
 import * as twitchService from '../services/twitch.js';
 import * as vtsService from '../services/vts.js';
 import * as virtualPower from '../services/virtual-power.js';
+import * as touchMap from '../services/gnome-touch-map.js';
 import * as soundService from '../services/sounds.js';
 import { preview as previewSound } from '../actions/sound.js';
 import { pickableDevices, type AudioState } from '../services/audio.js';
 import { resolveIcon } from '../services/icon-theme.js';
 import type { ActionDef, ButtonDef } from '../types.js';
-import type { AppListing, AudioList, BackupStatus, DeckStatus, ObsStatus, PlaceReply, ReloadResult, ScreensReply, StateSnapshot, VtsStatus } from './protocol.js';
+import type { AppListing, AudioList, BackupStatus, DeckStatus, ObsStatus, PlaceNewReply, PlaceReply, ReloadResult, ScreensReply, StateSnapshot, VtsStatus } from './protocol.js';
+import { NEW_GRID } from './protocol.js';
 import {
   ControlError,
   EVENT_NAMES,
@@ -58,7 +60,7 @@ export interface ControlDeps {
   /** The audio cache (services/audio.ts cachedState), or null before its first refresh. */
   audioState: () => AudioState | null;
   /** Virtual decks' screens and pairing; absent in tests that have none. */
-  virtual?: Pick<VirtualDriver, 'screens' | 'pair' | 'place' | 'inUse' | 'canPlace'>;
+  virtual?: Pick<VirtualDriver, 'screens' | 'pair' | 'place' | 'placeNew' | 'inUse' | 'canPlace'>;
 }
 
 /**
@@ -161,6 +163,8 @@ export function stateSnapshot(deps: ControlDeps): StateSnapshot {
       if (screenName !== undefined) entry.screenName = screenName;
       const scale = session.pixelScale();
       if (scale !== undefined) entry.scale = scale;
+      const nameLook = session.nameLook();
+      if (nameLook !== undefined) entry.nameLook = nameLook;
     }
     return entry;
   });
@@ -263,6 +267,31 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
     },
 
     /**
+     * On GNOME, send a paired touchscreen's touches to its deck's screen while
+     * the deck is off (services/gnome-touch-map.ts): the editor's, once a
+     * pairing is saved — `deck`, its kernel connector `output`, `touch`'s
+     * `vendor` and `product`, and `savedAt`, config.json's time once it had it. Writes nothing unless mutter is on the session
+     * bus. Replies `mapped` and what it did, in a few words.
+     */
+    async 'virtual.mapTouch'(args) {
+      const deck = requireString(args, 'deck');
+      const output = requireString(args, 'output');
+      const touch = args.touch as { vendor?: unknown; product?: unknown } | undefined;
+      if (typeof touch?.vendor !== 'string' || typeof touch.product !== 'string' || !touchMap.modelOf({ vendor: touch.vendor, product: touch.product })) {
+        throw new ControlError('bad_request', '"touch" needs "vendor" and "product", four hex digits each');
+      }
+      if (args.savedAt !== undefined && (typeof args.savedAt !== 'number' || !Number.isFinite(args.savedAt))) throw new ControlError('bad_request', '"savedAt" must be a time in ms');
+      // When config.json had the pairing; without it, now (before any queue).
+      return touchMap.mapPairing(deck, output, { vendor: touch.vendor, product: touch.product }, (args.savedAt as number | undefined) ?? Date.now());
+    },
+
+    /** The pairing of `deck` removed: on GNOME, what its touchscreen's mapping was before is put back. */
+    async 'virtual.unmapTouch'(args) {
+      await touchMap.releasePairing(requireString(args, 'deck'));
+      return {};
+    },
+
+    /**
      * Reposition… : put the placed decks somewhere else, by hand, on any
      * screen — every one that is on, at once. The reply comes when Done is
      * clicked, with the `output` and `place` of each that was moved or resized,
@@ -284,13 +313,41 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
     },
 
     /**
+     * Add a virtual deck… : put a deck that does not exist yet on the screen
+     * `output` is, by hand — drawn out, or as `grid`, shown at that size — on
+     * `texture`, a page background's, or black. The reply comes when Place is
+     * clicked. `showName`: with its name on it. `cancelled` on Esc, Cancel, a lock or a change of screens, and
+     * when this connection closes. The daemon makes nothing: the caller does.
+     */
+    async 'virtual.placeNew'(args, connection) {
+      const output = requireString(args, 'output');
+      const name = requireString(args, 'name');
+      if (name.length > NAME_MAX) throw new ControlError('bad_request', `"name" is at most ${NAME_MAX} characters`);
+      const texture = optionalString(args, 'texture');
+      const grid = args.grid === undefined ? undefined : requireGrid(args.grid);
+      if (args.showName !== undefined && typeof args.showName !== 'boolean') throw new ControlError('bad_request', '"showName" must be true or false');
+      if (!deps.virtual) throw new ControlError('not_found', 'virtual decks are not available');
+      const abort = new AbortController();
+      connection.onClose(() => abort.abort());
+      try {
+        return (await deps.virtual.placeNew({ output, name, grid, ...(args.showName ? { showName: true } : {}), ...(texture !== undefined ? { background: { texture } } : {}) }, abort.signal)) satisfies PlaceNewReply;
+      } catch (err) {
+        if (err instanceof PairingError) throw new ControlError(err.code, err.message);
+        throw err;
+      }
+    },
+
+    /**
      * Turn a virtual deck on or off (services/virtual-power.ts): `on` true or
      * false, or absent to turn it the other way. For Settings › Decks and
-     * `deckhand virtual`; a key does it with the virtual.power action.
+     * `deckhand virtual`; a key does it with the virtual.power action. With no
+     * `deck` and `on` false, every one that is on: the tray's, and `deckhand
+     * virtual off`. Replies `decks`, those it turned off.
      */
     async 'virtual.power'(args) {
-      const deck = requireString(args, 'deck');
       if (args.on !== undefined && typeof args.on !== 'boolean') throw new ControlError('bad_request', '"on" must be true or false');
+      if (args.deck === undefined && args.on === false) return { decks: virtualPower.allOff() };
+      const deck = requireString(args, 'deck');
       try {
         return { deck, on: virtualPower.setPower(deck, args.on as boolean | undefined) };
       } catch (err) {
@@ -776,6 +833,21 @@ export function requireString(args: Record<string, unknown>, name: string): stri
 export function optionalString(args: Record<string, unknown>, name: string): string | undefined {
   if (args[name] === undefined) return undefined;
   return requireString(args, name);
+}
+
+/** A deck's name, at most, in what is drawn of it while it is placed. */
+const NAME_MAX = 200;
+
+/** A new deck's grid: whole numbers within its limits (protocol.ts NEW_GRID). */
+function requireGrid(value: unknown): { columns: number; rows: number; key: number } {
+  const given = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
+  const whole = (name: keyof typeof NEW_GRID) => {
+    const v = given[name];
+    const { min, max } = NEW_GRID[name];
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) throw new ControlError('bad_request', `"grid.${name}" must be a whole number from ${min} to ${max}`);
+    return v;
+  };
+  return { columns: whole('columns'), rows: whole('rows'), key: whole('key') };
 }
 
 async function vtsStatus(): Promise<VtsStatus> {

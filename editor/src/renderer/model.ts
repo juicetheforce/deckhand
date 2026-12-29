@@ -5,6 +5,7 @@
  * Device knowledge comes from the daemon: key positions and counts
  * are read from `decks` geometry, never assumed.
  */
+import { remakeGrid } from '../../../src/placing.js';
 import { DEFAULTS, fontFamily, startPageOf } from '../../../src/config-common.js';
 import { geometryOfPanel, type DeckGeometry } from '../../../src/geometry.js';
 import type { ShapeBox } from '../../../src/shapes.js';
@@ -155,7 +156,9 @@ export function pageGeometry(config: Config, daemon: DaemonView, serial: string,
   const deck = geometryFor(daemon, serial);
   if (!deck || !config.decks?.[serial]?.virtual) return deck;
   const panel = pagePanelIn(config, profile, serial, page);
-  return panel ? { ...deck, ...geometryOfPanel(panel, deck.productName) } : deck;
+  // A placed deck makes a grid again for its size, as the daemon does (src/drivers/virtual.ts layoutFrom).
+  const place = config.decks[serial].virtual.place;
+  return panel ? { ...deck, ...geometryOfPanel(place ? remakeGrid(panel, place.size) : panel, deck.productName) } : deck;
 }
 
 /**

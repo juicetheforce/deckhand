@@ -12,7 +12,10 @@
  * - a profile whose panel differs gives the deck those controls;
  * - a resize redraws everything; the screen going closes nothing by itself
  *   but asks for a scan, and a failed helper is not restarted at once;
- * - closing quits the helper.
+ * - closing quits the helper;
+ * - a helper that gives the screen's own pixels (GNOME, through X11): the page,
+ *   whatever size it was laid out at, drawn at those — its keys, labels, outlines
+ *   and background — while the deck's size stays the one it is laid out for.
  *
  *   npm run build:ts && node scripts/smoke-virtual.mjs
  */
@@ -43,7 +46,8 @@ const { createVirtualDriver } = await import(path.join(REPO, 'dist/drivers/virtu
 const { listScreens } = await import(path.join(REPO, 'dist/screens.js'));
 const { sleep: sleepCoordinator } = await import(path.join(REPO, 'dist/sleep.js'));
 const { canvasFrame, imageFrame } = await import(path.join(REPO, 'dist/drivers/panel-frames.js'));
-const { geometryOfPanel } = await import(path.join(REPO, 'dist/geometry.js'));
+const { geometryAt, geometryOfPanel } = await import(path.join(REPO, 'dist/geometry.js'));
+const { OUTLINE_PX } = await import(path.join(REPO, 'dist/render.js'));
 const { validateConfig } = await import(path.join(REPO, 'dist/config.js'));
 const { DeckSession } = await import(path.join(REPO, 'dist/deck.js'));
 const { KeyFailures } = await import(path.join(REPO, 'dist/key-failures.js'));
@@ -442,6 +446,18 @@ await settle('background', async () => {
     from = (await frames()).length;
     process.kill(pid4, 'SIGHUP');
     await until(async () => (await since(from)).some((f) => f.type === 'G' && f.w === 1920), 3000);
+    // Another size for a moment, as a monitor can have on waking, and its own again before the picture for that is drawn.
+    process.env.DECKHAND_TEST_GROUND_DELAY = '1024x768:400';
+    from = (await frames()).length;
+    await fs.writeFile(SIZE_FILE, '1024x768');
+    process.kill(pid4, 'SIGHUP');
+    await sleep(80);
+    await fs.rm(SIZE_FILE);
+    process.kill(pid4, 'SIGHUP');
+    await sleep(1000);
+    delete process.env.DECKHAND_TEST_GROUND_DELAY;
+    const flapped = (await since(from)).filter((f) => f.type === 'G').map((f) => `${f.w}x${f.h}`);
+    check('another size for a moment, and back before its picture is drawn: the picture of that size does not stay', flapped.at(-1) === '1920x720', JSON.stringify(flapped));
     await visit('tinted');
 
     // An edit to the page's background reaches the deck on the reload; the same again sends nothing.
@@ -459,6 +475,114 @@ await settle('background', async () => {
   } finally {
     console.error = error;
   }
+});
+
+console.log("a screen drawn at its own pixels (GNOME, through X11)");
+await settle('own pixels', async () => {
+  const PIXELS_FILE = path.join(TMP, 'pixels');
+  process.env.FAKE_PANEL_PIXELS_FILE = PIXELS_FILE;
+  await fs.writeFile(PIXELS_FILE, '1920x720');
+  await fs.writeFile(SIZE_FILE, '2560x960');
+  const page = (background) => ({ buttons: { b1: { label: 'One', labelSize: 20 } }, ...(background ? { background } : {}) });
+  const panel = (size, k) => ({ size, preset: 'free', controls: [{ id: 'b1', x: 40 * k, y: 20 * k, w: 240 * k, h: 240 * k, shape: 'rectangle', radius: 32 * k }, { id: 'b2', x: 320 * k, y: 20 * k, w: 240 * k, h: 240 * k }] });
+  const made = { size: { width: 2560, height: 960 }, k: 4 / 3 };
+  const layouts = {
+    // As one made in the app there is, at the size the helper gives; at the panel's own pixels; and at another shape.
+    made: panel(made.size, made.k), own: panel({ width: 1920, height: 720 }, 1), tall: panel({ width: 960, height: 720 }, 1),
+  };
+  const drawnAs = async (which, background) => {
+    config.decks['output-DP-6'] = { virtual: { output: 'DP-6' } };
+    await plug('DP-6', 'connected');
+    const from = (await frames()).length;
+    const dev = await (await driver.list()).find((f) => f.id === 'output-DP-6').open();
+    const layout = { startPage: 'main', panel: layouts[which], pages: { main: { panel: layouts[which], ...page(background) } } };
+    const session = new DeckSession(dev, { serial: 'output-DP-6', hardware: config.decks['output-DP-6'], layout, defaults: {}, switchProfile: async () => {}, failures: new KeyFailures(), profileOf: () => 'p', onActionNeeded: () => {} });
+    await session.start();
+    await until(async () => (await frames()).slice(from).filter((f) => f.type === 'I').length >= 2 && (!background || (await frames()).slice(from).some((f) => f.type === 'G')));
+    const sent = (await frames()).slice(from);
+    const said = { geometry: session.geometry, screen: dev.screen(), seesThrough: dev.seesThrough(), pixelScale: dev.pixelScale() };
+    await session.close();
+    await driver.list();
+    return { sent, ...said, canvas: sent.findLast((f) => f.type === 'K'), images: sent.filter((f) => f.type === 'I').map((f) => [f.x, f.y, f.w, f.h].join()) };
+  };
+  const m = await drawnAs('made');
+  check('a page laid out at the size the helper gives (2560 × 960) is drawn at the screen\'s own 1920 × 720', m.canvas?.width === 1920 && m.canvas?.height === 720, JSON.stringify(m.canvas));
+  check('…each key at its place there, and its image that size', m.images.includes('40,20,240,240') && m.images.includes('320,20,240,240'), JSON.stringify(m.images));
+  check('…its labels and corners at the same scale, its outline whole pixels', m.geometry.scale === 0.75 && Math.round(m.geometry.keys.find((k) => k.id === 'b1').radius) === 32 && m.geometry.outline === 2, JSON.stringify([m.geometry.scale, m.geometry.outline]));
+  check('the size the deck is laid out for stays what the helper gives', m.screen.width === 2560 && m.screen.height === 960, JSON.stringify(m.screen));
+  check('…and it has no scale of its own to tell the editor, as only a placed deck does', m.pixelScale === undefined, String(m.pixelScale));
+  const o = await drawnAs('own', { color: '#804020' });
+  check('a page laid out at the screen\'s own pixels is drawn one to one', o.canvas?.width === 1920 && o.images.includes('40,20,240,240') && o.geometry.scale === undefined && o.geometry.outline === undefined, JSON.stringify([o.canvas, o.images, o.geometry.scale]));
+  {
+    // Two pages whose keys come to the same pixels, one of them laid out at twice the size: its labels are still its own.
+    config.decks['output-DP-6'] = { virtual: { output: 'DP-6' } };
+    await plug('DP-6', 'connected');
+    process.env.FAKE_PANEL_RGBA_MAX = String(240 * 240 * 4);
+    const pages = { once: { panel: layouts.own, ...page() }, twice: { panel: panel({ width: 3840, height: 1440 }, 2), ...page() } };
+    const faceAfter = async (...order) => {
+      const dev = await (await driver.list()).find((f) => f.id === 'output-DP-6').open();
+      const session = new DeckSession(dev, { serial: 'output-DP-6', hardware: config.decks['output-DP-6'], layout: { startPage: order[0], panel: layouts.own, pages }, defaults: {}, switchProfile: async () => {}, failures: new KeyFailures(), profileOf: () => 'p', onActionNeeded: () => {} });
+      const drawn = async (fn) => {
+        const from = (await frames()).length;
+        const faces = async () => (await frames()).slice(from).filter((f) => f.type === 'I');
+        await fn();
+        await until(async () => (await faces()).length >= 2);
+        return (await faces()).findLast((f) => f.x === 40 && f.y === 20)?.rgba;
+      };
+      let face = await drawn(() => session.start());
+      for (const next of order.slice(1)) face = await drawn(() => session.goToPage(next));
+      const { scale, outline } = session.geometry;
+      await session.close();
+      await driver.list();
+      return { face, scale, outline };
+    };
+    const [first, after, back] = [await faceAfter('twice'), await faceAfter('once', 'twice'), await faceAfter('twice', 'once')];
+    check('one laid out at twice the size, its keys on the same pixels: drawn at its own scale after the other page too', first.face !== undefined && after.face === first.face && after.scale === 0.5 && after.outline === first.outline, JSON.stringify([first.scale, after.scale, after.outline, after.face === first.face]));
+    check('…and that one at its own, after this', back.scale === undefined && back.outline === undefined && back.face !== undefined && back.face !== first.face, JSON.stringify([back.scale, back.outline]));
+    delete process.env.FAKE_PANEL_RGBA_MAX;
+  }
+  const t = await drawnAs('tall');
+  check('one of another shape is fitted into them, centred', t.canvas?.width === 1920 && t.images.includes('520,20,240,240'), JSON.stringify(t.images));
+  const picture = path.join(TMP, 'own-pixels.png');
+  const sharp = (await import('node:module')).createRequire(import.meta.url)('sharp');
+  await sharp({ create: { width: 64, height: 64, channels: 3, background: '#336699' } }).png().toFile(picture);
+  const p = await drawnAs('made', { image: picture, fit: 'fill' });
+  const ground = p.sent.findLast((f) => f.type === 'G');
+  check('its background picture is drawn at them too', ground?.w === 1920 && ground?.h === 720, JSON.stringify([ground?.w, ground?.h]));
+  {
+    // A tile of 1000 pixels red and 1000 blue: of a page 2560 wide it is drawn at three quarters, and of one 3072 wide at five eighths.
+    const wide = path.join(TMP, 'wide-tile.png');
+    await sharp(Buffer.from(Array.from({ length: 2000 * 8 }, (_, i) => (i % 2000 < 1000 ? [200, 40, 30] : [30, 60, 190])).flat()), { raw: { width: 2000, height: 8, channels: 3 } }).png().toFile(wide);
+    config.decks['output-DP-6'] = { virtual: { output: 'DP-6' } };
+    await plug('DP-6', 'connected');
+    const from = (await frames()).length;
+    const grounds = async () => (await frames()).slice(from).filter((f) => f.type === 'G');
+    const hues = async () => { const g = (await grounds()).at(-1); return [10, 480, 960, 1440, 1909].map((x) => (g?.samples[`${x},360`]?.[0] > 115 ? 'red' : 'blue')).join(' '); };
+    const dev = await (await driver.list()).find((f) => f.id === 'output-DP-6').open();
+    const layout = { startPage: 'main', panel: layouts.made, pages: { main: { panel: layouts.made, ...page({ image: wide, fit: 'tile' }) } } };
+    const session = new DeckSession(dev, { serial: 'output-DP-6', hardware: config.decks['output-DP-6'], layout, defaults: {}, switchProfile: async () => {}, failures: new KeyFailures(), profileOf: () => 'p', onActionNeeded: () => {} });
+    await session.start();
+    await until(async () => (await grounds()).length > 0);
+    check('…and a repeated one as large against the keys as on the page', (await hues()) === 'red red blue blue red', await hues());
+    // The desktop's scaling changed: the screen's pixels are what they were, and the size a deck there is laid out for is not (Codex, PR #33).
+    const n = (await grounds()).length;
+    await fs.writeFile(SIZE_FILE, '3072x1152');
+    process.kill((await frames()).filter((f) => f.type === 'start' && f.output === 'DP-6').at(-1).pid, 'SIGHUP');
+    const again = await until(async () => (await hues()) === 'red red blue red blue');
+    check('…and drawn again when the screen is given another scaling, its pixels the same', again && (await grounds()).length > n, JSON.stringify([await hues(), (await grounds()).length - n]));
+    await fs.writeFile(SIZE_FILE, '2560x960');
+    await session.close();
+    await driver.list();
+  }
+  check('a key smaller than a pixel there is still one', geometryAt(geometryOfPanel({ size: { width: 4000, height: 10 }, preset: 'free', controls: [{ id: 'a', x: 0, y: 0, w: 1, h: 1 }] }, 'x'), { width: 40, height: 10 }, OUTLINE_PX).keys[0].width === 1);
+  await fs.rm(PIXELS_FILE);
+  const plain = await drawnAs('made');
+  check('a helper that says none (every other desktop): the canvas as it is laid out, as before', plain.canvas?.width === 2560 && plain.images.includes('53,27,320,320') && plain.geometry.scale === undefined, JSON.stringify([plain.canvas, plain.images]));
+  await fs.rm(SIZE_FILE);
+  delete process.env.FAKE_PANEL_PIXELS_FILE;
+  delete config.decks['output-DP-6'];
+  await plug('DP-6', 'disconnected');
+  await driver.list();
 });
 
 console.log('overlapping controls (custom layouts)');

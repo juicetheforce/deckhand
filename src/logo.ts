@@ -1,0 +1,3 @@
+/** The small logo's drawing, in a box 128 wide and high: assets/logo/deckhand-small.svg, held equal by smoke-placed. For a deck's name (deck-frame.ts) and the editor's picture of it. */
+export const LOGO_SMALL =
+  '<rect x="4" y="4" width="120" height="120" rx="34" fill="#1a1e38"/><path d="M36 26 H60 C84 26 100 42 100 64 C100 86 84 102 60 102 H36 Z" fill="none" stroke="#6c7ef0" stroke-width="11" stroke-linejoin="round"/><rect x="48" y="46" width="17" height="17" rx="6" fill="#6c7ef0"/><rect x="69" y="46" width="17" height="17" rx="6" fill="rgba(255,255,255,.3)"/><rect x="48" y="67" width="17" height="17" rx="6" fill="rgba(255,255,255,.3)"/><rect x="69" y="67" width="17" height="17" rx="6" fill="rgba(255,255,255,.3)"/>';

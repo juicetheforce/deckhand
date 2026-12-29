@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.main.json && tsc --noEmit -p tsconfig.renderer.json",
     "start": "npm run build && env -u ELECTRON_RUN_AS_NODE electron .",
     "check:shared": "npm run build && node scripts/check-shared-imports.mjs",
+    "check:test-buses": "node scripts/check-test-buses.mjs",
     "check:bridge": "npm run build && node scripts/check-bridge.mjs",
     "check:live": "npm run build && node scripts/check-live.mjs",
     "check:hotkey": "npm run build && node scripts/check-hotkey.mjs",
@@ -25,10 +26,13 @@
     "check:bulk": "npm run build && node scripts/check-bulk.mjs",
     "check:forms": "npm run build && node scripts/check-forms.mjs",
     "check:tray": "npm run build && node scripts/check-tray.mjs",
+    "check:relaunch": "npm run build && node scripts/check-relaunch.mjs",
     "check:settings": "npm run build && node scripts/check-settings.mjs",
     "check:virtual": "npm run build && node scripts/check-virtual.mjs",
     "check:repair": "npm run build && node scripts/check-repair.mjs",
     "check:placing": "npm run build && node scripts/check-placing.mjs",
+    "check:add-deck": "npm run build && node scripts/check-add-deck.mjs",
+    "check:frame": "npm run build && node scripts/check-frame.mjs",
     "check:layout": "npm run build && node scripts/check-layout.mjs",
     "check:background": "npm run build && node scripts/check-background.mjs",
     "check:values": "npm run build && node scripts/check-values.mjs",
@@ -61,7 +65,7 @@
     "electron": "^44.3.0",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
-    "vite": "^8.3.0"
+    "vite": "^8.3.8"
   },
   "allowScripts": {
     "esbuild@0.28.2": true

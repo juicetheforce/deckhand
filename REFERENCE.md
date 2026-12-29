@@ -1698,33 +1698,34 @@ that file changes, as the desktop's own volume control would).
 `scripts/test/fake-gio.mjs`, `fake-gsettings.mjs` and `fake-systemd-run.mjs` stand in for
 the programs an app key uses (`scripts/smoke-apps.mjs`). `scripts/test/no-decks.mjs` and
 `scripts/test/fake-decks.mjs` give a child process no decks, or decks a test can plug and
-unplug while the daemon runs. For virtual decks, `scripts/test/fake-panel.mjs` stands in for
-the display helper (`DECKHAND_PANEL_BIN`), `fake-sysfs.mjs` builds a scratch
-`/sys/class/drm`, `/sys/class/input` and udev database of screens and touchscreens (a
-connector gives no power state until a test gives it one, with `power()`), and
-`fake-logind.mjs` puts a session that can be locked on a private bus standing in for the
-system bus, and `fake-mutter.mjs` GNOME's `DisplayConfig` on one standing in for the session
-bus, naming screens as mutter does, whether each is the computer's own, and where a
-touchscreen's touches go now; `fake-dconf.mjs` stands in for `dconf` (`DECKHAND_DCONF`) on a
-scratch file, logging every call, so "nothing written" is "dconf never run"
-(`scripts/smoke-gnome-touch-map.mjs`, the touchscreen mapping on GNOME, for a pairing and
-for the decks placed on a screen, and which screens a touch may miss).
-`scripts/test/gnome-touch-map-dconf.test.sh` runs a pairing's with the real `dconf` and
-GSettings on a scratch database, and skips where they are not installed.
-`scripts/test/panel-output-names.test.sh` builds the helper's output lookup alone and holds
-its table to the daemon's. The fake panel logs a follow frame (`M`) by its contact, and a
-test says the moves itself, as it says the touches; with `FAKE_PANEL_RGBA_MAX` it logs
-larger images whole. The fake panel logs a background frame by its colour, opacity, size and
-a few pixels, and with `FAKE_PANEL_SURFACE_FILE` reports the surface that file names when it
-says it is ready (an X11 window, as on GNOME), and with `FAKE_PANEL_PIXELS_FILE` the
-screen's own pixels beside its size. Started with `--place`, it reports the picture's size
-for that place, at the scaling `FAKE_PANEL_SCALE_FILE` names, and logs holds (`H`) and moves
-(`P`, `W`). Started with `--overlay`, it stands for a screen's placing overlay:
-`FAKE_PANEL_DESKS` says where each screen is, whether it is a layer surface or an X11
-window, and what it says a moment after it is ready; its frames are logged with `of`, the
-screen, and it listens on a socket of its own. `scripts/test/fake-sound-player.sh` stands in
-for `pw-play` and `paplay` (`scripts/smoke-sounds.mjs`): it plays nothing, for as many
-milliseconds as the file's text says, and exits on SIGTERM as each real one does.
+unplug while the daemon runs, and keep it off the desktop's own D-Bus buses, as
+`control-harness.mjs` does for a daemon run in-process (`no-live-buses.mjs`; Traps in the
+checks, below). For virtual decks, `scripts/test/fake-panel.mjs` stands in for the display
+helper (`DECKHAND_PANEL_BIN`), `fake-sysfs.mjs` builds a scratch `/sys/class/drm`,
+`/sys/class/input` and udev database of screens and touchscreens (a connector gives no power
+state until a test gives it one, with `power()`), and `fake-logind.mjs` puts a session that
+can be locked on a private bus standing in for the system bus, and `fake-mutter.mjs` GNOME's
+`DisplayConfig` on one standing in for the session bus, naming screens as mutter does,
+whether each is the computer's own, and where a touchscreen's touches go now;
+`fake-dconf.mjs` stands in for `dconf` (`DECKHAND_DCONF`) on a scratch file, logging every
+call, so "nothing written" is "dconf never run" (`scripts/smoke-gnome-touch-map.mjs`, the
+touchscreen mapping on GNOME, for a pairing and for the decks placed on a screen, and which
+screens a touch may miss). `scripts/test/gnome-touch-map-dconf.test.sh` runs a pairing's
+with the real `dconf` and GSettings on a scratch database, and skips where they are not
+installed. `scripts/test/panel-output-names.test.sh` builds the helper's output lookup alone
+and holds its table to the daemon's. The fake panel logs a follow frame (`M`) by its
+contact, and a test says the moves itself, as it says the touches; with
+`FAKE_PANEL_RGBA_MAX` it logs larger images whole. The fake panel logs a background frame by
+its colour, opacity, size and a few pixels, and with `FAKE_PANEL_SURFACE_FILE` reports the
+surface that file names when it says it is ready (an X11 window, as on GNOME), and with
+`FAKE_PANEL_PIXELS_FILE` the screen's own pixels beside its size. Started with `--place`, it
+reports the picture's size for that place, at the scaling `FAKE_PANEL_SCALE_FILE` names, and
+logs holds (`H`) and moves (`P`, `W`). Started with `--overlay`, it stands for a screen's
+placing overlay: `FAKE_PANEL_DESKS` says where each screen is, whether it is a layer surface
+or an X11 window, and what it says a moment after it is ready; its frames are logged with
+`of`, the screen, and it listens on a socket of its own. `scripts/test/fake-sound-player.sh`
+stands in for `pw-play` and `paplay` (`scripts/smoke-sounds.mjs`): it plays nothing, for as
+many milliseconds as the file's text says, and exits on SIGTERM as each real one does.
 `scripts/smoke-panel.mjs` runs the real helper, `panel/deckhand-panel`, under a headless
 KWin (`kwin_wayland --virtual`) on a sealed bus, feeds it recorded touches, and compares
 what it drew pixel by pixel; without `kwin_wayland` or a built helper it says "skipped" and
@@ -1782,7 +1783,8 @@ The checks:
   `check:frame`, `check:layout`, `check:background`, `check:appearance`, `check:values`,
   `check:value-art`, `check:titlebar`, `check:failures`, `check:backup`, `check:empty`,
   `check:one-deck`, `check:multi-deck`, `check:obs`, `check:vts`, `check:twitch`,
-  `check:discord` — real Electron against a test harness for the control socket.
+  `check:discord` — real Electron against a test harness for the control socket — and
+  `check:test-buses`, which holds that they stay off the desktop's own D-Bus buses.
 - **`check:one-deck` runs before every commit touching `editor/` or `src/`**,
   through `scripts/hooks/pre-commit`, once a clone has run `git config
   core.hooksPath scripts/hooks`. With one deck connected the editor must
@@ -1879,6 +1881,15 @@ Each has been hit more than once.
 - **Hidden windows deliver no `ResizeObserver` callbacks, never finish lazy
   `<img>` loads, and cache icon URLs.** A check that depends on any of them
   passes or fails for the wrong reason.
+- **A window never shown may draw as rarely as once a second, and
+  `capturePage()` returns the last frame it drew**, not the page as it is
+  now. A picture that loaded after that frame is missing from the capture,
+  though the page holds it and its `<img>` reports it complete; whether a
+  frame happened to fall between the load and the capture decides the
+  result, so the same check can pass one run and fail the next.
+  `capture()` in `editor/scripts/lib/drive-editor.mjs` waits for every
+  image in the page to be decoded and then two animation frames; capture
+  only through it.
 - **Editor checks must never touch an installed daemon or the real session
   bus.** They point `DECKHAND_SOCKET`, `DECKHAND_CONFIG_DIR` and
   `DECKHAND_STATE_DIR` at scratch paths. The daemon the control harness
@@ -1886,8 +1897,26 @@ Each has been hit more than once.
   `credentials.json` lives — and gets a scratch one unless the script set
   it. A check window is never shown, on every path that opens one, or it
   takes the desktop's keyboard mid-run. Electron's startup asks the session
-  bus for the desktop portal, starting services that outlive the run — why
-  `screenshot.mjs` uses a bus config with no service directories.
+  bus for the desktop portal, starting services that outlive the run, and
+  the editor asks it for the desktop's own shortcuts — so every check that
+  starts the editor runs again on a private bus with no service directories
+  before any of its own code (`onPrivateBus` in
+  `editor/scripts/lib/drive-editor.mjs`, which `run-electron-check.mjs`
+  calls on import).
+- **A test daemon on the desktop's own D-Bus buses sees the desktop's
+  state.** The daemon follows logind's lock state on the system bus: while
+  the session is locked, or is not the active one, a Stream Deck is dark and
+  its keys do nothing, and a virtual deck takes no touches. A
+  suite that presses a key then passes with the screen unlocked and fails
+  if the screen locks during the run. On the session bus the daemon finds
+  the desktop's media players and its power management's inhibitions.
+  `scripts/test/no-live-buses.mjs`, imported by `fake-decks.mjs`,
+  `no-decks.mjs` and `control-harness.mjs`, points an address left unset, or
+  naming the desktop's own bus, at a socket that does not exist, and keeps a
+  suite's private one; a suite that tests locking gives its daemon a private
+  bus with `fake-logind.mjs`. Start a test daemon only through those.
+  `smoke-test-buses` holds this for the daemon's suites, `check:test-buses`
+  for the editor's.
 - **No test connects to OBS's default port, 4455.** A real OBS on the
   machine may be listening there, and the test then talks to it — and
   passes or fails on what that OBS says. Tests use the fake's own port, or

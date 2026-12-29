@@ -1,3 +1,4 @@
+import type { NameLook } from './name-strip.js';
 import type { TouchState } from './control/protocol.js';
 import type { DeckGeometry } from './geometry.js';
 import type { LayoutDef, PageBackgroundDef } from './types.js';
@@ -23,8 +24,8 @@ export interface DeckDevice {
   /** A control pressed or let go. Registered once, before anything is drawn. */
   onInput(listener: (event: ControlInput) => void): void;
   onError(listener: (err: unknown) => void): void;
-  /** Show an image on a control that has a screen: raw RGBA at that screen's size. */
-  draw(control: string, rgba: Buffer): Promise<void>;
+  /** Show an image on a control that has a screen: raw RGBA at that screen's size. `empty`: there is nothing on the control, which a placed deck may leave undrawn. */
+  draw(control: string, rgba: Buffer, empty?: boolean): Promise<void>;
   /** Blank every screen. Optional: not every device has screens to blank. */
   clear?(): Promise<void>;
   /** Optional: a device without a backlight to set has none. */
@@ -55,10 +56,11 @@ export interface DeckDevice {
   onRedraw?(listener: () => void): void;
   /**
    * Optional: the device asks that everything held be let go now, without a
-   * release from it — a virtual deck when the session locks. The session lets
+   * release from it — a virtual deck when the session locks (a Stream Deck's
+   * session is asked by src/sleep.ts). The session lets
    * go as on any way off a page: pending releases fired, latches released,
    * holds dropped (so a Stream key held through the lock does not stop the
-   * stream).
+   * stream), an action that must not go on unheld told (ActionHandler.letGo).
    */
   onLetGo?(listener: (reason: string) => void): void;
   /**
@@ -78,6 +80,8 @@ export interface DeckDevice {
   screenName?(): string;
   /** Optional: how many of its screen's pixels one unit of a placed deck is (control/protocol.ts DeckStatus.scale). */
   pixelScale?(): number | undefined;
+  /** Optional: how a placed deck's name is drawn on it, while it is shown (control/protocol.ts DeckStatus.nameLook). */
+  nameLook?(): NameLook | undefined;
 }
 
 

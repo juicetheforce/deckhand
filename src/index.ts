@@ -1,3 +1,4 @@
+import { promises as fs } from 'node:fs';
 import { CONFIG_VERSION } from './icon-fit.js';
 import { ConfigBackups } from './backups.js';
 import { CONFIG_PATH, configMissing, loadConfig, retryConfigWatch, watchConfig, writeNewConfig } from './config.js';
@@ -22,6 +23,7 @@ import * as notifications from './services/notifications.js';
 import * as sessionLock from './services/session-lock.js';
 import * as soundService from './services/sounds.js';
 import * as virtualPower from './services/virtual-power.js';
+import * as touchMap from './services/gnome-touch-map.js';
 import * as discordService from './services/discord.js';
 import * as obsService from './services/obs.js';
 import * as twitchService from './services/twitch.js';
@@ -60,9 +62,9 @@ function applySleepSettings(from: Config): void {
 }
 
 let watchingLock = false;
-/** Sleep on lock follows logind while any deck is attached (src/sleep.ts). Events only. */
-function syncLockWatch(): void {
-  const want = sessions.size > 0;
+/** Sleep on lock follows logind while any deck is attached, or about to be (src/sleep.ts). Events only. */
+function syncLockWatch(starting = false): void {
+  const want = starting || sessions.size > 0;
   if (want === watchingLock) return;
   watchingLock = want;
   if (want) sessionLock.acquire();
@@ -273,6 +275,13 @@ async function attach(found: FoundDevice): Promise<void> {
     return;
   }
 
+  // Before a Stream Deck is lit, or a key of it can be pressed: the session may be locked already (src/sleep.ts).
+  // And before its layout is chosen, so a reload that lands meanwhile counts.
+  if (!device.dimsInSoftware) {
+    syncLockWatch(true);
+    await sessionLock.answered();
+  }
+
   const profileId = profiles?.chooseProfileFor(serial) ?? null;
   if (!config || !profiles || profileId === null) {
     // "not in config" is matched by scripts/install.sh; keep the phrase.
@@ -281,6 +290,7 @@ async function attach(found: FoundDevice): Promise<void> {
         `no profile has a layout for it; add one under a profile's "layouts" to use it`,
     );
     unattached.set(serial, device.geometry);
+    syncLockWatch();
     notifyState();
     await device.close().catch(() => undefined);
     return;
@@ -325,6 +335,7 @@ async function attach(found: FoundDevice): Promise<void> {
   } catch (err) {
     console.error(`[main] failed to start deck ${serial}: ${(err as Error).message}`);
     await session.close();
+    syncLockWatch();
     return;
   }
 
@@ -422,8 +433,14 @@ async function requestScan(): Promise<void> {
   }
 }
 
+/** When config.json was last written, read before reading it (services/gnome-touch-map.ts's settle); now, if it cannot be read. */
+async function configWrittenAt(): Promise<number> {
+  return (await fs.stat(CONFIG_PATH).then((st) => st.mtimeMs, () => Date.now()));
+}
+
 async function reload(): Promise<void> {
   try {
+    const readAt = await configWrittenAt();
     const { config: next, text } = await loadConfig();
     // Not awaited: saving a backup must not delay the decks picking up the
     // new config. Backups queue among themselves and never throw.
@@ -435,6 +452,8 @@ async function reload(): Promise<void> {
     clearRenderCache();
     applySleepSettings(next);
     virtualPower.forgetMissing();
+    // On GNOME, a pairing gone from the config, however it went, has its touchscreen mapping put back.
+    void touchMap.settle(touchMap.pairedTouchscreens(next), readAt);
     // An edited key is not the key that failed: its mark goes before the decks
     // redraw with the new layout.
     if (keyFailures.prune(next)) notifyState();
@@ -502,7 +521,9 @@ async function main(): Promise<void> {
     }
   }
 
+  let configReadAt = Date.now();
   try {
+    configReadAt = await configWrittenAt();
     ({ config, text: configText } = await loadConfig());
     applySleepSettings(config);
     twitchService.setClientId(config.twitch?.clientId);
@@ -530,6 +551,8 @@ async function main(): Promise<void> {
   // Off stays off across a restart: read before the first scan opens anything.
   virtualPower.load();
   virtualPower.forgetMissing();
+  // On GNOME, a touchscreen mapping whose pairing went while the daemon was not running is put back (services/gnome-touch-map.ts).
+  void touchMap.settle(touchMap.pairedTouchscreens(config), configReadAt);
   const stopPower = virtualPower.subscribe((deck) => {
     console.log(virtualPower.isOff(deck) ? `[main] virtual deck ${deck} turned off: its screen and touchscreen go back to the desktop` : `[main] virtual deck ${deck} turned on`);
     void requestScan();
@@ -584,7 +607,7 @@ async function main(): Promise<void> {
   await requestScan();
   // The same tick retries a lost session bus (mpris.ts retryLostBus), an
   // OBS, a VTube Studio or a Discord that was not there while a key wanted it
-  // (obs.ts, vts.ts, discord.ts retry), logind for a virtual deck's lock state
+  // (obs.ts, vts.ts, discord.ts retry), logind for the decks' lock state
   // (session-lock.ts), and whatever has failed its one quick retry
   // (recovery.ts: the input helper, pactl subscribe, udevadm monitor, the
   // config watch), so none needs a timer of its own; each does nothing while

@@ -12,9 +12,9 @@ import type { AppSettings, DeckOption } from './settings.js';
 import type { SleepSettingsPatch } from './edits.js';
 import type { Defaults } from '../../../src/types.js';
 import type { ImageRefusal } from '../../../src/image-limits.js';
-import type { UpdateState } from './updates.js';
-import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, ScreensReply, StatusResult, TouchState, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
-import type { ActionDef, ButtonDef, Config, PanelDef } from '../../../src/types.js';
+import type { InstalledOver, UpdateState } from './updates.js';
+import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, PlaceNewReply, ScreensReply, StatusResult, TouchState, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
+import type { ActionDef, ButtonDef, Config, PanelDef, TemplateDef } from '../../../src/types.js';
 import type { ScreenSize } from '../../../src/panel-presets.js';
 import type { ApplyResult, ButtonLocation, Edit, IconChoice } from './edits.js';
 import type { PairIconField } from './icons.js';
@@ -349,6 +349,10 @@ export interface DeckhandBridge {
   openReleases(): Promise<{ ok: true } | { ok: false; error: string }>;
   /** Whether a newer release exists, as the last check found (shared/updates.ts). Either window; null from anywhere else. */
   updateState(): Promise<UpdateState | null>;
+  /** Whether another version was installed over the running editor, as last looked (main.ts lookForInstall). Either window; null from anywhere else. */
+  installedOver(): Promise<InstalledOver>;
+  /** Save, then restart the editor into the installed version. Resolves with whether edits that could not be saved held it. The editor's window only. */
+  relaunch(): Promise<boolean>;
   /** Turn "Check for updates" on (asks now) or off; resolves with the state as it now is. Settings window only. */
   setUpdateCheck(on: boolean): Promise<UpdateState>;
   /** Open the newer release's page, as the check found it. Settings window only; the URL never comes from the page. */
@@ -389,6 +393,19 @@ export interface DeckhandBridge {
   cancelPairing(): Promise<void>;
   /** Reposition…: every placed deck that is on can be put somewhere by hand, on the screens themselves, and is saved there. Answers when that is over; code `cancelled` on Esc. */
   placeDecks(): Promise<{ ok: true } | { ok: false; code: string; error: string }>;
+  /**
+   * Add a virtual deck…, on any screen: the deck put somewhere by hand, drawn out or as a grid, on the screens
+   * themselves. Answers with where, once Place is clicked; nothing is saved. Code `cancelled` on Esc, Cancel and
+   * cancelPlacing.
+   */
+  placeNewDeck(ask: { output: string; name: string; grid?: { columns: number; rows: number; key: number }; texture?: string; showName?: boolean }): Promise<{ ok: true; result: PlaceNewReply } | { ok: false; code: string; error: string }>;
+  cancelPlacing(): Promise<void>;
+  /** Make the deck placed, and show it in the editor: in Edit layout, empty, with `blank`, and Settings closes. */
+  addPlacedDeck(edit: Extract<Edit, { kind: 'addPlacedDeck' }>, blank: boolean): Promise<{ ok: true } | { ok: false; error: string }>;
+  /** Remove… on a deck placed on a screen: it and its pages go, once a copy of the configuration is kept. */
+  removePlacedDeck(key: string): Promise<{ ok: true } | { ok: false; error: string }>;
+  /** A deck just added from Settings, to be shown in the editor (main window only). */
+  onShowDeck(callback: (at: NewDeckAt) => void): () => void;
   /** Turn a virtual deck on or off, as a Virtual deck on/off key does (settings window only). */
   virtualPower(key: string, on: boolean): Promise<{ ok: true; on: boolean } | { ok: false; error: string }>;
   /** One of the virtual-deck edits (add, tap again, remove, a new size), from Settings › Decks. Any other edit is refused. */
@@ -409,7 +426,7 @@ export interface DeckhandBridge {
    * the delete itself runs.
    */
   deleteProfile(profile: string, pageName: string): Promise<DeleteProfileResult>;
-  /** The configurations kept before an import or a profile delete, newest first. */
+  /** The configurations kept before an import, a profile delete or a placed deck's removal, newest first. */
   keptConfigs(): Promise<KeptConfigList>;
   /** Restore one: planned like any import, so the same review shows and the replaced config is kept. */
   restoreKeptConfig(file: string): Promise<ImportChoice>;
@@ -476,6 +493,8 @@ export interface DeckhandBridge {
   onAppSettings(callback: (settings: AppSettings) => void): () => void;
   /** Each change of the update check's state (settings window). */
   onUpdateState(callback: (state: UpdateState) => void): () => void;
+  /** Each change of installedOver (both windows). */
+  onInstalledOver(callback: (state: InstalledOver) => void): () => void;
 
   /**
    * The window's own title bar: both windows are frameless, so
@@ -519,10 +538,24 @@ export interface VirtualDeckRow {
   screen: string | null;
   /** A placed deck's outside, in its screen's own units; a touchscreen's size. Null when not known. */
   size: { width: number; height: number } | null;
+  /** What goes with a placed deck when it is removed: its pages and their keys, in every profile. */
+  pages: number;
+  keys: number;
+}
+
+/** A deck just added from Settings: its first page, and whether that starts empty in Edit layout. */
+export interface NewDeckAt {
+  serial: string;
+  profile: string;
+  page: string;
+  blank: boolean;
 }
 
 export interface VirtualDecksView {
   decks: VirtualDeckRow[];
+  /** The person's own background textures, and the saved templates: what a new deck's first page can start with. */
+  textures: string[];
+  templates: TemplateDef[];
   /**
    * Screens that were virtual decks and were removed, whose layout in the
    * active profile is kept, by key: set up again, they use it as it is, and no

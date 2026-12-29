@@ -70,6 +70,12 @@ stub ldconfig '[ "$1" = -p ] || exit 0; echo "5000 libs found in cache"; [ -n "$
 for tool in curl xz tar sha256sum; do stub "$tool" 'exit 0'; done
 for tool in grep head; do ln -s "$(command -v "$tool")" "$S/stubs.orig/$tool"; done
 
+# The headers a build needs, as empty files: every run starts with all of them.
+stub_headers() {
+  mkdir -p "$S/X11/extensions"
+  touch "$S/uinput.h" "$S/wayland-client.h" "$S/X11/Xlib.h" "$S/X11/extensions/shape.h" "$S/X11/extensions/Xrandr.h" "$S/X11/extensions/XInput2.h"
+}
+
 # --- One run -------------------------------------------------------------------
 # run '<setup>' — a fresh copy of the stubs and scratch paths, the setup
 # evaluated (to remove a stub or change a path), then preflight_checks.
@@ -78,7 +84,7 @@ run() {
   rm -rf "$S/stubs" "$S/sys" "$S/seats" "$S/installed.apparmor"
   cp -a "$S/stubs.orig" "$S/stubs"
   mkdir -p "$S/sys/kernel" "$S/sys/user" "$S/seats/seat0"
-  touch "$S/uinput.h" "$S/wayland-client.h"
+  stub_headers
   cp "$REPO/udev/60-deckhand.rules" "$S/installed.rules"
   cp "$REPO/udev/deckhand-touch-access" "$S/installed-touch-access"
   (
@@ -90,7 +96,7 @@ run() {
     export PATH="$S/stubs:$S/base" HOME="$S/home"
     REPO_DIR="$REPO"; UDEV_RULE_SRC="$REPO/udev/60-deckhand.rules"   # fns.sh would resolve them from $S
     SERVICE_NODE="$S/stubs/node"; UINPUT_NODE=/dev/null   # a character device
-    UINPUT_HEADER="$S/uinput.h"; WAYLAND_HEADER="$S/wayland-client.h"; LOGIND_SEATS_DIR="$S/seats"; SYSCTL_DIR="$S/sys"
+    UINPUT_HEADER="$S/uinput.h"; WAYLAND_HEADER="$S/wayland-client.h"; X11_HEADERS_DIR="$S/X11"; LOGIND_SEATS_DIR="$S/seats"; SYSCTL_DIR="$S/sys"
     UDEV_RULE_DST="$S/installed.rules"; TOUCH_ACCESS_SRC="$REPO/udev/deckhand-touch-access"; TOUCH_ACCESS_DST="$S/installed-touch-access"
     APPARMOR_PROFILE_SRC="$REPO/apparmor/deckhand-editor"
     APPARMOR_PROFILE_DST="$S/installed.apparmor"   # absent unless a setup puts it there
@@ -156,6 +162,10 @@ expect_missing "no make"                     'rm "$S/stubs/make"'               
 expect_missing "no C compiler"               'rm "$S/stubs/cc"'                        'A C compiler'
 expect_missing "no uinput header"            'rm "$S/uinput.h"'                        'uinput.h: the helper'
 expect_missing "no wayland header"           'rm "$S/wayland-client.h"'                'wayland-client.h: the virtual-deck display helper'
+expect_missing "no Xlib header"              'rm "$S/X11/Xlib.h"'                      'X11/Xlib.h: the virtual-deck display helper .*libX11-devel on Fedora, libx11-dev on Debian and Ubuntu, libx11 on Arch'
+expect_missing "no X11 shape header"         'rm "$S/X11/extensions/shape.h"'          'extensions/shape.h: the virtual-deck display helper .*libXext-devel on Fedora, libxext-dev on Debian and Ubuntu, libxext on Arch'
+expect_missing "no RandR header"             'rm "$S/X11/extensions/Xrandr.h"'         'extensions/Xrandr.h: the virtual-deck display helper .*libXrandr-devel on Fedora, libxrandr-dev on Debian and Ubuntu, libxrandr on Arch'
+expect_missing "no XInput 2 header"          'rm "$S/X11/extensions/XInput2.h"'        'extensions/XInput2.h: the virtual-deck display helper .*libXi-devel on Fedora, libxi-dev on Debian and Ubuntu, libxi on Arch'
 expect_missing "no /dev/uinput"              'UINPUT_NODE="$S/no-such-node"'           'does not exist, so keystrokes'
 expect_missing "/dev/uinput is a plain file" 'UINPUT_NODE="$S/uinput.h"'               'does not exist, so keystrokes'
 expect_missing "no pactl"                    'rm "$S/stubs/pactl"'                     'pactl: install'
@@ -209,14 +219,14 @@ completed "$out" && ! grep -q '^W: ' <<<"$out" && ok "no bus: no tray or shortcu
 
 # The two entry points: what stops an install, and check's exit status.
 entry() {  # entry '<setup>' '<function>' — prints its output, then "rc=N"
-  rm -rf "$S/stubs"; cp -a "$S/stubs.orig" "$S/stubs"; mkdir -p "$S/seats/seat0"; touch "$S/uinput.h" "$S/wayland-client.h"
+  rm -rf "$S/stubs"; cp -a "$S/stubs.orig" "$S/stubs"; mkdir -p "$S/seats/seat0"; stub_headers
   cp "$REPO/udev/60-deckhand.rules" "$S/installed.rules"
   cp "$REPO/udev/deckhand-touch-access" "$S/installed-touch-access"
   (
     source "$S/fns.sh"
     export PATH="$S/stubs:$S/base" HOME="$S/home"
     REPO_DIR="$REPO"; UDEV_RULE_SRC="$REPO/udev/60-deckhand.rules"   # fns.sh would resolve them from $S
-    SERVICE_NODE="$S/stubs/node"; UINPUT_NODE=/dev/null; UINPUT_HEADER="$S/uinput.h"; WAYLAND_HEADER="$S/wayland-client.h"
+    SERVICE_NODE="$S/stubs/node"; UINPUT_NODE=/dev/null; UINPUT_HEADER="$S/uinput.h"; WAYLAND_HEADER="$S/wayland-client.h"; X11_HEADERS_DIR="$S/X11"
     LOGIND_SEATS_DIR="$S/seats"; SYSCTL_DIR="$S/sys"; UDEV_RULE_DST="$S/installed.rules"; TOUCH_ACCESS_SRC="$REPO/udev/deckhand-touch-access"; TOUCH_ACCESS_DST="$S/installed-touch-access"
     eval "$1"
     "$2"
@@ -319,6 +329,27 @@ expect_command "pacman: -S --needed" \
 expect_command "gio: dnf offers glib2" 'rm "$S/stubs/gio"; pm_stub dnf glib2' 'sudo dnf install -y glib2'
 expect_command "gio: apt offers libglib2.0-bin" 'rm "$S/stubs/gio"; pm_stub apt libglib2.0-bin' 'sudo apt-get update && sudo apt-get install -y libglib2.0-bin'
 expect_command "gio: pacman offers glib2" 'rm "$S/stubs/gio"; pm_stub pacman glib2' 'sudo pacman -S --needed glib2'
+# The X11 headers, each from a package of its own: with one gone, its package and no other, though the manager knows all four; with all four gone, one command.
+while read -r header dnf apt pacman; do
+  gone='rm "$S/X11/'"$header"'"; pm_stub'
+  expect_command "$header: dnf offers $dnf"       "$gone dnf libX11-devel libXext-devel libXrandr-devel libXi-devel" "sudo dnf install -y $dnf"
+  expect_command "$header: apt offers $apt"       "$gone apt libx11-dev libxext-dev libxrandr-dev libxi-dev"         "sudo apt-get update && sudo apt-get install -y $apt"
+  expect_command "$header: pacman offers $pacman" "$gone pacman libx11 libxext libxrandr libxi"                      "sudo pacman -S --needed $pacman"
+done <<'HEADERS'
+Xlib.h libX11-devel libx11-dev libx11
+extensions/shape.h libXext-devel libxext-dev libxext
+extensions/Xrandr.h libXrandr-devel libxrandr-dev libxrandr
+extensions/XInput2.h libXi-devel libxi-dev libxi
+HEADERS
+expect_command "all four X11 headers: one command" \
+  'rm -r "$S/X11"; pm_stub apt libx11-dev libxext-dev libxrandr-dev libxi-dev' \
+  'sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrandr-dev libxi-dev'
+out="$(run 'rm -r "$S/X11"')"
+if completed "$out" && [ "$(grep -c '^M: .*the virtual-deck display helper' <<<"$out")" = 4 ] && [ "$(grep -c '^M: ' <<<"$out")" = 4 ]; then
+  ok "all four X11 headers: each named"
+else
+  no "all four X11 headers — got: $out"
+fi
 # Never a database refresh and never a system upgrade: both are the user's call.
 out="$(run 'rm "$S/stubs/pactl" "$S/stubs/make"; pm_stub pacman libpulse make')"
 if completed "$out" && ! grep -qE '^C: .*-Sy' <<<"$out"; then ok "pacman: no -Sy and no -Syu"; else no "pacman refreshed the database — got: $out"; fi
@@ -396,9 +427,9 @@ fi
 # check's header names the manager and what every cell resolves to here —
 # with nothing missing. That is the case it exists for: on a machine that
 # already has everything, the header is the only place the table's answers show.
-out="$(entry 'pm_stub dnf pulseaudio-utils gcc make kernel-headers wayland-devel nodejs22-bin nodejs24-npm-bin glib2' cmd_check)"
+out="$(entry 'pm_stub dnf pulseaudio-utils gcc make kernel-headers wayland-devel libX11-devel libXext-devel libXrandr-devel libXi-devel nodejs22-bin nodejs24-npm-bin glib2' cmd_check)"
 if grep -q 'rc=0$' <<<"$out" \
-   && grep -qx '  packages  dnf: node=nodejs22-bin npm=nodejs24-npm-bin make=make cc=gcc uinput-header=kernel-headers wayland-header=wayland-devel pactl=pulseaudio-utils gio=glib2' <<<"$out"; then
+   && grep -qx '  packages  dnf: node=nodejs22-bin npm=nodejs24-npm-bin make=make cc=gcc uinput-header=kernel-headers wayland-header=wayland-devel x11-header=libX11-devel xext-header=libXext-devel xrandr-header=libXrandr-devel xi-header=libXi-devel pactl=pulseaudio-utils gio=glib2' <<<"$out"; then
   ok "check header: every name, though nothing is missing"
 else
   no "check header with nothing missing — got: $out"
@@ -444,7 +475,7 @@ EOS
 
 pty_run() {   # pty_run '<setup>' '<answer>' '<function>' — over a real pty
   rm -rf "$S/stubs" "$S/sys"; cp -a "$S/stubs.orig" "$S/stubs"
-  mkdir -p "$S/sys/kernel" "$S/sys/user" "$S/seats/seat0"; touch "$S/uinput.h" "$S/wayland-client.h"
+  mkdir -p "$S/sys/kernel" "$S/sys/user" "$S/seats/seat0"; stub_headers
   cp "$REPO/udev/60-deckhand.rules" "$S/installed.rules"
   cp "$REPO/udev/deckhand-touch-access" "$S/installed-touch-access"
   rm -f "$S/pm.log"
@@ -454,7 +485,7 @@ source "$S/pm-stub.sh"
 source "$S/fns.sh"
 export PATH="$S/stubs:$S/base" HOME="$S/home"
 REPO_DIR="$REPO"; UDEV_RULE_SRC="$REPO/udev/60-deckhand.rules"
-SERVICE_NODE="$S/stubs/node"; UINPUT_NODE=/dev/null; UINPUT_HEADER="$S/uinput.h"; WAYLAND_HEADER="$S/wayland-client.h"
+SERVICE_NODE="$S/stubs/node"; UINPUT_NODE=/dev/null; UINPUT_HEADER="$S/uinput.h"; WAYLAND_HEADER="$S/wayland-client.h"; X11_HEADERS_DIR="$S/X11"
 LOGIND_SEATS_DIR="$S/seats"; SYSCTL_DIR="$S/sys"; UDEV_RULE_DST="$S/installed.rules"; TOUCH_ACCESS_SRC="$REPO/udev/deckhand-touch-access"; TOUCH_ACCESS_DST="$S/installed-touch-access"
 APPARMOR_PROFILE_SRC="$REPO/apparmor/deckhand-editor"; APPARMOR_PROFILE_DST="$S/installed.apparmor"
 $1
@@ -521,7 +552,7 @@ fi
 # build tools, and the release's own requirements instead.
 REL='RELEASE_VERSION=v9.9.9; UDEV_RULE_SRC=""; APPARMOR_PROFILE_SRC=""'
 expect_clean   "release: nothing missing, with no node, npm, make, cc or header at all" \
-  "$REL"'; rm "$S/stubs/node" "$S/stubs/npm" "$S/stubs/make" "$S/stubs/cc"; UINPUT_HEADER="$S/none.h"'
+  "$REL"'; rm "$S/stubs/node" "$S/stubs/npm" "$S/stubs/make" "$S/stubs/cc"; rm -r "$S/uinput.h" "$S/wayland-client.h" "$S/X11"'
 expect_missing "release: not x86_64"          "$REL"'; export STUB_ARCH=aarch64'   'built for x86_64 only'
 expect_missing "release: glibc 2.27"          "$REL"'; export STUB_GLIBC=2.27'     'has glibc 2.27; .* need 2.28 or newer'
 expect_clean   "release: glibc 2.28, the floor itself" "$REL"'; export STUB_GLIBC=2.28'

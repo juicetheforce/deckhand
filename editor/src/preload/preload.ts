@@ -1,8 +1,8 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { DaemonView, DeckhandBridge, SettingsSection, StoreView, VirtualDecksView, WindowState } from '../shared/bridge.js';
+import type { DaemonView, DeckhandBridge, NewDeckAt, SettingsSection, StoreView, VirtualDecksView, WindowState } from '../shared/bridge.js';
 import type { DiscordStatus, ObsStatus, TwitchStatus, VtsStatus } from '../../../src/control/protocol.js';
 import type { AppSettings } from '../shared/settings.js';
-import type { UpdateState } from '../shared/updates.js';
+import type { InstalledOver, UpdateState } from '../shared/updates.js';
 
 // Sandboxed preload: bundled to CommonJS by scripts/build-main.mjs, because a
 // sandboxed preload cannot be an ES module. It only forwards calls; every
@@ -66,6 +66,8 @@ const bridge: DeckhandBridge = {
   appVersion: () => ipcRenderer.invoke('appVersion'),
   openReleases: () => ipcRenderer.invoke('openReleases'),
   updateState: () => ipcRenderer.invoke('updateState'),
+  installedOver: () => ipcRenderer.invoke('installedOver'),
+  relaunch: () => ipcRenderer.invoke('relaunch'),
   setUpdateCheck: (on) => ipcRenderer.invoke('setUpdateCheck', on),
   openUpdate: () => ipcRenderer.invoke('openUpdate'),
   copyUpdateLine: () => ipcRenderer.invoke('copyUpdateLine'),
@@ -86,6 +88,11 @@ const bridge: DeckhandBridge = {
   virtualScreens: () => ipcRenderer.invoke('virtualScreens'),
   pairScreen: (output) => ipcRenderer.invoke('pairScreen', output),
   placeDecks: () => ipcRenderer.invoke('placeDecks'),
+  placeNewDeck: (ask) => ipcRenderer.invoke('placeNewDeck', ask),
+  cancelPlacing: () => ipcRenderer.invoke('cancelPlacing'),
+  addPlacedDeck: (edit, blank) => ipcRenderer.invoke('addPlacedDeck', edit, blank),
+  removePlacedDeck: (key) => ipcRenderer.invoke('removePlacedDeck', key),
+  onShowDeck: (callback) => subscribe<NewDeckAt>('showDeck', callback),
   cancelPairing: () => ipcRenderer.invoke('cancelPairing'),
   virtualPower: (key, on) => ipcRenderer.invoke('virtualPower', key, on),
   virtualDeckEdit: (edit) => ipcRenderer.invoke('virtualDeckEdit', edit),
@@ -125,6 +132,7 @@ const bridge: DeckhandBridge = {
   closeSettings: () => ipcRenderer.invoke('closeSettings'),
   onAppSettings: (callback) => subscribe<AppSettings>('appSettings', callback),
   onUpdateState: (callback) => subscribe<UpdateState>('updateState', callback),
+  onInstalledOver: (callback) => subscribe<InstalledOver>('installedOver', callback),
   windowControl: (action) => ipcRenderer.invoke('windowControl', action),
   windowState: () => ipcRenderer.invoke('windowState'),
   onWindowState: (callback) => subscribe<WindowState>('windowState', callback),

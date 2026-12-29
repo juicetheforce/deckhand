@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { promises as fs, appendFileSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import readline from 'node:readline';
@@ -13,22 +13,22 @@ import { parseCombo } from '../../../src/keymap.js';
 import type { DiscordList, ObsList, TwitchList, VtsList } from '../../../src/control/protocol.js';
 import type { ActionDef, ButtonDef } from '../../../src/types.js';
 import type { Appearance, DaemonResult, DeleteProfileResult, EditorSnapshot, IconFolderResult, IconSearchResult, ObsForm, ObsSaveResult, SleepSettings, SettingsSection, StoreView, WindowState } from '../shared/bridge.js';
-import { MAX_SHOWN_DECKS, type VirtualDeckRow, VirtualDecksView } from '../shared/bridge.js';
+import { MAX_SHOWN_DECKS, type NewDeckAt, type VirtualDeckRow, VirtualDecksView } from '../shared/bridge.js';
 import { MAX_DECK_POSITIONS, readPositions, validPosition, validSerial, withPosition, type DeckPosition } from '../shared/deck-positions.js';
 import { cleanGridChoice, readGridChoices, withGridChoice } from '../shared/grid-choice.js';
 import { cleanGuides } from '../shared/layout-arrange.js';
 import { IMPORT_LIMITS, MAX_KEPT_CONFIGS, type ExportResult, type ImportChoice, type ImportResult, type KeptConfigList } from '../shared/backup.js';
-import { deleteProfileKeepingACopy } from './profile-delete.js';
+import { deleteProfileKeepingACopy, removeDeckKeepingACopy, type DeleteDeps } from './profile-delete.js';
 import { deleteKeptConfig, keepConfigCopy, keptConfigPath, listKeptConfigs } from './kept-configs.js';
 import type { AppearancePatch, ApplyResult, ButtonLocation, Edit, IconChoice, SleepSettingsPatch } from '../shared/edits.js';
-import { systemFonts } from './fonts.js';
+import { deckSans, systemFonts } from './fonts.js';
 import { BUILTIN_FOLDER, BUILTIN_PREFIX, iconUrl, isPairIconField, type PairIconField } from '../shared/icons.js';
 import { LAYERS, type LayerName } from '../../../src/value-controls.js';
 import { cleanSettingsPatch, deckOptions, DEFAULT_SETTINGS, readSettings, type AppSettings, type DeckOption } from '../shared/settings.js';
 import { ConfigStore } from './config-store.js';
-import { DaemonClient, DaemonError, pairScreen, placeDecks } from './daemon-client.js';
+import { DaemonClient, DaemonError, mapTouchscreen, pairScreen, placeDecks, placeNewDeck, turnOffVirtualDecks, unmapTouchscreen, type NewDeckAsk } from './daemon-client.js';
 import type { ScreenSize } from '../../../src/panel-presets.js';
-import type { DeckDef, LayoutDef } from '../../../src/types.js';
+import type { Config, DeckDef, LayoutDef } from '../../../src/types.js';
 import { deckBox, frameOf } from '../../../src/deck-place.js';
 import { buildExport, suggestedExportName, writeExport } from './export-bundle.js';
 import { planImport, readImport, writePlannedIcons, type ImportPlan } from './import-bundle.js';
@@ -41,12 +41,13 @@ import { builtinTexture } from '../../../src/textures.js';
 import { oneAtATime } from './one-at-a-time.js';
 import { editorVersion, openInBrowser, openReleases } from './about.js';
 import { LATEST_RELEASE_URL, UpdateChecker } from './updates.js';
+import type { InstalledOver } from '../shared/updates.js';
 import { Launcher } from './launcher.js';
 import { createTray, deadTray, type LauncherTray } from './tray.js';
 import { Bookmarks, Preferences } from './preferences.js';
 import { handleIconScheme, registerIconScheme } from './icon-protocol.js';
 import { findSystemShortcut } from './system-shortcuts.js';
-import { defaultPanelOf } from '../../../src/panel-presets.js';
+import { defaultPanelOf, mmPerUnit } from '../../../src/panel-presets.js';
 import { AccessError, entriesOf, grantForPairing, setAccess, type PairingAccess } from './touch-access.js';
 
 // Electron's state (cache, local storage, lock files) goes in the state
@@ -84,47 +85,129 @@ if (!IS_PRIMARY) app.quit();
 Menu.setApplicationMenu(null);
 
 /**
- * Which build of the editor this process started from.
+ * Which install of the editor this process started from.
  * `scripts/install.sh update` swaps the app directory while an editor can sit
- * in the tray, so a page loaded later comes from the new build and talks to
- * this old main process, which may not know the edits the new page sends.
- * The renderer's index.html names its bundles by content hash, so its text
- * changes whenever the page does. Read once now, and again before any page is
- * loaded; if it differs, the editor restarts from what is on disk.
+ * in the tray, so a window made later would load the new page against this old
+ * main process — and the old main process would go on talking to the new
+ * daemon. So the editor restarts whenever **the installed version** has
+ * changed: the app directory's `VERSION` (about.ts's editorVersion), which
+ * every install writes — a release's tag, `git describe` for a developer
+ * install. Never a comparison of particular files: an install that changed
+ * only the main process left the page as it was, and an editor that compared
+ * the page kept its old main process through it. Read once now, and again
+ * before a new editor window, which the launcher makes only when none is open;
+ * if it differs, the editor restarts from what is on disk. **Never by itself
+ * while its window is open**, Settings included (openSettings): a restart would
+ * take whatever the window's page holds unsaved with it. There the toolbar
+ * offers Relaunch instead (lookForInstall), and only its click restarts. One commit installed twice
+ * is the same build, and restarts nothing —
+ * except from a tree no commit describes: `install.sh update --dirty` names
+ * every uncommitted state of a commit alike (`git describe --dirty`, which
+ * does not count untracked files at all), and an install from outside git is
+ * `unknown` each time, so two such installs look the same here.
  *
- * Checks may point this at a file of their own (DECKHAND_CHECK_INSTALL_STAMP),
- * to stand in for an install without touching the build.
+ * An editor run from a checkout has no `VERSION`, so there the build is the
+ * stamp: the page, the preload and the main bundle — everything the editor
+ * loads, since the page names its scripts and styles by their content hash —
+ * so any rebuild restarts it.
+ *
+ * Checks may stand in for both: DECKHAND_CHECK_VERSION_FILE for `VERSION`
+ * (About and the update check read it too), and DECKHAND_CHECK_BUILD_DIR for
+ * dist/, holding the built files under their own names.
  */
-const INSTALL_STAMP =
-  CHECK !== null && process.env.DECKHAND_CHECK_INSTALL_STAMP
-    ? process.env.DECKHAND_CHECK_INSTALL_STAMP
-    : path.join(import.meta.dirname, '../renderer/index.html');
+const VERSION_FILE = CHECK === null ? undefined : process.env.DECKHAND_CHECK_VERSION_FILE;
+/** dist/, and the files in it the editor loads: this main bundle, the preload and the page. The same names load them and stamp the build. */
+const DIST = path.join(import.meta.dirname, '..');
+const PRELOAD = 'preload/preload.cjs';
+const PAGE = 'renderer/index.html';
+const BUILT = [path.relative(DIST, import.meta.filename), PRELOAD, PAGE];
+const BUILD_DIR = (CHECK !== null && process.env.DECKHAND_CHECK_BUILD_DIR) || DIST;
 
-function readInstallStamp(): string | null {
+/** The build's files, hashed together; null if any cannot be read (mid-rebuild, say). */
+function buildStamp(): string | null {
   try {
-    return readFileSync(INSTALL_STAMP, 'utf8');
+    const hash = createHash('sha256');
+    for (const file of BUILT) hash.update(readFileSync(path.join(BUILD_DIR, file))).update('\0');
+    return hash.digest('hex');
   } catch {
     return null;
   }
 }
 
-const startedFrom = readInstallStamp();
+/** The version this process started from: what About and the update check say. Null in a checkout. */
+const startedFrom = editorVersion(VERSION_FILE);
+/** With no version (a checkout), the build it started from. */
+const startedBuild = startedFrom === null ? buildStamp() : null;
 
 /**
- * Whether the editor on disk has changed since this process started. Unreadable
- * (mid-install, say) is not "changed": restarting then would start nothing.
+ * Whether the installed editor has changed since this process started.
+ * Unreadable (mid-install, the app directory moved aside) is not "changed":
+ * restarting then would start nothing. A version that can be read counts at
+ * once, before the installer has seen the daemon stay up (its 8 s settle): an
+ * editor restarted in that time by an install the installer then rolls back
+ * runs the new install's code until Relaunch, shown again as the old daemon
+ * comes back, or its next new window restarts it into the old — or, restarted
+ * as the new directory was being deleted, is not running, and is opened again.
+ * Edits are written first either way; what cannot be, Relaunch waits for, and
+ * closing the window drops.
  */
 function installChanged(): boolean {
-  if (startedFrom === null) return false;
-  const now = readInstallStamp();
-  return now !== null && now !== startedFrom;
+  if (startedFrom !== null) {
+    const now = editorVersion(VERSION_FILE);
+    return now !== null && now !== startedFrom;
+  }
+  if (startedBuild === null) return false;
+  const now = buildStamp();
+  return now !== null && now !== startedBuild;
 }
 
-/** Quit, writing unsaved edits (before-quit), and start again from what is on disk. */
+/**
+ * Quit and start again from what is on disk: the launcher's, before a new editor
+ * window, so with none open — the store has been released with the last one,
+ * and there is nothing left to write — or for Relaunch, its edits written first
+ * (saveForRelaunch). Opened from the desktop while in the
+ * tray, the restart is started by a second
+ * launch, which then races the relaunched editor for the single-instance lock:
+ * whichever takes it is the editor, and the other exits. Seen once, on GNOME:
+ * the launch took it, and the relaunched copy was gone a second later; the
+ * other order, the relaunched copy taking it, has not been seen. A tray click
+ * has no second launch.
+ */
 function restartForNewInstall(): void {
-  console.log('[editor] the installed editor changed since it started; restarting');
+  const now = startedFrom === null ? 'a new build' : (editorVersion(VERSION_FILE) ?? 'unknown');
+  console.log(`[editor] the installed editor changed since it started (${startedFrom ?? 'a checkout build'} → ${now}); restarting`);
   app.relaunch();
   app.quit();
+}
+
+/** What the Relaunch prompt shows, as last looked: another version installed over this editor, or null. */
+let installedOver: InstalledOver = null;
+
+/**
+ * Look whether another version has been installed over this editor, and tell
+ * both windows when the answer changed: the toolbar's Relaunch, in the Update
+ * pill's place. Asked when the editor's window gains focus, as the person comes
+ * back from the terminal, and when the daemon comes back, which every install
+ * causes — an update can finish with this window in front, and then no focus
+ * follows. A rolled-back install starts the daemon again too, and the same look
+ * takes the prompt away. Never on a timer.
+ */
+function lookForInstall(): void {
+  const next = installChanged() ? { version: editorVersion(VERSION_FILE) } : null;
+  if (JSON.stringify(next) === JSON.stringify(installedOver)) return;
+  installedOver = next;
+  for (const w of [window, settingsWindow]) if (w && !w.isDestroyed()) w.webContents.send('installedOver', installedOver);
+}
+
+/**
+ * Relaunch's save: write what is unsaved, then say whether a quit would lose
+ * nothing. Written first, because a save can fail, or meet another program's
+ * write, only as it is tried. A conflict, a reformat not yet allowed and a
+ * failed save all leave the edits unsaved.
+ */
+async function saveForRelaunch(): Promise<boolean> {
+  await store?.flush().catch(() => undefined);
+  return !store?.state().dirty;
 }
 
 let window: BrowserWindow | null = null;
@@ -141,9 +224,14 @@ let sentVts = '';
 let sentTwitch = '';
 let sentDiscord = '';
 
+/** Whether the daemon was connected at its last change, to see it come back. */
+let daemonWasConnected = false;
+
 const daemon = new DaemonClient({
   socketPath: socketPath(),
   onChange: (view) => {
+    if (view.connected && !daemonWasConnected) lookForInstall();
+    daemonWasConnected = view.connected;
     window?.webContents.send('daemon', view);
     const obs = JSON.stringify(view.obs ?? null);
     const vts = JSON.stringify(view.vts ?? null);
@@ -196,13 +284,20 @@ function virtualDecksView(): VirtualDecksView {
       touch: status?.touch ?? null,
       paired: deck.virtual.touch !== undefined,
       ...rowPlace(deck.virtual, status?.screenName),
+      ...pagesAndKeys(config, key),
     }];
   });
   const activeLayouts = active ? (config?.profiles[active.id]?.layouts ?? {}) : {};
   // A layout with a panel anywhere — the layout's, before pages had their own, or a page's — for a screen no longer a virtual deck.
   const kept = (layout: LayoutDef) => layout.panel !== undefined || Object.values(layout.pages).some((page) => page.panel !== undefined);
   const keptLayouts = Object.entries(activeLayouts).flatMap(([key, layout]) => (kept(layout) && !config?.decks?.[key]?.virtual ? [key] : []));
-  return { decks, keptLayouts, activeProfile: active ? { id: active.id, name: active.name ?? active.id } : null };
+  return { decks, textures: config?.textures ?? [], templates: config?.templates ?? [], keptLayouts, activeProfile: active ? { id: active.id, name: active.name ?? active.id } : null };
+}
+
+/** How many pages a deck has, and keys with something on them, in every profile. */
+function pagesAndKeys(config: Config, key: string): Pick<VirtualDeckRow, 'pages' | 'keys'> {
+  const pages = Object.values(config.profiles).flatMap((profile) => Object.values(profile.layouts[key]?.pages ?? {}));
+  return { pages: pages.length, keys: pages.flatMap((page) => Object.values(page.buttons)).filter((button) => Object.keys(button).length > 0).length };
 }
 
 /** Where a deck is, for its row: a placed one's screen and its outside, shadow left out; a touchscreen's own size. */
@@ -224,6 +319,29 @@ function sendVirtualDecks(): void {
   settingsWindow.webContents.send('virtualDecks', view);
 }
 
+/**
+ * On GNOME, a touchscreen's mapping follows its pairing, as its access does
+ * (services/gnome-touch-map.ts in the daemon): written once a pairing is
+ * saved, put back once one is removed — only once config.json has the edit.
+ * The daemon also puts back a pairing gone from the file on every reload, so
+ * an import, a restore or a hand edit is followed too. The daemon writes nothing away from
+ * GNOME. Never waited for and never a reason to refuse the edit: the pairing
+ * stands either way, and the daemon's journal says what was done.
+ */
+function followTouchMapping(kind: string, edit: { key?: unknown; output?: unknown; touch?: unknown }, savedAt: number): void {
+  const path = socketPath();
+  if (typeof edit.key !== 'string' || path === null) return;
+  const deck = edit.key;
+  const touch = edit.touch as { vendor?: unknown; product?: unknown } | undefined;
+  let work: Promise<unknown> | null = null;
+  if ((kind === 'addVirtualDeck' || kind === 'repairVirtualDeck') && typeof edit.output === 'string' && typeof touch?.vendor === 'string' && typeof touch.product === 'string') {
+    work = mapTouchscreen(path, deck, edit.output, { vendor: touch.vendor, product: touch.product }, savedAt);
+  } else if (kind === 'removeVirtualDeck') {
+    work = unmapTouchscreen(path, deck);
+  }
+  work?.catch((err: Error) => console.error(`[touch-map] ${deck}: ${err.message}`));
+}
+
 /** The one pairing in progress, from Settings › Decks: aborting it closes its connection, which ends it in the daemon too. */
 let pairing: AbortController | null = null;
 /**
@@ -232,9 +350,11 @@ let pairing: AbortController | null = null;
  * touchscreen tapped) or the pairing is given up (nothing written).
  */
 let access: PairingAccess | null = null;
-/** The decks being placed, from Settings › Decks' Reposition…. */
+/** The decks being placed, from Settings › Decks' Reposition…, or a new one, from Add a virtual deck…. */
 let placing: AbortController | null = null;
-/** The only edits Settings › Decks may make. */
+/** What deleting with a copy kept first needs (profile-delete.ts). */
+const deleteDeps = (): DeleteDeps => ({ store, storeError, backupDir: BACKUP_DIR, configPath: CONFIG_PATH, keptPath: (file) => keptConfigPath(BACKUP_DIR, file), tildePath });
+/** The only edits Settings › Decks may make by themselves. */
 const VIRTUAL_DECK_EDITS = new Set(['addVirtualDeck', 'repairVirtualDeck', 'removeVirtualDeck']);
 
 /**
@@ -499,11 +619,6 @@ async function appSettings(): Promise<AppSettings> {
   return readSettings(await preferences.read());
 }
 
-/** The installed version, or null in a checkout; a check may name a VERSION file of its own. */
-function installedVersion(): string | null {
-  return editorVersion(CHECK === null ? undefined : process.env.DECKHAND_CHECK_VERSION_FILE);
-}
-
 /**
  * The update check (updates.ts), for the Update pill and Settings › About: once each time the window
  * opens (createWindow), never on a timer. A check asks only a server it names
@@ -511,7 +626,8 @@ function installedVersion(): string | null {
  */
 const updates = new UpdateChecker({
   url: CHECK === null ? LATEST_RELEASE_URL : (process.env.DECKHAND_CHECK_UPDATE_URL ?? null),
-  version: installedVersion,
+  // What this process runs, not what is on disk since: an editor left open across an install says it is still the old one.
+  version: () => startedFrom,
   enabled: async () => (await preferences.read()).checkForUpdates !== false,
   dismissed: async () => {
     const version = (await preferences.read()).dismissedUpdate;
@@ -540,13 +656,13 @@ function openSettings(section?: SettingsSection): void {
     if (section) settingsWindow.webContents.send('settingsSection', section);
     return;
   }
-  // A new page, so the same rule as a new editor window (installChanged):
-  // an editor left open across an install restarts rather than load the new
-  // settings page against this main process.
-  if (installChanged()) {
-    restartForNewInstall();
-    return;
-  }
+  // Never a restart here, even after an install: the editor's window is open,
+  // and a restart would take what its page holds unsaved with it — a pick
+  // waiting for its second choice, a hotkey not yet saved, Edit layout's
+  // Discard, the key clipboard. So Settings opens the new install's page
+  // against this main process, the one mismatch accepted, and the editor
+  // restarts when Relaunch is clicked, or the next time it is opened with no
+  // window up (the launcher).
   settingsWindow = new BrowserWindow({
     // A child of the editor's window, but on Wayland that does not keep it
     // above: KWin puts it behind the editor like any other window (measured,
@@ -568,7 +684,7 @@ function openSettings(section?: SettingsSection): void {
     backgroundColor: '#0e1020',
     show: CHECK === null,
     webPreferences: {
-      preload: path.join(import.meta.dirname, '../preload/preload.cjs'),
+      preload: path.join(DIST, PRELOAD),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -596,7 +712,7 @@ function openSettings(section?: SettingsSection): void {
   sentVts = JSON.stringify(daemon.view().vts ?? null);
   sentTwitch = JSON.stringify(daemon.view().twitch ?? null);
   sentDiscord = JSON.stringify(daemon.view().discord ?? null);
-  void settingsWindow.loadFile(path.join(import.meta.dirname, '../renderer/index.html'), { query: { view: 'settings', ...(section ? { section } : {}) } });
+  void settingsWindow.loadFile(path.join(DIST, PAGE), { query: { view: 'settings', ...(section ? { section } : {}) } });
 }
 
 /**
@@ -877,9 +993,16 @@ function registerIpc(): void {
       return null;
     }
   });
-  // ABOUT: the installed version, the releases page in the browser, and the update check (updates.ts).
-  ipcMain.handle('appVersion', (event) => (fromSettingsWindow(event) ? installedVersion() : null));
+  // ABOUT: the version this editor started from, the releases page in the browser, and the update check (updates.ts).
+  ipcMain.handle('appVersion', (event) => (fromSettingsWindow(event) ? startedFrom : null));
   ipcMain.handle('updateState', (event) => (fromOurWindow(event) || fromSettingsWindow(event) ? updates.state() : null));
+  ipcMain.handle('installedOver', (event) => (fromOurWindow(event) || fromSettingsWindow(event) ? installedOver : null));
+  ipcMain.handle('relaunch', async (event) => {
+    if (!fromOurWindow(event)) return false;
+    const held = await launcher.relaunch();
+    lookForInstall(); // rolled back since the prompt appeared: it goes
+    return held;
+  });
   // The pill's panel. Only ever what the check found: a page sends nothing here.
   ipcMain.handle('copyUpdateLine', async (event) => {
     const { updateLine } = updates.state();
@@ -919,7 +1042,7 @@ function registerIpc(): void {
   });
   // --- Virtual decks (Settings › Decks) ---
   ipcMain.handle('virtualDecks', (event) => {
-    if (!fromSettingsWindow(event)) return { decks: [], keptLayouts: [], activeProfile: null };
+    if (!fromSettingsWindow(event)) return { decks: [], textures: [], templates: [], keptLayouts: [], activeProfile: null };
     const view = virtualDecksView();
     sentVirtual = JSON.stringify(view);
     return view;
@@ -967,7 +1090,8 @@ function registerIpc(): void {
       if (pairing === mine) pairing = null;
     }
   });
-  ipcMain.handle('placeDecks', async (event): Promise<{ ok: true } | { ok: false; code: string; error: string }> => {
+  /** Something placed by hand, on the screens themselves: one at a time, and given up with Settings. */
+  const byHand = async <T>(event: IpcMainInvokeEvent, run: (path: string, signal: AbortSignal) => Promise<T>): Promise<T | { ok: false; code: string; error: string }> => {
     if (!fromSettingsWindow(event) || !store) return { ok: false, code: 'not_allowed', error: 'not allowed' };
     const path = socketPath();
     if (path === null) return { ok: false, code: 'not_connected', error: 'XDG_RUNTIME_DIR is not set, so the daemon cannot be reached.' };
@@ -977,20 +1101,47 @@ function registerIpc(): void {
     // Closing Settings gives it up, as quitting does: the connection closes.
     event.sender.once('destroyed', () => mine.abort());
     try {
-      const { decks } = await placeDecks(path, mine.signal);
-      // Done with none moved: nothing to save.
-      if (decks.length === 0) return { ok: true };
-      const result = store.apply({ kind: 'placeVirtualDecks', decks });
-      if (!result.ok) return { ok: false, code: 'not_saved', error: `Not saved: ${result.error}` };
-      // At once: the daemon has them there already, and holds them only until the config says so.
-      await store.flush();
-      return { ok: true };
+      return await run(path, mine.signal);
     } catch (err) {
       return { ok: false, code: err instanceof DaemonError ? err.code : 'internal', error: (err as Error).message };
     } finally {
       placing = null;
     }
+  };
+  ipcMain.handle('placeDecks', (event) =>
+    byHand(event, async (path, signal) => {
+      const { decks } = await placeDecks(path, signal);
+      // Done with none moved: nothing to save.
+      if (decks.length === 0) return { ok: true };
+      const result = store!.apply({ kind: 'placeVirtualDecks', decks });
+      if (!result.ok) return { ok: false, code: 'not_saved', error: `Not saved: ${result.error}` };
+      // At once: the daemon has them there already, and holds them only until the config says so.
+      await store!.flush();
+      return { ok: true };
+    }),
+  );
+  ipcMain.handle('placeNewDeck', (event, ask: NewDeckAsk) =>
+    // What it is asked for is the daemon's to check.
+    byHand(event, async (path, signal) => ({ ok: true, result: await placeNewDeck(path, ask, signal) })),
+  );
+  ipcMain.handle('cancelPlacing', (event) => {
+    if (fromSettingsWindow(event)) placing?.abort();
   });
+  ipcMain.handle('addPlacedDeck', async (event, edit: Extract<Edit, { kind: 'addPlacedDeck' }>, blank: unknown) => {
+    if (!fromSettingsWindow(event) || !store || edit?.kind !== 'addPlacedDeck') return { ok: false, error: 'not allowed' };
+    const result = store.apply(edit);
+    if (!result.ok) return { ok: false, error: result.error };
+    // At once: a grid's picture stays on the screen only until its deck is there.
+    await store.flush();
+    const { deckKey, pageId } = result.result;
+    if (deckKey && pageId) window?.webContents.send('showDeck', { serial: deckKey, profile: edit.profile, page: pageId, blank: blank === true } satisfies NewDeckAt);
+    // An empty layout is made in the editor, which Settings lies over.
+    if (blank === true) settingsWindow?.close();
+    return { ok: true };
+  });
+  ipcMain.handle('removePlacedDeck', async (event, key: unknown) =>
+    fromSettingsWindow(event) && typeof key === 'string' ? removeDeckKeepingACopy(deleteDeps(), key) : { ok: false, error: 'not allowed' },
+  );
   ipcMain.handle('cancelPairing', (event) => {
     if (!fromSettingsWindow(event)) return;
     pairing?.abort();
@@ -1002,6 +1153,15 @@ function registerIpc(): void {
   ipcMain.handle('virtualScreenSize', async (event, key: unknown): Promise<ScreenSize | null> => {
     if ((!fromOurWindow(event) && !fromSettingsWindow(event)) || typeof key !== 'string') return null;
     const config = store?.state().config;
+    const virtual = config?.decks?.[key]?.virtual;
+    if (virtual?.place) {
+      // Its page's area, in its screen's own units, of which the daemon says how many pixels one is.
+      const { screen: on, size } = virtual.place;
+      const connected = await daemon.screens().then((r) => r.screens.find((x) => x.key === on), () => undefined);
+      const scale = daemon.view().status?.decks.find((d) => d.serial === key)?.scale ?? 1;
+      const mm = (connected?.width && connected.height ? mmPerUnit({ width: connected.width / scale, height: connected.height / scale, widthMm: connected.widthMm, heightMm: connected.heightMm }) : null) ?? 25.4 / 96;
+      return { ...size, widthMm: size.width * mm, heightMm: size.height * mm, tight: true };
+    }
     const panel = defaultPanelOf(config, key);
     if (!panel) return null;
     const screen = await daemon.screens().then((r) => r.screens.find((x) => x.key === key), () => undefined);
@@ -1032,7 +1192,18 @@ function registerIpc(): void {
       return { ok: false, error: `Not saved: ${(err as Error).message}` };
     }
     const result = store.apply(edit as Edit);
-    return result.ok ? { ok: true } : { ok: false, error: result.error };
+    if (!result.ok) return { ok: false, error: result.error };
+    // GNOME's touchscreen mapping changes only once the edit is in config.json (Codex, PR #27): a save that
+    // fails, or meets an outside edit, must not leave the mapping for a pairing the file does not have.
+    await store.flush();
+    const saved = store.state();
+    if (!saved.dirty && !saved.conflict && !saved.saveError) {
+      // When the file had it: a later config without the pairing removes it again, however late the mapping runs.
+      const savedAt = await fs.stat(CONFIG_PATH).then((st) => st.mtimeMs, () => Date.now());
+      followTouchMapping(kind, e as { key?: unknown; output?: unknown; touch?: unknown }, savedAt);
+    }
+    else console.error(`[touch-map] ${String(e.key)}: config.json does not have the edit yet, so its touchscreen mapping is left as it is`);
+    return { ok: true };
   });
   ipcMain.handle('settingsDecks', async (event): Promise<DeckOption[]> => {
     if (!fromSettingsWindow(event)) return [];
@@ -1046,11 +1217,7 @@ function registerIpc(): void {
   // --- Profile delete, kept configurations and import ---
   ipcMain.handle('deleteProfile', async (event, profile: string, pageName: string): Promise<DeleteProfileResult> =>
     fromOurWindow(event)
-      ? deleteProfileKeepingACopy(
-          { store, storeError, backupDir: BACKUP_DIR, configPath: CONFIG_PATH, keptPath: (file) => keptConfigPath(BACKUP_DIR, file), tildePath },
-          profile,
-          pageName,
-        )
+      ? deleteProfileKeepingACopy(deleteDeps(), profile, pageName)
       : { ok: false, error: 'not allowed' },
   );
   ipcMain.handle('keptConfigs', async (event): Promise<KeptConfigList> =>
@@ -1324,7 +1491,7 @@ function registerIpc(): void {
     fromOurWindow(event) && typeof folder === 'string' ? listIconFolder(folder, kind === 'sound' ? 'sound' : 'icon') : { ok: false, error: 'not allowed' },
   );
   ipcMain.handle('checkImage', (event, filePath: unknown) =>
-    fromOurWindow(event) && typeof filePath === 'string' && filePath.length < 4096 ? checkImage(filePath) : ({ kind: 'unreadable' } satisfies ImageRefusal),
+    (fromOurWindow(event) || fromSettingsWindow(event)) && typeof filePath === 'string' && filePath.length < 4096 ? checkImage(filePath) : ({ kind: 'unreadable' } satisfies ImageRefusal),
   );
   ipcMain.handle('stopIconWatch', (event) => {
     if (fromOurWindow(event)) folderWatcher.close();
@@ -1474,6 +1641,9 @@ async function finishCheck(rendererReport: unknown): Promise<void> {
   app.quit(); // goes through before-quit, so unsaved edits are flushed
 }
 
+/** What the page's `sans-serif` is: the deck's (fonts.ts); unset, the browser's own. */
+let sansSerif: string | null = null;
+
 function createWindow(): void {
   // Each time the editor opens: one look at GitHub's latest release, if allowed (updates.ts).
   void updates.check();
@@ -1497,10 +1667,11 @@ function createWindow(): void {
     // Electron's white, which a frameless window would flash edge to edge.
     backgroundColor: '#0d0e18',
     webPreferences: {
-      preload: path.join(import.meta.dirname, '../preload/preload.cjs'),
+      preload: path.join(DIST, PRELOAD),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      ...(sansSerif ? { defaultFontFamily: { sansSerif } } : {}),
       // capturePage() fails here with "UnknownVizError", shown or offscreen;
       // offscreen rendering hands over frames through the
       // 'paint' event instead, which the screenshot check keeps.
@@ -1513,6 +1684,7 @@ function createWindow(): void {
   // this line); it stays so that does not have to hold on every platform.
   window.on('close', () => settingsWindow?.close());
   window.on('focus', closeSettingsOnFocus);
+  window.on('focus', lookForInstall);
   window.on('closed', () => (window = null));
   reportWindowState(window);
   const query: Record<string, string> = {};
@@ -1529,13 +1701,16 @@ function createWindow(): void {
     query.view = 'settings';
     settingsWindow = window; // so the settings calls answer it
   }
-  void window.loadFile(path.join(import.meta.dirname, '../renderer/index.html'), { query });
+  void window.loadFile(path.join(DIST, PAGE), { query });
 }
 
 // Write unsaved edits before quitting. Autosave waits 400 ms after the last
 // edit, so an edit made just before closing would otherwise be lost.
 let flushedBeforeQuit = false;
+/** Set as any quit begins, and never cleared, since every quit begun is finished (below): a Relaunch still writing then starts nothing (Launcher.relaunch). */
+let quitBegun = false;
 app.on('before-quit', (event) => {
+  quitBegun = true;
   if (flushedBeforeQuit || !store) return;
   event.preventDefault();
   flushedBeforeQuit = true;
@@ -1543,7 +1718,11 @@ app.on('before-quit', (event) => {
   void Promise.allSettled([current.flush(), preferences.flush()]).finally(() => {
     current.close();
     daemon.stop();
-    app.quit();
+    // In a turn of its own. With nothing to write, this comes while Electron is
+    // still inside the quit held above when that one came from a signal, and a
+    // quit asked for then is dropped with it: the window closed and the editor
+    // went to the tray instead (every time), a quit begun and never finished.
+    setImmediate(() => app.quit());
   });
 });
 
@@ -1588,6 +1767,8 @@ const launcher = new Launcher({
   quit: () => app.quit(),
   installChanged,
   restart: restartForNewInstall,
+  save: saveForRelaunch,
+  quitBegun: () => quitBegun,
 });
 
 if (IS_PRIMARY && USES_LAUNCHER) app.on('second-instance', () => void launcher.open().then(() => trayCheckReport('second-instance')));
@@ -1600,12 +1781,18 @@ app.whenReady().then(async () => {
     tray = createTray({
       iconPath: path.join(import.meta.dirname, '../icons/tray.png'),
       open: () => void launcher.open(),
+      // With the daemon not there, no deck is shown either: nothing to say but in the log.
+      decksOff: () => {
+        const path = socketPath();
+        if (path !== null) turnOffVirtualDecks(path).catch((err: Error) => console.error(`[tray] the virtual decks could not be turned off: ${err.message}`));
+      },
       quit: () => launcher.quit(),
     });
   }
   // The tray check counts the editors that start, to see a restart happen:
   // a relaunched editor is a new process the check did not spawn.
   if (CHECK === 'tray' && process.env.DECKHAND_CHECK_PID_FILE) appendFileSync(process.env.DECKHAND_CHECK_PID_FILE, `${process.pid}\n`);
+  sansSerif = await deckSans();
   await launcher.open();
   if (CHECK === 'tray') startTrayCheck();
 });
@@ -1637,7 +1824,7 @@ function trayCheckReport(event: string, extra: Record<string, unknown> = {}): vo
 
 function startTrayCheck(): void {
   trayCheckReport('ready', { menu: tray.handlers().menu.map((item) => item.label) });
-  readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const commands = readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const [command, ...rest] = line.trim().split(' ');
     const handlers = tray.handlers();
     if (command === 'state') trayCheckReport('state');
@@ -1646,6 +1833,16 @@ function startTrayCheck(): void {
     else if (command === 'menu') handlers.menu.find((item) => item.label === rest.join(' '))?.click();
     else if (command === 'edit') trayCheckReport('edited', { result: store?.apply(JSON.parse(rest.join(' ')) as Edit) ?? null });
     else if (command === 'settings') openSettings();
+    // A quit that does not come from the tray's menu.
+    else if (command === 'app-quit') app.quit();
+    // Relaunch, and another command while it is still writing (`dirty` says whether it was).
+    else if (command === 'relaunch-then') {
+      void launcher.relaunch();
+      setImmediate(() => {
+        trayCheckReport('relaunch-then', { dirty: store?.state().dirty ?? null });
+        commands.emit('line', rest.join(' '));
+      });
+    }
     // Check windows are never shown, so never focused: these emit the events
     // the compositor would, to run what listens for them. A click from Settings
     // into the editor is 'click-editor'; 'focus-editor' is the editor's focus
@@ -1668,14 +1865,15 @@ function startTrayCheck(): void {
           .then((r: { value?: unknown; thrown?: string }) => trayCheckReport(command, r.thrown !== undefined ? { error: r.thrown } : { result: r.value }))
           .catch((err: unknown) => trayCheckReport(command, { error: err instanceof Error ? err.message : String(err) }));
     }
-    // The editor's window as a PNG, for looking at what a check drove (check:layout).
-    else if (command === 'capture') {
+    // The editor's window as a PNG, or the settings window's, for looking at what a check drove (check:layout).
+    else if (command === 'capture' || command === 'capture-settings') {
       const file = rest.join(' ');
-      if (!window || window.isDestroyed() || file === '') trayCheckReport('captured', { error: 'no window or no path' });
+      const target = command === 'capture' ? window : settingsWindow;
+      if (!target || target.isDestroyed() || file === '') trayCheckReport('captured', { error: 'no window or no path' });
       else
         // Only the first capture of a hidden window ever resolves (stayHidden, invalidate() and background
         // throttling off did not change that, 2026-11-18): a check takes one per run.
-        void window.webContents
+        void target.webContents
           .capturePage()
           .then((image) => fs.writeFile(file, image.toPNG()).then(() => trayCheckReport('captured', { path: file, ...image.getSize() })))
           .catch((err: unknown) => trayCheckReport('captured', { error: String(err) }));

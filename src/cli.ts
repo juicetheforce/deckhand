@@ -33,6 +33,7 @@ const USAGE = `usage: deckhand <command> [--json]
   virtual on|off|toggle <deck>        turn a virtual deck's panel on or off, by its
                                         key in "decks" (as status lists it); off gives
                                         its screen and touchscreen back to the desktop
+  virtual off                         turn every virtual deck off
   run [--deck <serial>] '<action>'    run an action without saving it, e.g.
                                         deckhand run '{"type":"hotkey","keys":"ctrl+1"}'
   sinks                               audio outputs you can pick
@@ -422,6 +423,11 @@ async function main(argv: string[]): Promise<void> {
       case 'virtual': {
         const how = args[1];
         const deck = args[2];
+        if (how === 'off' && deck === undefined) {
+          const r = resultOf<{ decks: string[] }>(await client.request('virtual.power', { on: false }));
+          print(json, r, () => (r.decks.length > 0 ? `turned off ${r.decks.join(', ')}` : 'no virtual deck is on'));
+          break;
+        }
         if ((how !== 'on' && how !== 'off' && how !== 'toggle') || deck === undefined) throw new CliExit(2, `usage: deckhand virtual on|off|toggle <deck>\n\n${USAGE}`);
         const r = resultOf<{ deck: string; on: boolean }>(await client.request('virtual.power', how === 'toggle' ? { deck } : { deck, on: how === 'on' }));
         print(json, r, () => `virtual deck ${r.deck} is ${r.on ? 'on' : 'off'}`);

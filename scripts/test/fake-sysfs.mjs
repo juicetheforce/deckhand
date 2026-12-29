@@ -5,6 +5,7 @@
  *
  *   const sys = fakeSysfs(root);   // root/drm, root/sys/class/input, root/udev
  *   await sys.plug('DP-4', 'connected', edid({ maker: 'GRA', product: '6e4e' }));
+ *   await sys.power('DP-4', 'Off');
  *   await sys.usbDevice('pci0/usb3/3-2.3', '222a');
  *   await sys.inputNode({ event: 'event15', minor: 79, physical: …, … });
  *   await sys.unplugNode('event15');
@@ -65,6 +66,16 @@ export function fakeSysfs(root) {
       if (edidBytes) await fs.writeFile(path.join(dir, 'edid'), edidBytes);
       else await fs.rm(path.join(dir, 'edid'), { force: true });
       if (modes) await fs.writeFile(path.join(dir, 'modes'), modes.map((m) => `${m}\n`).join(''));
+    },
+    /**
+     * What the kernel says of a connector's power: "On", "Off", or anything else a test wants there; null takes the
+     * file away. plug() writes none, so a connector says nothing of it unless a test does.
+     */
+    async power(connector, word) {
+      const file = path.join(DRM, `card1-${connector}`, 'dpms');
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      if (word === null) await fs.rm(file, { force: true });
+      else await fs.writeFile(file, `${word}\n`);
     },
     async unplugConnector(connector) {
       await fs.rm(path.join(DRM, `card1-${connector}`), { recursive: true, force: true });

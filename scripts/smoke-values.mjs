@@ -24,7 +24,9 @@
  *   a burst of moves is a few pactl calls; the last write re-reads the cache;
  *   **a change made outside Deckhand moves the fill**, from pactl subscribe's
  *   event, never a poll; nothing at rest; **a lock or a page change ends a
- *   drag with the value where it is**; a brightness slider dragged to the
+ *   drag with the value where it is**; one begun with the screen off is
+ *   nothing, one begun with it on goes on when it goes off, and the kernel is
+ *   asked once for each, never at rest; a brightness slider dragged to the
  *   bottom stops at 5, and goes back up; Default input sets and reads the
  *   default source; a device not there fails once per drag, marked and
  *   notified, writes nothing more, and the face stops following the finger;
@@ -38,7 +40,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import nodeFs, { readFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -359,6 +361,15 @@ const config = validateConfig({
   },
 });
 const logind = await startFakeLogind(busAddress);
+// How often the driver asks the kernel whether a screen is off: it reads through this same module. And how often it
+// reads what waits while the kernel is asking a screen what it is, as listScreens() does: never for a touch.
+let powerReads = 0;
+let waitingReads = 0;
+nodeFs.readFileSync = (file, ...rest) => {
+  if (String(file).endsWith('/dpms')) powerReads++;
+  if (/\/(edid|modes)$/.test(String(file))) waitingReads++;
+  return readFileSync(file, ...rest);
+};
 const driver = createVirtualDriver(() => config);
 const notified = [];
 let session;
@@ -412,6 +423,8 @@ await settle('the session', async () => {
     onActionNeeded: (f) => notified.push(f),
   });
   await session.start();
+  // Every write landed, its pactl gone. Until then the stand-in may be about to save, over what a check writes into its state file.
+  const landed = () => until(() => session.writes.size === 0);
   check('touch ready', await until(() => device.touchState() === 'ready'), device.touchState());
   check('the cache has the devices\' volumes: the headset at 40%', await until(() => audio.cachedVolume({ node: HEADSET }) === 40), String(audio.cachedVolume({ node: HEADSET })));
 
@@ -422,6 +435,16 @@ await settle('the session', async () => {
   check('a finger on a slider is followed: the helper is asked for its moves', (await frames()).some((f) => f.type === 'M' && f.contact === 2));
   await helperSays(up(2));
   check('Drag only: a tap changes nothing', (await sets()).length === before);
+
+  // Begun while the screen is off, and still going when it is back on.
+  await sysfs.power('DP-4', 'Off');
+  powerReads = 0;
+  await helperSays(down(15, 's1'), move(15, 's1', 30, 60));
+  await sysfs.power('DP-4', 'On');
+  await helperSays(move(15, 's1', 30, 20), up(15));
+  check('a drag begun with the screen off moves nothing, and is never followed, even once it is on', !(await frames()).some((f) => f.type === 'M' && f.contact === 15) && (await sets()).length === before, String((await sets()).length - before));
+  check('…and it asked about the screen once, as it began', powerReads === 1, String(powerReads));
+  await sysfs.power('DP-4', null);
 
   const art = await valueArt({ ...base, kind: 'slider', width: 60, height: 240 });
   const travel = vc.travelLength(art.travel);
@@ -450,10 +473,27 @@ await settle('the session', async () => {
   const burstFrom = (await sets()).length;
   const burst = [];
   for (let i = 1; i <= 60; i++) burst.push(move(4, 's1', 30, 120 + (travel * 0.6) * (i / 60)));
+  powerReads = 0;
+  waitingReads = 0;
   await helperSays(down(4, 's1'), ...burst, up(4));
   await until(async () => audio.cachedVolume({ node: HEADSET }) === 30, 4000);
+  check('a touch asks once whether the screen is off, as it goes down, however far it moves', powerReads === 1, String(powerReads));
+  check('…and reads nothing that can wait on the kernel', waitingReads === 0, String(waitingReads));
   const burstSets = (await sets()).slice(burstFrom);
   check('a burst of 60 moves is a handful of pactl calls, never one each: one in flight, the newest waiting', burstSets.length < 12 && burstSets.at(-1) === `set-sink-volume ${HEADSET} 30%`, `${burstSets.length}: ${burstSets.join(' | ')}`);
+
+  // The screen going off under a finger ends nothing: only a touch going down is asked about it.
+  const darkFrom = (await sets()).length;
+  powerReads = 0;
+  await helperSays(down(16, 's1'));
+  await sysfs.power('DP-4', 'Off');
+  await helperSays(move(16, 's1', 30, 120 - travel * 0.1));
+  check('a drag begun with the screen on goes on with it off: 30% to 40%', await until(async () => (await sets()).slice(darkFrom).at(-1) === `set-sink-volume ${HEADSET} 40%`), (await sets()).slice(darkFrom).join(' | '));
+  await helperSays(move(16, 's1', 30, 120), up(16));
+  await until(async () => (await sets()).at(-1) === `set-sink-volume ${HEADSET} 30%`);
+  await landed();
+  check('…and asks about it no more than that once', powerReads === 1, String(powerReads));
+  await sysfs.power('DP-4', null);
 
   // Jump to touch, horizontal: the level goes to the finger at once.
   const s2art = await valueArt({ ...base, kind: 'slider', width: 240, height: 60, direction: 'horizontal' });
@@ -470,6 +510,7 @@ await settle('the session', async () => {
     const a = ((i * 10) * Math.PI) / 180;
     turn.push(move(7, 'd1', 60 + 50 * Math.sin(a), 60 - 50 * Math.cos(a)));
   }
+  await landed();
   const was = JSON.parse(await fs.readFile(PACTL_STATE, 'utf8'));
   await fs.writeFile(PACTL_STATE, JSON.stringify({ ...was, volumes: { ...was.volumes, [MIC]: 20 } }));
   await until(() => audio.cachedVolume({ node: MIC, input: true }) === 20);
@@ -479,6 +520,7 @@ await settle('the session', async () => {
   check(`a dial turned a quarter clockwise: the mic from ${micWas}% to ${want}%`, await until(async () => (await sets('set-source-volume')).at(-1) === `set-source-volume ${MIC} ${want}%`), (await sets('set-source-volume')).join(' | '));
 
   // Outside Deckhand: the desktop's volume control sets the headset to 15%.
+  await landed();
   const state = JSON.parse(await fs.readFile(PACTL_STATE, 'utf8'));
   await fs.writeFile(PACTL_STATE, JSON.stringify({ ...state, volumes: { ...state.volumes, [HEADSET]: 15 } }));
   check('a change made outside Deckhand moves the fill: pactl subscribe\'s event, the cache, the face', await until(async () => Math.abs((await levelOf('s1')) - 0.15) < 0.02, 4000), String(await levelOf('s1')));
@@ -489,7 +531,9 @@ await settle('the session', async () => {
   await sleep(600);
   const restCalls = (await pactlCalls()).length;
   const restFrames = (await frames()).length;
+  powerReads = 0;
   await sleep(2500);
+  check('at rest, nothing asks whether the screen is off', powerReads === 0, String(powerReads));
   check('at rest: no pactl call and nothing drawn — never polled', (await pactlCalls()).length === restCalls && (await frames()).length === restFrames, `${(await pactlCalls()).length - restCalls} calls, ${JSON.stringify((await frames()).slice(restFrames).map((f) => ({ type: f.type, x: f.x, y: f.y })))}`);
 
   // A lock mid-drag ends it with the value where it is.

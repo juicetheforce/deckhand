@@ -20,6 +20,19 @@ export function describeGrid(grid: Grid): string {
   return grid.keyMm !== null ? `${keys}, about ${Math.round(grid.keyMm)} mm` : `${keys}, ${grid.keyPx} px`;
 }
 
+/**
+ * The sizes offered: in a deck's own area, a small one gives the same grid for
+ * several, and each grid is offered once, Medium before the others, as it is
+ * what is chosen to begin with.
+ */
+function sizesFor(screen: ScreenSize): ReadonlyArray<Exclude<PanelSize, 'custom'>> {
+  if (!screen.tight) return PRESET_SIZES;
+  const of = (size: PanelSize) => ((g) => `${g.rows} × ${g.columns}`)(gridFor(screen, size));
+  const offered = new Map<string, Exclude<PanelSize, 'custom'>>();
+  for (const size of ['medium', 'small', 'large'] as const) if (!offered.has(of(size))) offered.set(of(size), size);
+  return PRESET_SIZES.filter((size) => [...offered.values()].includes(size));
+}
+
 /** The picker: Small, Medium, Large with what each gives on this screen, or Grid Size's rows and columns. */
 export function GridPicker({ screen, size, rows, columns, onChange, blank, templates }: {
   screen: ScreenSize;
@@ -29,15 +42,17 @@ export function GridPicker({ screen, size, rows, columns, onChange, blank, templ
   onChange: (next: { size?: PanelSize; rows?: string; columns?: string }) => void;
   /**
    * New page and Change layout… only (round 2a): Blank, an empty custom
-   * layout, after the fixed grids. Never in Settings › Decks' Add, which
-   * offers only the fixed grids (Ryan, 2026-11-18).
+   * layout, after the fixed grids; and a deck drawn out on a screen. Never for
+   * a touchscreen in Settings › Decks' Add, which offers only the fixed grids
+   * (Ryan, 2026-11-18).
    */
   blank?: { chosen: boolean; onChoose: () => void };
   /**
-   * New page only (round 2b): the saved templates after Blank, newest first,
-   * in the same radio group, renamed and deleted from here (20a–20g).
+   * New page (round 2b): the saved templates after Blank, newest first,
+   * in the same radio group, renamed and deleted from here (20a–20g). A deck
+   * drawn out is offered them too, to choose from only.
    */
-  templates?: { list: TemplateDef[]; chosen: string | null; onChoose: (name: string) => void; onRename: (name: string, to: string) => Promise<string | null>; onDelete: (name: string) => Promise<string | null> };
+  templates?: { list: TemplateDef[]; chosen: string | null; onChoose: (name: string) => void; onRename?: (name: string, to: string) => Promise<string | null>; onDelete?: (name: string) => Promise<string | null> };
 }) {
   // Two pickers in one window must not share a radio group.
   const group = useId();
@@ -45,7 +60,7 @@ export function GridPicker({ screen, size, rows, columns, onChange, blank, templ
   const grid = gridFor(screen, size, custom);
   return (
     <div className="vd-sizes" role="radiogroup" aria-label="Grid size">
-      {[...PRESET_SIZES, 'custom' as const].map((s) => (
+      {[...sizesFor(screen), 'custom' as const].map((s) => (
         <label key={s} className="vd-size" data-vd-size={s}>
           <input
             type="radio"

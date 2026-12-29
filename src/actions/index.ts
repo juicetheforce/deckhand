@@ -83,7 +83,9 @@ export const registry: Record<string, ActionHandler> = {
  *
  * A step that fails is logged and the rest still run;
  * then the multi action fails, naming the first failed step, so
- * the key shows it failed rather than looking like it worked.
+ * the key shows it failed rather than looking like it worked. **Every step gets
+ * the same context**: a lock that comes during one ends the keys of all that
+ * follow (input.ts mayPress), and the steps that press none still run.
  *
  * Defined here rather than in its own file so it can reach the registry
  * without a circular import.
@@ -181,6 +183,15 @@ export async function runRelease(ctx: ActionContext, action: ActionDef, heldMs: 
     const failure = failureOf(err);
     ctx.log(`action "${action.type}" failed on release: ${failure.message}`);
     return failure;
+  }
+}
+
+/** Tell an action its key was let go with no finger lifting (ActionHandler.letGo). A failure is logged. */
+export async function runLetGo(ctx: ActionContext, action: ActionDef): Promise<void> {
+  try {
+    await registry[action.type]?.letGo?.(ctx, action);
+  } catch (err) {
+    ctx.log(`action "${action.type}" failed as it was let go: ${(err as Error).message}`);
   }
 }
 

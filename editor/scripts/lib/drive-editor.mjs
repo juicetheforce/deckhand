@@ -54,15 +54,19 @@ export async function until(fn, ms = 10_000) {
   return false;
 }
 
-/** Start the editor at `editorRoot` with Electron at `electronPath`; its reports arrive in `reports`. */
+/** Start the editor at `editorRoot` with Electron at `electronPath`; its reports arrive in `reports`, the rest of its output in `lines`. */
 export function startEditor(electronPath, editorRoot, env) {
   const child = spawn(electronPath, [editorRoot], { env, stdio: ['pipe', 'pipe', 'pipe'] });
-  const editor = { child, reports: [], stderr: '', exited: null };
+  const editor = { child, reports: [], lines: [], stderr: '', exited: null };
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
     if (line.startsWith('DECKHAND_TRAY ')) editor.reports.push(JSON.parse(line.slice('DECKHAND_TRAY '.length)));
+    else editor.lines.push(line);
   });
   child.stderr.on('data', (d) => (editor.stderr += d));
   child.on('exit', (code) => (editor.exited = { code }));
+  // A command sent to an editor that has already exited (one that restarted when it should not have) is lost, not a crash
+  // of the check: the check's own verdict then says what went wrong.
+  child.stdin.on('error', () => undefined);
   editor.send = (line) => child.stdin.write(`${line}\n`);
   return editor;
 }
@@ -91,8 +95,34 @@ export async function inPage(editor, which, expression) {
   return report.result;
 }
 
-/** The editor's window as a PNG at `file` (check mode 'tray' only), for looking at it; null if it could not. */
-export async function capture(editor, file) {
-  const report = await ask(editor, `capture ${file}`, 'captured');
-  return report && !report.error ? report : null;
+/**
+ * Every image of a window's page decoded — its <img> elements and its CSS background images — and then two
+ * animation frames, so that its last frame drawn shows them. A window never shown may draw as rarely as once a
+ * second, and capturePage() returns the last frame drawn, not the page as it is now: captured without this, a
+ * picture loaded since that frame is missing from it. At most `ms`, for a window that draws no frames at all;
+ * says whether the frames came.
+ */
+async function drawnSince(editor, which, ms = 4000) {
+  return inPage(
+    editor,
+    which,
+    `(async () => {
+      const urls = new Set();
+      for (const el of document.querySelectorAll('*')) for (const [, url] of getComputedStyle(el).backgroundImage.matchAll(/url\\("?([^")]+)"?\\)/g)) urls.add(url);
+      const decoded = [...document.images].map((img) => img.decode().catch(() => undefined));
+      for (const url of urls) { const img = new Image(); img.src = url; decoded.push(img.decode().catch(() => undefined)); }
+      const frames = Promise.all(decoded).then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))));
+      return Promise.race([frames, new Promise((r) => setTimeout(() => r(false), ${ms}))]);
+    })()`,
+  );
+}
+
+/**
+ * The editor's window, or the settings window, as a PNG at `file` (check mode 'tray' only), for looking at it; null if
+ * it could not. Taken once what the page shows has been drawn (drawnSince); `drawn` is false when it never was.
+ */
+export async function capture(editor, file, which = 'editor') {
+  const drawn = await drawnSince(editor, which);
+  const report = await ask(editor, `${which === 'settings' ? 'capture-settings' : 'capture'} ${file}`, 'captured');
+  return report && !report.error ? { ...report, drawn } : null;
 }

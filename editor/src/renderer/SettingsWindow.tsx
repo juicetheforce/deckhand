@@ -5,11 +5,12 @@ import { BUILTIN_ICON_SIZE, DEFAULTS, DIM_TO, fontFamily, LABEL_SIZE } from '../
 import type { Appearance, SystemFonts } from '../shared/bridge.js';
 import { ColourPicker } from './ColourPicker.js';
 import type { DiscordStatus, ObsStatus, TwitchStatus, VtsStatus } from '../../../src/control/protocol.js';
-import { RESTORED_FOLDER, type ExportResult, type ImportChoice, type ImportIcon, type ImportResult, type ImportReview, type KeptConfig, type KeptConfigList } from '../shared/backup.js';
+import { RESTORED_FOLDER, type ExportResult, type ImportChoice, type ImportIcon, type ImportResult, type ImportReview, type KeptConfig, type KeptConfigList, type KeptReason } from '../shared/backup.js';
 import type { SettingsSection, SleepSettings } from '../shared/bridge.js';
 import type { SleepSettingsPatch } from '../shared/edits.js';
 import { ACCENTS, type AccentName, type AppSettings, type DeckOption } from '../shared/settings.js';
 import { NO_UPDATE_STATE, type UpdateState } from '../shared/updates.js';
+import { useInstalledOver } from './RelaunchPill.js';
 import { discordView, importedLine, obsView, twitchView, vtsView, type Dot } from './integration-status.js';
 import { Dropdown } from './Dropdown.js';
 import { VirtualDecks } from './VirtualDecksSettings.js';
@@ -194,7 +195,7 @@ export function SettingsWindow() {
               <Group heading="Sleep" data-settings-group="sleep">
                 <Row
                   title="Sleep when the screen locks"
-                  detail={noConfig ? 'Needs config.json to be open' : 'Stream Decks go dark until you unlock or press a key'}
+                  detail={noConfig ? 'Needs config.json to be open' : 'Stream Decks go dark until you unlock. On or off, their keys do nothing while locked.'}
                   htmlFor="settings-sleep-on-lock"
                 >
                   <Switch id="settings-sleep-on-lock" checked={sleepOnLock ?? true} disabled={noConfig} onChange={(on) => changeSleep({ onLock: on })} />
@@ -445,6 +446,8 @@ function AboutPage({ update }: { update: UpdateState }) {
   /** undefined while it is read; null in a checkout, with no VERSION file. */
   const [version, setVersion] = useState<string | null | undefined>(undefined);
   const [openError, setOpenError] = useState<string | null>(null);
+  // Installed already, and waiting only for Relaunch: the update check still answers for the version running.
+  const installedOver = useInstalledOver();
   useEffect(() => {
     void window.deckhand.appVersion().then(setVersion);
   }, []);
@@ -473,7 +476,7 @@ function AboutPage({ update }: { update: UpdateState }) {
         </div>
       </Group>
       <Group heading="Updates" data-about="updates">
-        {update.status === 'available' && update.latest && (
+        {!installedOver && update.status === 'available' && update.latest && (
           <>
             <Row title="Update available" detail={`Deckhand ${update.latest} — its page says how to update`}>
               <LinkButton
@@ -520,6 +523,8 @@ function IdleSelect({ id, label, value, disabled, onChange }: { id: string; labe
     />
   );
 }
+
+const KEPT_WHY: Record<KeptReason, string> = { delete: 'Before deleting a profile', import: 'Before import', remove: 'Before removing a deck' };
 
 /**
  * Backups: export, import, and the kept configurations. Export with icons is
@@ -718,7 +723,7 @@ function KeptConfigs({
                 <div className="sp-kept">
                   <div className="kept-what">
                     <span className="kept-title">
-                      {entry.reason === 'delete' ? 'Before deleting a profile' : 'Before import'} <span className="kept-when">· {when(entry.keptAt)}</span>
+                      {KEPT_WHY[entry.reason]} <span className="kept-when">· {when(entry.keptAt)}</span>
                     </span>
                     <span className="kept-sub">{describeKept(entry)}</span>
                   </div>

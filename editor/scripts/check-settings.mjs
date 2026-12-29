@@ -258,7 +258,33 @@ await sleep(100);
 await inPage(editor, 'editor', clickIn('[data-update-pill]'));
 await sleep(100);
 r.pillClickedAgain = (await inPage(editor, 'editor', pillView)).panelTitle;
+// The toolbar wrapped, and the pill first on its second line, near the window's left edge: the panel is still whole on the screen.
+const holderAt = (css) => inPage(editor, 'editor', `(document.querySelector('.update-holder').style.cssText = ${JSON.stringify(css)}, true)`);
+await holderAt('position: fixed; left: 25px; top: 90px');
 await inPage(editor, 'editor', clickIn('[data-update-pill]'));
+await sleep(100);
+r.pillAtTheLeft = await inPage(editor, 'editor', "(() => { const b = document.querySelector('[data-update-panel]').getBoundingClientRect(); return { left: b.left >= 0, right: b.right <= window.innerWidth }; })()");
+await inPage(editor, 'editor', clickIn('[data-update-pill]'));
+await holderAt('');
+await sleep(100);
+await inPage(editor, 'editor', clickIn('[data-update-pill]'));
+await sleep(100);
+// The pill's own path: the line copied from the open panel, v9.9.0 installed in a terminal, and back to the editor.
+const relaunchView = "({ relaunch: document.querySelector('[data-relaunch]')?.textContent ?? null, before: document.querySelector('.toolbar-settings')?.previousElementSibling?.contains(document.querySelector('[data-relaunch]') ?? document) ?? false, same: window.__pill === document.querySelector('[data-relaunch]'), pill: document.querySelector('[data-update-pill]') !== null, panel: document.querySelector('[data-update-panel]') !== null })";
+await inPage(editor, 'editor', "(window.__pill = document.querySelector('[data-update-pill]'), true)");
+await fs.writeFile(versionFile, 'v9.9.0\n');
+editor.send('focus-editor');
+await until(async () => (await inPage(editor, 'editor', relaunchView)).relaunch !== null, 3000);
+r.installedOver = { ...(await inPage(editor, 'editor', relaunchView)), about: (await inPage(editor, 'settings', updateView)).available };
+await nav(editor, 'general');
+await nav(editor, 'about'); // opened after the install: the page asks, where before it was told
+await sleep(300);
+r.installedOver.aboutOpenedAfter = (await inPage(editor, 'settings', updateView)).available;
+await fs.writeFile(versionFile, 'v9.8.7-check\n'); // and rolled back
+editor.send('focus-editor');
+await until(async () => (await inPage(editor, 'editor', relaunchView)).relaunch === null, 3000);
+r.rolledBack = { ...(await inPage(editor, 'editor', relaunchView)), about: (await inPage(editor, 'settings', updateView)).available };
+if (!r.rolledBack.panel) await inPage(editor, 'editor', clickIn('[data-update-pill]'));
 await sleep(100);
 await inPage(editor, 'editor', clickIn('[data-update-later]'));
 r.notNowStored = await until(async () => (await prefs()).dismissedUpdate === 'v9.9.0');
@@ -272,10 +298,15 @@ await inPage(editor, 'settings', clickIn('#settings-check-updates'));
 r.updateOffStored = await until(async () => (await prefs()).checkForUpdates === false);
 await nav(editor, 'about');
 r.updateOff = { view: await inPage(editor, 'settings', updateView), pill: (await inPage(editor, 'editor', pillView)).pill, requests: githubRequests.length };
+// v9.9.0 installed while the editor stays open: it still runs v9.8.7-check, so About and the update check say so —
+// both answer with the version the editor started from, never what is on disk since.
+await fs.writeFile(versionFile, 'v9.9.0\n');
 await nav(editor, 'general');
 await inPage(editor, 'settings', clickIn('#settings-check-updates'));
 await nav(editor, 'about');
 r.updateOnAgain = { shown: await until(async () => (await inPage(editor, 'settings', updateView)).available), requests: githubRequests.length };
+r.aboutAfterInstall = await inPage(editor, 'settings', "window.deckhand.appVersion()");
+await fs.writeFile(versionFile, 'v9.8.7-check\n');
 await nav(editor, 'general');
 
 // The editor window cannot change settings, even through the bridge.
@@ -414,6 +445,8 @@ r.colourEscCloses = await inPage(editor, 'settings', "(() => { window.dispatchEv
 
 // Sleep when the screen locks: on by default, in config.json because the daemon sleeps the decks.
 r.sleepShown = await inPage(editor, 'settings', "[document.querySelector('#settings-sleep-on-lock').checked, document.querySelector('#settings-sleep-on-lock').disabled]");
+// The line under it, and that it fits on one: a locked session's decks do nothing whatever the switch says (src/sleep.ts).
+r.sleepLine = await inPage(editor, 'settings', "(() => { const line = document.querySelector('[data-settings-group=sleep] .sp-row-detail'); const text = document.createRange(); text.selectNodeContents(line); return { says: line.textContent, lines: text.getClientRects().length }; })()");
 await inPage(editor, 'settings', clickIn('#settings-sleep-on-lock'));
 r.sleepOffSaved = await until(async () => (await configJson()).defaults?.sleep?.onLock === false);
 
@@ -441,6 +474,10 @@ process.env.FAKE_IDLE_UNAVAILABLE = '1';
 await inPage(editor, 'settings', "window.location.reload(), true").catch(() => undefined);
 await sleep(1200);
 await nav(editor, 'general');
+// The page asks the daemon, which starts a helper to find out (a stand-in in Node here), and greys the controls out
+// until the answer comes: read before it, they were greyed out for that reason and the note was not there yet
+// (seen twice in five runs on a busy machine). So the note is waited for, and the controls read after it.
+await until(async () => (await inPage(editor, 'settings', "document.querySelector('[data-settings=idle-unavailable]') !== null").catch(() => false)) === true, 10_000);
 r.idleUnavailable = await inPage(editor, 'settings', idleView);
 delete process.env.FAKE_IDLE_UNAVAILABLE;
 await inPage(editor, 'settings', "window.location.reload(), true").catch(() => undefined);
@@ -607,7 +644,7 @@ check('the panel: the version, what you have, three lines of What\'s new in plai
   assert.deepEqual(r.pillOpen.lines, ['First line', 'Second line', 'Third line']);
   assert.equal(r.pillOpen.command, `$${UPDATE_LINE}`);
   assert.equal(r.pillOpen.copy, 'Copy');
-  assert.equal(r.pillOpen.hint, 'Deckhand restarts itself when it’s done.');
+  assert.equal(r.pillOpen.hint, 'When it’s done, relaunch here.');
   assert.equal(r.pillOpen.onTop, true, 'the panel is whole, inside the window, and on top');
 });
 check('Copy: copies the line, says Copied, and is back after 2 s; nothing runs', () => {
@@ -622,6 +659,13 @@ check('Esc, a click outside and the pill again each close it, and the pill stays
   assert.equal(r.pillClickedOutside, null);
   assert.equal(r.pillClickedAgain, null);
 });
+check('the update installed while its panel is open: Relaunch, a button of its own, in the pill\'s place, the panel closed, About\'s row gone', () => {
+  assert.deepEqual(r.installedOver, { relaunch: 'Relaunch', before: true, same: false, pill: false, panel: false, about: false, aboutOpenedAfter: false });
+});
+check('and rolled back: the pill again, its panel closed, About\'s row back', () => {
+  assert.deepEqual({ relaunch: r.rolledBack.relaunch, pill: r.rolledBack.pill, panel: r.rolledBack.panel, about: r.rolledBack.about }, { relaunch: null, pill: true, panel: false, about: true });
+});
+check('the panel is whole on the screen where the toolbar wraps and the pill comes first on its second line', () => assert.deepEqual(r.pillAtTheLeft, { left: true, right: true }));
 check('Not now: no pill, stored for that version, and About still says', () => {
   assert.equal(r.notNowStored, true);
   assert.deepEqual(r.afterNotNow, { pill: null, about: true });
@@ -637,8 +681,9 @@ check('switched off: nothing shown, nothing asked, kept in the preferences', () 
   assert.equal(r.updateOff.requests, 1);
 });
 check('switched on again: asked once more, at once, and shown', () => {
-  assert.equal(r.updateOnAgain.shown, true);
+  assert.equal(r.updateOnAgain.shown, true, 'asked again after an install of v9.9.0 while open, the update check took the version on disk, not the one running');
   assert.equal(r.updateOnAgain.requests, 2);
+  assert.equal(r.aboutAfterInstall, 'v9.8.7-check', 'About read the version on disk, not the one running');
 });
 check('Notifications starts ticked; unticking writes "notifications": false to config.json, not the preferences', () => {
   assert.deepEqual(r.notificationsShown, [true, false]);
@@ -741,6 +786,7 @@ check('Tab out of an open list closes it, on its trigger, and leaves the browser
 });
 check('Sleep when the screen locks: on by default, off saved in config.json, and Reset to defaults turns it on', () => {
   assert.deepEqual(r.sleepShown, [true, false]);
+  assert.deepEqual(r.sleepLine, { says: 'Stream Decks go dark until you unlock. On or off, their keys do nothing while locked.', lines: 1 });
   assert.equal(r.sleepOffSaved, true);
   assert.equal(r.sleepBackOn, true);
 });

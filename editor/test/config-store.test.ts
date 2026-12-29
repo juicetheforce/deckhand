@@ -1419,6 +1419,193 @@ await check('an invalid file on disk blocks editing and is never overwritten; fi
   store.close();
 });
 
+console.log('an edit made while a save is being written');
+
+/**
+ * Run `edit` once, inside the next write of `file`: after the store has serialised what it writes and before the
+ * rename lands — where a person's next edit arrives while a save is under way (about 44 ms on an idle NVMe, measured).
+ */
+function duringNextWrite(file: string, edit: () => void): { ran: () => boolean; restore: () => void } {
+  const realRename = fs.rename;
+  let ran = false;
+  fs.rename = (async (...args: Parameters<typeof realRename>) => {
+    if (!ran && String(args[1]) === file) {
+      ran = true;
+      edit();
+    }
+    return realRename(...args);
+  }) as typeof realRename;
+  return { ran: () => ran, restore: () => (fs.rename = realRename) };
+}
+const labelsOnDisk = async (file: string) => xlMain(JSON.parse(await fs.readFile(file, 'utf8')) as Config);
+
+await check('an edit made while the autosave is being written is written too, never marked saved without it', async () => {
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 30);
+  await store.flush();
+  const hook = duringNextWrite(file, () => store.apply({ kind: 'setLabel', at: at(4), label: 'B, mid-write' }));
+  try {
+    store.apply({ kind: 'setLabel', at: at(3), label: 'A' });
+    for (let i = 0; i < 100 && !hook.ran(); i++) await sleep(10);
+    assert.ok(hook.ran(), 'the autosave never wrote');
+    await sleep(300); // long past B's own autosave
+    const disk = await labelsOnDisk(file);
+    assert.equal(disk['3']?.label, 'A');
+    assert.equal(disk['4']?.label, 'B, mid-write', 'the edit made during the write was never written');
+    assert.equal(store.state().dirty, false);
+  } finally {
+    hook.restore();
+    store.close();
+  }
+});
+
+await check('an edit made while flush() is writing is on disk when it resolves, so closing the store after it loses nothing', async () => {
+  // What quitting (before-quit) and closing to the tray (release) do: flush, then close, which cancels any save to come.
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  const hook = duringNextWrite(file, () => store.apply({ kind: 'setLabel', at: at(4), label: 'B, mid-flush' }));
+  try {
+    store.apply({ kind: 'setLabel', at: at(3), label: 'A' });
+    assert.equal(await store.flush(), true);
+    assert.ok(hook.ran(), 'the flush never wrote');
+    store.close();
+    const disk = await labelsOnDisk(file);
+    assert.equal(disk['3']?.label, 'A');
+    assert.equal(disk['4']?.label, 'B, mid-flush', 'closing after the flush lost the edit made during its write');
+  } finally {
+    hook.restore();
+    store.close();
+  }
+});
+
+await check('an edit made while Keep my edits is writing is written too', async () => {
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  store.apply({ kind: 'setLabel', at: at(3), label: 'mine' });
+  await fs.writeFile(file, outside);
+  await sleep(300);
+  assert.notEqual(store.state().conflict, null, 'no conflict to resolve');
+  const hook = duringNextWrite(file, () => store.apply({ kind: 'setLabel', at: at(4), label: 'B, mid-resolve' }));
+  try {
+    await store.resolveConflict('mine');
+    assert.ok(hook.ran(), 'Keep my edits never wrote');
+    store.close();
+    const disk = await labelsOnDisk(file);
+    assert.equal(disk['3']?.label, 'mine');
+    assert.equal(disk['4']?.label, 'B, mid-resolve', 'the edit made during the write was never written');
+  } finally {
+    hook.restore();
+    store.close();
+  }
+});
+
+await check("an edit made while an import is being written is written too, and the import still succeeds", async () => {
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  const imported = JSON.parse(EXAMPLE) as Config;
+  xlMain(imported)['3'] = { label: 'imported' };
+  const hook = duringNextWrite(file, () => store.apply({ kind: 'setLabel', at: at(4), label: 'B, mid-import' }));
+  try {
+    await store.replace(imported, async () => {});
+    assert.ok(hook.ran(), 'the import never wrote');
+    store.close();
+    const disk = await labelsOnDisk(file);
+    assert.equal(disk['3']?.label, 'imported');
+    assert.equal(disk['4']?.label, 'B, mid-import', "the edit made during the import's write was never written");
+  } finally {
+    hook.restore();
+    store.close();
+  }
+});
+
+await check('an import whose follow-up write fails still reports the import written, and keeps the edit unsaved', async () => {
+  // A write that succeeded, then failed to write an edit made meanwhile, has still written: the import is on disk, so
+  // replace() must not report it failed (the import's confirmation would say it failed), and a flush in the same case
+  // resolves true, so showing a page still waits for the daemon's reload. The edit stays unsaved, the failure said.
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  const imported = JSON.parse(EXAMPLE) as Config;
+  xlMain(imported)['3'] = { label: 'imported' };
+  const realRename = fs.rename;
+  let renames = 0;
+  fs.rename = (async (...args: Parameters<typeof realRename>) => {
+    if (String(args[1]) === file && ++renames === 1) store.apply({ kind: 'setLabel', at: at(4), label: 'B, mid-import' });
+    else if (String(args[1]) === file) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    return realRename(...args);
+  }) as typeof realRename;
+  try {
+    await store.replace(imported, async () => {});
+    const disk = await labelsOnDisk(file);
+    assert.equal(disk['3']?.label, 'imported');
+    assert.equal(disk['4']?.label, undefined, 'the follow-up write was not refused, so this proves nothing');
+    assert.equal(store.state().dirty, true, 'the edit made during the import is not shown as unsaved');
+    assert.match(store.state().saveError ?? '', /could not save config\.json/);
+  } finally {
+    fs.rename = realRename;
+    store.close();
+  }
+});
+
+await check('an edit made during the follow-up write is written too, and so on, before flush() resolves', async () => {
+  // Not one retry: each write that saw an edit arrive writes again, until one sees none.
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  const realRename = fs.rename;
+  let renames = 0;
+  fs.rename = (async (...args: Parameters<typeof realRename>) => {
+    if (String(args[1]) === file) {
+      renames++;
+      if (renames === 1) store.apply({ kind: 'setLabel', at: at(4), label: 'B, during the first write' });
+      if (renames === 2) store.apply({ kind: 'setLabel', at: at(5), label: 'C, during the second' });
+    }
+    return realRename(...args);
+  }) as typeof realRename;
+  try {
+    store.apply({ kind: 'setLabel', at: at(3), label: 'A' });
+    assert.equal(await store.flush(), true);
+    store.close();
+    const disk = await labelsOnDisk(file);
+    assert.deepEqual([disk['3']?.label, disk['4']?.label, disk['5']?.label], ['A', 'B, during the first write', 'C, during the second']);
+    assert.equal(renames, 3, `${renames} writes, not one for A and one each for the edits made during the writes before`);
+  } finally {
+    fs.rename = realRename;
+    store.close();
+  }
+});
+
+await check('an outside write landing between two writes of one flush is a conflict, and is not overwritten', async () => {
+  // The write after an edit made mid-write checks the file as the first did: another program's text is never written over.
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  const realRename = fs.rename;
+  let first = true;
+  fs.rename = (async (...args: Parameters<typeof realRename>) => {
+    const result = await realRename(...args);
+    if (first && String(args[1]) === file) {
+      first = false;
+      store.apply({ kind: 'setLabel', at: at(4), label: 'B, during the first write' });
+      await fs.writeFile(file, outside); // another program, before the second write looks
+    }
+    return result;
+  }) as typeof realRename;
+  try {
+    store.apply({ kind: 'setLabel', at: at(3), label: 'A' });
+    assert.equal(await store.flush(), true, 'the first write is still reported');
+    assert.notEqual(store.state().conflict, null, 'the outside write was not seen as a conflict');
+    assert.equal(store.state().dirty, true, 'the edit made during the first write is not shown as unsaved');
+    assert.equal(await fs.readFile(file, 'utf8'), outside, 'the outside write was written over');
+  } finally {
+    fs.rename = realRename;
+    store.close();
+  }
+});
+
 console.log('files the editor must not rewrite blindly');
 
 await check('a file in another format is not saved until the reformat is acknowledged', async () => {

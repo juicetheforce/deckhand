@@ -12,6 +12,11 @@ import * as dbus from 'dbus-next';
  * **Fails closed**: until logind has answered, and whenever it cannot be read,
  * the state is `unknown`, and a virtual deck takes no touches.
  *
+ * **A Stream Deck goes by the last thing logind said** (lastLockState), since
+ * its keys do nothing in a lock either (src/sleep.ts): locked and then not to be
+ * read, it stays locked until logind says otherwise; never read at all, it
+ * works, or on a machine without logind it never would.
+ *
  * The session is the user's graphical one — logind's User `Display` — since
  * the daemon runs in the user manager, in no session of its own. Followed by
  * PropertiesChanged signals on the session and the user: events, no timer.
@@ -19,13 +24,19 @@ import * as dbus from 'dbus-next';
  * logind announces both (measured, Meta+L on Plasma 6.7).
  *
  * Connected only while a deck is attached (acquire/release: src/index.ts for
- * deck sleep, a virtual deck's driver for its touches); a lost bus is tried again on the daemon's 60-second scan (retry), like the session bus.
+ * deck sleep, a virtual deck's driver for its touches), or an action one started
+ * still runs (followedDuring); a lost bus is tried again on the daemon's 60-second scan (retry), like the session bus.
  */
 
 export type LockState = 'open' | 'locked' | 'inactive' | 'unknown';
 
 const LOGIN1 = 'org.freedesktop.login1';
 const PROPERTIES = 'org.freedesktop.DBus.Properties';
+
+/** How long a Stream Deck waits for logind's first answer. One-shot. */
+const ANSWER_MS = 2000;
+/** What a state that cannot be read means for each kind of deck, for the journal. */
+const UNREADABLE = 'virtual decks take no touches, and Stream Decks stay locked if they were, until it can be read';
 
 let users = 0;
 let bus: dbus.MessageBus | null = null;
@@ -36,8 +47,20 @@ let generation = 0;
 /** Bumped by every read of logind, so only the newest read's answers and signals count. */
 let reads = 0;
 let reading = false;
+/** What logind last said, kept while it cannot be read; null until it has said anything. */
+let said: Exclude<LockState, 'unknown'> | null = null;
+/** Asked for the first time, with neither an answer nor a failure yet: whoever waits is told of either. */
+let asking = false;
+const waiting = new Set<() => void>();
+
+function settled(): void {
+  asking = false;
+  for (const done of [...waiting]) done();
+}
 
 function set(state: LockState): void {
+  if (state !== 'unknown') said = state;
+  settled();
   if (state === current) return;
   current = state;
   for (const listener of listeners) listener(state);
@@ -46,6 +69,36 @@ function set(state: LockState): void {
 /** `open` is the only state in which a virtual deck takes touches. */
 export function lockState(): LockState {
   return current;
+}
+
+/** What logind last said, for a Stream Deck: `unknown` only while it has never said anything. */
+export function lastLockState(): LockState {
+  return said ?? 'unknown';
+}
+
+/**
+ * Once logind has answered, or could not be read: before a Stream Deck is
+ * started, so one plugged in during a lock runs no key, and is dark from the
+ * first unless the setting keeps decks lit (src/sleep.ts).
+ * At once when nothing is being asked. The first answer takes 15 to 105 ms
+ * (measured); after two seconds the question is over for every deck, for a
+ * logind that never answers must not keep them from working. One that answers
+ * later still counts.
+ */
+export function answered(): Promise<void> {
+  if (!asking) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(deadline);
+      waiting.delete(done);
+      resolve();
+    };
+    const deadline = setTimeout(() => {
+      console.error('[lock] logind has not answered; Stream Decks start without knowing whether the session is locked');
+      settled();
+    }, ANSWER_MS);
+    waiting.add(done);
+  });
 }
 
 export function onLockChange(listener: (state: LockState) => void): () => void {
@@ -76,13 +129,13 @@ function drop(why: string): void {
       // already gone
     }
   }
-  if (why) console.error(`[lock] ${why}; virtual decks take no touches until it can be read`);
+  if (why) console.error(`[lock] ${why}; ${UNREADABLE}`);
   set('unknown');
 }
 
 /** logind cannot be read now: unknown, and kept connected to hear it come back. */
 function unreadable(why: string): void {
-  console.error(`[lock] ${why}; virtual decks take no touches until it can be read`);
+  console.error(`[lock] ${why}; ${UNREADABLE}`);
   set('unknown');
 }
 
@@ -94,6 +147,7 @@ function unreadable(why: string): void {
  */
 function connect(): void {
   if (bus || users === 0) return;
+  asking = true;
   const mine = ++generation;
   let conn: dbus.MessageBus;
   try {
@@ -105,6 +159,11 @@ function connect(): void {
   bus = conn;
   conn.on('error', (err: Error) => {
     if (bus === conn) drop(`the system bus went away (${err.message})`);
+  });
+  // A clean close is only an 'end' on the connection underneath (getBus() in mpris.ts).
+  // Missed, the state would stay as it was for good: a locked deck never waking again.
+  (conn as unknown as { _connection?: NodeJS.EventEmitter })._connection?.on('end', () => {
+    if (bus === conn) drop('the system bus closed the connection');
   });
   void (async () => {
     try {
@@ -146,7 +205,7 @@ async function readLogind(conn: dbus.MessageBus, mine: number): Promise<void> {
       if (!newest()) return;
       const locked = all.LockedHint?.value;
       const active = all.Active?.value;
-      if (typeof locked !== 'boolean' || typeof active !== 'boolean') set('unknown');
+      if (typeof locked !== 'boolean' || typeof active !== 'boolean') unreadable('logind does not say whether the session is locked');
       else set(locked ? 'locked' : active ? 'open' : 'inactive');
     };
     const readSession = async () => {
@@ -185,16 +244,37 @@ async function readLogind(conn: dbus.MessageBus, mine: number): Promise<void> {
   }
 }
 
-/** A virtual deck wants the lock state: connected from the first. */
+/** A deck wants the lock state, of either kind: connected from the first. */
 export function acquire(): void {
   users++;
   connect();
 }
 
-/** A virtual deck has gone: disconnected after the last. */
+/** It has gone: disconnected after the last. */
 export function release(): void {
   users = Math.max(0, users - 1);
-  if (users === 0) drop('');
+  if (users > 0) return;
+  // Nobody follows it from here on, so what it last said may no longer hold.
+  // drop() tells of a change of state; one unknown already changes only this.
+  const lastWordGoes = current === 'unknown' && said !== null;
+  said = null;
+  drop('');
+  if (lastWordGoes) for (const listener of listeners) listener(current);
+}
+
+/**
+ * While a deck's action runs the lock is followed, though its deck, the last
+ * one, may be unplugged or turned off meanwhile: a lock ends what the action
+ * still types (src/input.ts mayPress). It is only kept from being given up:
+ * nothing is connected for this.
+ */
+export async function followedDuring<T>(action: Promise<T>): Promise<T> {
+  users++;
+  try {
+    return await action;
+  } finally {
+    release();
+  }
 }
 
 /** The 60-second scan: try again if the bus or logind could not be read. Does nothing while the state is known. */

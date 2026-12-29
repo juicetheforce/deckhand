@@ -116,8 +116,8 @@ await check('only a kept configuration can be named: no path, no traversal, not 
     assert.throws(() => keptConfigPath(dir, bad), /is not a kept configuration/, `accepted ${JSON.stringify(bad)}`);
   }
   assert.equal(
-    keptConfigPath(dir, 'before-import-2026-09-19T22-05-27.962Z.json'),
-    path.join(dir, 'before-import-2026-09-19T22-05-27.962Z.json'),
+    keptConfigPath(dir, 'before-remove-2026-09-19T22-05-27.962Z.json'),
+    path.join(dir, 'before-remove-2026-09-19T22-05-27.962Z.json'),
   );
   await assert.rejects(deleteKeptConfig(dir, '../../config.json'), /is not a kept configuration/);
 });

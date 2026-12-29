@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import type { Placement } from './DeckCanvas.js';
 import { Dropdown } from './Dropdown.js';
-import { BackgroundIcon, LockIcon } from './icons.js';
+import { BackgroundIcon, ChangeLayoutIcon, EditLayoutIcon, FrameIcon, LockIcon } from './icons.js';
 import type { Choice } from './model.js';
 
 interface Props {
@@ -37,12 +37,26 @@ interface Props {
    * open, dimmed in Edit layout. Absent on a Stream Deck.
    */
   background?: { open: boolean; dimmed: boolean; onToggle: (anchor: DOMRect) => void };
+  /**
+   * A placed deck's Frame icon (31b), beside the background's: it opens the
+   * Frame panel under it, lit while that is open, dimmed in Edit layout. Absent
+   * on any other deck.
+   */
+  frame?: { open: boolean; dimmed: boolean; onToggle: (anchor: DOMRect) => void };
+  /**
+   * How wide a placed deck is drawn, in pixels at 100%. Narrower than its whole
+   * header needs, the header is the compact one (31e): the size and screen go,
+   * Change layout… and Edit layout are icons, and Page shows only the page's name.
+   * Absent on any other deck, whose header is always whole.
+   */
+  deckWidth?: number;
   /** In Edit layout: the Page ▾ and Change layout… are dimmed (the person edits the page they entered on). */
   pageLocked?: boolean;
   /**
    * The width the header needs, in pixels at 100%, reported as it changes:
    * a virtual deck's frame is never narrower than its header (Ryan,
-   * 2026-11-18), so the canvas widens it to this.
+   * 2026-11-18), so the canvas widens it to this. The compact header's, while
+   * that is what is shown.
    */
   onHeaderNeed?: (px: number) => void;
   /** The grid, or the card saying why there is none. */
@@ -75,9 +89,11 @@ const OWN_CLICK = 'button, input, select, textarea, label, a, [data-dropdown], [
 /** A deck name gets this much of its own width at most when the frame is widened for the header; longer ones end in an ellipsis. */
 const NAME_ROOM_PX = 160;
 
-export function DeckPanel({ serial, name, size, focused, pages, page, disabled, onFocus, onPage, onChangeLayout, editLayout, background, pageLocked = false, onHeaderNeed, children, placement }: Props) {
+export function DeckPanel({ serial, name, size, focused, pages, page, disabled, onFocus, onPage, onChangeLayout, editLayout, background, frame, deckWidth, pageLocked = false, onHeaderNeed, children, placement }: Props) {
   const { arrange } = placement;
   const header = useRef<HTMLElement>(null);
+  const placed = deckWidth !== undefined;
+  const [compact, setCompact] = useState(false);
   /** Where the last press on the frame began, to tell a click from a drag. */
   const pressedAt = useRef<{ x: number; y: number } | null>(null);
   const clickFrame = (e: ReactMouseEvent<HTMLElement>) => {
@@ -91,11 +107,26 @@ export function DeckPanel({ serial, name, size, focused, pages, page, disabled, 
   useLayoutEffect(() => {
     const el = header.current;
     if (!el || !onHeaderNeed) return;
-    const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+    const gapOf = (e: Element) => parseFloat(getComputedStyle(e).columnGap) || 0;
+    const gap = gapOf(el);
     const items = [...el.children].filter((c) => !c.classList.contains('toolbar-spacer')) as HTMLElement[];
-    let need = 0;
-    for (const item of items) need += item.classList.contains('deck-panel-name') ? Math.min(item.scrollWidth, NAME_ROOM_PX) : item.offsetWidth;
-    need += gap * Math.max(0, items.length - 1);
+    // What the compact header leaves out is still there, unseen, to be measured.
+    const out = compact ? items.filter((c) => c.classList.contains('deck-panel-wide')) : [];
+    const within = compact ? ([...el.querySelectorAll('.deck-panel-wide')] as HTMLElement[]).filter((c) => !out.includes(c)) : [];
+    const widthOf = (item: HTMLElement) => (item.classList.contains('deck-panel-name') ? Math.min(item.scrollWidth, NAME_ROOM_PX) : item.offsetWidth);
+    const seen = items.filter((item) => !out.includes(item));
+    // The spacer between them has a gap either side.
+    let need = gap * seen.length;
+    for (const item of seen) need += widthOf(item);
+    if (placed) {
+      let whole = need;
+      for (const item of out) whole += item.offsetWidth + gap;
+      for (const word of within) whole += word.offsetWidth + gapOf(word.parentElement!);
+      // Editing comes and goes with the focus: it widens the frame, and never changes the header.
+      const marker = el.querySelector('.deck-panel-editing') as HTMLElement | null;
+      if (marker && !compact) whole -= marker.offsetWidth + gap;
+      setCompact(whole > deckWidth);
+    }
     // The frame's padding and border either side (canvas.ts PAD_X_PX).
     const frame = el.closest('.deck-panel') as HTMLElement | null;
     const pad = frame ? frame.offsetWidth - frame.clientWidth + parseFloat(getComputedStyle(frame).paddingLeft) + parseFloat(getComputedStyle(frame).paddingRight) : 28;
@@ -107,6 +138,8 @@ export function DeckPanel({ serial, name, size, focused, pages, page, disabled, 
     placement.dragging && 'deck-panel-dragging',
     placement.refused && 'deck-panel-refused',
     (placement.locked || !arrange) && 'deck-panel-locked',
+    placed && 'deck-panel-placed',
+    placed && compact && 'deck-panel-compact',
   ]
     .filter(Boolean)
     .join(' ');
@@ -129,8 +162,8 @@ export function DeckPanel({ serial, name, size, focused, pages, page, disabled, 
         <button className="deck-panel-name" onClick={onFocus} disabled={focused} title={focused ? name : `Edit ${name}`}>
           {name}
         </button>
-        {size && <span className="deck-panel-size muted">{size}</span>}
-        {focused && arrange && (
+        {size && <span className={placed ? 'deck-panel-size deck-panel-wide muted' : 'deck-panel-size muted'} aria-hidden={compact || undefined}>{size}</span>}
+        {focused && arrange && !(placed && compact) && (
           <span className="deck-panel-editing" data-multideck="">
             Editing
           </span>
@@ -150,15 +183,29 @@ export function DeckPanel({ serial, name, size, focused, pages, page, disabled, 
             <BackgroundIcon size={16} />
           </button>
         )}
-        {editLayout && <EditLayoutButton disabled={disabled} {...editLayout} />}
+        {frame && (
+          <button
+            className="deck-panel-background"
+            aria-label={`Frame of ${name}`}
+            aria-pressed={frame.open}
+            aria-expanded={frame.open}
+            title="Frame"
+            disabled={disabled || frame.dimmed}
+            onClick={(e) => frame.onToggle(e.currentTarget.getBoundingClientRect())}
+            data-frame-icon={frame.open ? 'open' : 'closed'}
+          >
+            <FrameIcon size={16} />
+          </button>
+        )}
+        {editLayout && <EditLayoutButton disabled={disabled} icon={placed} {...editLayout} />}
         {onChangeLayout && (
-          <button className="deck-panel-change-layout" disabled={disabled || pageLocked} onClick={onChangeLayout} title={`Change the layout of this page on ${name}`}>
-            Change layout…
+          <button className="deck-panel-change-layout" disabled={disabled || pageLocked} onClick={onChangeLayout} title={`Change the layout of this page on ${name}`} aria-label={placed ? 'Change layout…' : undefined}>
+            {placed ? <Words icon={<ChangeLayoutIcon />} words="Change layout…" /> : 'Change layout…'}
           </button>
         )}
         {pages.length > 0 && (
           <label className="deck-panel-page">
-            <span className="muted">Page</span>
+            <span className={placed ? 'muted deck-panel-wide' : 'muted'}>Page</span>
             <Dropdown aria-label={`Page on ${name}`} value={page} options={pages.map((p) => ({ value: p.id, label: p.label }))} disabled={disabled || pageLocked} onChange={onPage} />
           </label>
         )}
@@ -180,6 +227,16 @@ export function DeckPanel({ serial, name, size, focused, pages, page, disabled, 
   );
 }
 
+/** A button's icon and its words, which the compact header leaves out. */
+function Words({ icon, words }: { icon: ReactNode; words: string }) {
+  return (
+    <span className="deck-panel-words">
+      {icon}
+      <span className="deck-panel-wide">{words}</span>
+    </span>
+  );
+}
+
 /**
  * Edit layout, on a virtual deck's header (19b), on a custom page only — a
  * grid page has no Edit layout (Ryan, 2026-11-20: a page is a grid or custom
@@ -187,7 +244,7 @@ export function DeckPanel({ serial, name, size, focused, pages, page, disabled, 
  * then Discard changes and Done sit beside it, Done as the primary button, so
  * the way out is on the deck being edited (Ryan, 2026-11-20).
  */
-function EditLayoutButton({ disabled, open, changed, onOpen, onDiscard, onDone }: { disabled: boolean } & NonNullable<Props['editLayout']>) {
+function EditLayoutButton({ disabled, icon, open, changed, onOpen, onDiscard, onDone }: { disabled: boolean; icon: boolean } & NonNullable<Props['editLayout']>) {
   return (
     <>
       <button
@@ -197,8 +254,9 @@ function EditLayoutButton({ disabled, open, changed, onOpen, onDiscard, onDone }
         onClick={open ? onDone : onOpen}
         title={open ? 'Done' : 'Move, resize and add controls'}
         data-edit-layout={open ? 'open' : 'closed'}
+        aria-label={icon ? 'Edit layout' : undefined}
       >
-        Edit layout
+        {icon ? <Words icon={<EditLayoutIcon />} words="Edit layout" /> : 'Edit layout'}
       </button>
       {open && (
         <>

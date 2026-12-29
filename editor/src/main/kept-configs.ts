@@ -1,7 +1,7 @@
 /**
  * The configurations Deckhand keeps before it replaces one: an import's
- * `before-import-<time>.json` and a profile delete's `before-delete-<time>.json`,
- * in `$XDG_STATE_HOME/deckhand/backups/`.
+ * `before-import-<time>.json`, a profile delete's `before-delete-<time>.json` and
+ * a placed deck's removal's `before-remove-<time>.json`, in `$XDG_STATE_HOME/deckhand/backups/`.
  *
  * They are exempt from the rolling rotation (src/backups.ts deletes only
  * `config-<time>.json`), which is what makes them reliable and also means they
@@ -28,7 +28,7 @@ import type { Config } from '../../../src/types.js';
 import { MAX_KEPT_CONFIGS, type KeptConfig, type KeptReason } from '../shared/backup.js';
 
 /** before-delete-2026-09-19T22-05-27.962Z.json — the time with ":" replaced, as the rolling backups write it. */
-const KEPT_NAME = /^before-(delete|import)-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z)\.json$/;
+const KEPT_NAME = /^before-(delete|import|remove)-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z)\.json$/;
 
 export function keptFileName(reason: KeptReason, when: Date): string {
   return `before-${reason}-${when.toISOString().replace(/:/g, '-')}.json`;

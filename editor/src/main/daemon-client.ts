@@ -1,5 +1,5 @@
 import net from 'node:net';
-import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, PlaceReply, ReloadResult, ScreensReply, StateSnapshot, StatusResult, SwitchResult, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
+import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, PlaceNewReply, PlaceReply, ReloadResult, ScreensReply, StateSnapshot, StatusResult, SwitchResult, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
 import type { ActionDef, ButtonDef } from '../../../src/types.js';
 import type { DaemonView, ObsForm } from '../shared/bridge.js';
 
@@ -515,6 +515,39 @@ export function pairScreen(socketPath: string, output: string, signal: AbortSign
 /** Reposition… (`virtual.place`): resolves with where each deck moved was put, once Done is clicked on a screen. */
 export function placeDecks(socketPath: string, signal: AbortSignal): Promise<PlaceReply> {
   return byHand<PlaceReply>(socketPath, 'virtual.place', {}, signal, 'Placing');
+}
+
+/** What a new deck is to be, to put it somewhere (`virtual.placeNew`): drawn out on the screen `output` is, or a grid put there. */
+export interface NewDeckAsk {
+  output: string;
+  name: string;
+  grid?: { columns: number; rows: number; key: number };
+  texture?: string;
+  showName?: boolean;
+}
+
+/** Add a virtual deck… (`virtual.placeNew`): resolves with where the new deck was put, once Place is clicked on a screen. */
+export function placeNewDeck(socketPath: string, ask: NewDeckAsk, signal: AbortSignal): Promise<PlaceNewReply> {
+  return byHand<PlaceNewReply>(socketPath, 'virtual.placeNew', { ...ask }, signal, 'Placing');
+}
+
+/** Every virtual deck that is on turned off (`virtual.power`), for the tray: on a connection of its own, as the editor may have no window and hold none. */
+export function turnOffVirtualDecks(socketPath: string): Promise<{ decks: string[] }> {
+  return byHand(socketPath, 'virtual.power', { on: false }, AbortSignal.timeout(5000), 'Turning off the virtual decks');
+}
+
+/**
+ * On GNOME, a pairing's touchscreen mapping (`virtual.mapTouch`), once the
+ * pairing is saved: its touches go to its deck's screen while the deck is off.
+ * The daemon writes nothing away from GNOME.
+ */
+export function mapTouchscreen(socketPath: string, deck: string, output: string, touch: { vendor: string; product: string }, savedAt: number): Promise<{ mapped: boolean; says: string }> {
+  return byHand(socketPath, 'virtual.mapTouch', { deck, output, touch: { vendor: touch.vendor, product: touch.product }, savedAt }, AbortSignal.timeout(15_000), 'Mapping the touchscreen');
+}
+
+/** A pairing removed: on GNOME, its touchscreen's mapping put back as it was (`virtual.unmapTouch`). */
+export function unmapTouchscreen(socketPath: string, deck: string): Promise<Record<string, never>> {
+  return byHand(socketPath, 'virtual.unmapTouch', { deck }, AbortSignal.timeout(15_000), 'Putting back the touchscreen mapping');
 }
 
 /**

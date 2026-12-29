@@ -1,3 +1,4 @@
+import type { NameLook } from '../name-strip.js';
 import type { PlaceDef } from '../types.js';
 import type { DeckGeometry } from '../geometry.js';
 import type { IconState } from '../default-icons.js';
@@ -91,6 +92,8 @@ export interface DeckStatus {
    * the editor needs it to draw one the size it looks on the deck.
    */
   scale?: number;
+  /** A placed deck whose name is shown on it: light letters or dark, as it has chosen from the background of the page it shows. */
+  nameLook?: NameLook;
   /** A virtual deck turned off (the virtual.power action, or `virtual.power`): not connected, on purpose. Absent when on. */
   off?: true;
   /** A placed deck that is not shown because a virtual deck that is on fills its screen: not connected until that one is off. */
@@ -109,7 +112,8 @@ export interface LiveFace {
 }
 
 /**
- * A virtual deck's touch: `ready`; `not-paired` (it needs pairing on this
+ * A virtual deck's touch: `ready` (while its own screen is on: that is asked
+ * as each touch begins, and not said here); `not-paired` (it needs pairing on this
  * computer: no touchscreen in its config, or the one its config names is not
  * here while another of that model is — its USB cable moved to another port,
  * or the config came from another computer); `missing` (its touchscreen is
@@ -151,6 +155,21 @@ export interface PlaceReply {
     onTop?: true;
   }>;
 }
+
+/**
+ * `virtual.placeNew`: where a deck still to be made was put, as its config is to
+ * have it (`decks[deck].virtual`), and its page's area in millimetres, which the
+ * sizes of a page's grid are worked out from.
+ */
+export interface PlaceNewReply {
+  output: string;
+  place: PlaceDef;
+  widthMm: number;
+  heightMm: number;
+}
+
+/** The limits of a new deck's grid, for `virtual.placeNew` and the editor's dialog: its keys' side in the screen's own units. */
+export const NEW_GRID = { columns: { min: 1, max: 24 }, rows: { min: 1, max: 12 }, key: { min: 32, max: 160 } } as const;
 
 /** `screens`: the connected screens, by what recognises each (src/screens.ts), and the touchscreens. */
 export interface ScreensReply {

@@ -2,7 +2,8 @@ import { Menu, Tray, nativeImage } from 'electron';
 
 /**
  * The tray icon: a launcher, not a status indicator.
- * A left-click opens the editor; the menu offers Open and Quit.
+ * A left-click opens the editor; the menu offers Open, Turn off virtual decks
+ * and Quit. The middle one needs no window: it is for a deck that is in the way of one.
  *
  * **A single click, not a double-click.** Electron's
  * `'double-click'` is macOS and Windows only; on Linux the one click event is
@@ -24,7 +25,7 @@ export interface LauncherTray {
   destroy(): void;
 }
 
-export function createTray({ iconPath, open, quit }: { iconPath: string; open: () => void; quit: () => void }): LauncherTray {
+export function createTray({ iconPath, open, decksOff, quit }: { iconPath: string; open: () => void; decksOff: () => void; quit: () => void }): LauncherTray {
   // A missing file gives an empty image rather than an error, and a Tray
   // built from one fails later with a less useful message.
   const image = nativeImage.createFromPath(iconPath);
@@ -41,14 +42,16 @@ export function createTray({ iconPath, open, quit }: { iconPath: string; open: (
   }
   const menu = [
     { label: 'Open Deckhand', click: open },
+    { label: 'Turn off virtual decks', click: decksOff },
     { label: 'Quit Deckhand', click: quit },
   ];
   tray.setToolTip('Deckhand');
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: menu[0].label, click: () => menu[0].click() },
-      { type: 'separator' },
       { label: menu[1].label, click: () => menu[1].click() },
+      { type: 'separator' },
+      { label: menu[2].label, click: () => menu[2].click() },
     ]),
   );
   tray.on('click', () => open());

@@ -1,7 +1,9 @@
+import * as sessionLock from './services/session-lock.js';
 import { sleep } from './sleep.js';
 import { DEFAULTS, resolvePage, startPageOf } from './config.js';
+import type { NameLook } from './name-strip.js';
 import type { ResolvedDefaults } from './config-common.js';
-import { activeOf, attempt, attemptValue, defaultIconFileOf, describeAction, hasRelease, iconStateOf, isDynamic, runActionOrThrow, runRelease, valueOf, type ActionFailure } from './actions/index.js';
+import { activeOf, attempt, attemptValue, defaultIconFileOf, describeAction, hasRelease, iconStateOf, isDynamic, runActionOrThrow, runLetGo, runRelease, valueOf, type ActionFailure } from './actions/index.js';
 import { anglesOf, angleAround, levelOf, alongAxis, stepOf, wheeled, clamp01, fractionOf, takesValue, travelLength, turnBetween, valueAtPoint, valueOfFraction } from './value-controls.js';
 import { composeValue, valueArt, type ValueArt } from './value-face.js';
 import { builtinIconRef } from './builtin-icons.js';
@@ -17,6 +19,7 @@ import { hasStates } from './state-icons.js';
 import type {
   ActionContext,
   ActionDef,
+  Asker,
   ButtonDef,
   DeckDef,
   DeckHandle,
@@ -139,6 +142,8 @@ export class DeckSession implements DeckHandle {
    * virtual keyboard new, so nothing is held.
    */
   private latched = new Map<string, string>();
+  /** Counts letGo(): a combo still on its way down as it runs is not latched after it. */
+  private letGoes = 0;
   /**
    * Each shown key with states, as last drawn (liveFaces()): drawn in another
    * state, the editor is told, so its grid follows the deck. Set by a redraw
@@ -209,7 +214,7 @@ export class DeckSession implements DeckHandle {
     this.device.onTouchElsewhere?.(() => {
       if (!this.closed) sleep.press(this);
     });
-    this.device.onLetGo?.((reason) => void this.letGo(reason));
+    this.device.onLetGo?.((reason) => this.letGo(reason));
     // A virtual deck's touch opening, going or needing a pairing is state the editor shows.
     this.device.onTouchState?.(() => this.onStateChange());
     this.device.onError((err: unknown) => {
@@ -366,7 +371,9 @@ export class DeckSession implements DeckHandle {
    * would lift the other's key while its face still said it was down. The
    * refusal fails the press, which badges the key.
    */
-  async toggleLatch(index: string, combo: string): Promise<void> {
+  async toggleLatch(index: string, combo: string, by: Asker): Promise<boolean> {
+    // One held now was latched since the lock, which let go of them all.
+    if (input.lockedSince(by)) return false;
     const held = this.latched.get(index);
     if (held !== undefined) {
       this.latched.delete(index);
@@ -375,7 +382,7 @@ export class DeckSession implements DeckHandle {
       } finally {
         this.onStateChange();
       }
-      return;
+      return true;
     }
     const wanted = new Set(parseCombo(combo));
     for (const [other, otherCombo] of this.latched) {
@@ -383,9 +390,16 @@ export class DeckSession implements DeckHandle {
         throw new Error(`"${combo}" overlaps "${otherCombo}", which ${this.keyName(other)} is holding down`);
       }
     }
-    await input.down(combo, 'deck');
+    const before = this.letGoes;
+    if (!(await input.down(combo, by))) return false;
+    // Everything was let go while the combo was on its way down: it does not stay.
+    if (before !== this.letGoes) {
+      await input.up(combo, 'deck');
+      return !input.lockedSince(by);
+    }
     this.latched.set(index, combo);
     this.onStateChange();
+    return true;
   }
 
   isLatched(index: string | null): boolean {
@@ -422,12 +436,12 @@ export class DeckSession implements DeckHandle {
   /**
    * Release every latched key, because the key that would release it is about
    * to be out of reach: the page or profile changing, the config replacing the
-   * key, a preview covering it, the deck going away.
+   * key, a preview covering it, the deck going away. `only`: that key's alone.
    */
-  private async releaseLatches(reason: string): Promise<void> {
-    const held = [...this.latched.entries()];
+  private async releaseLatches(reason: string, only?: string): Promise<void> {
+    const held = [...this.latched.entries()].filter(([index]) => only === undefined || index === only);
     if (held.length === 0) return;
-    this.latched.clear();
+    for (const [index] of held) this.latched.delete(index);
     for (const [index, combo] of held) {
       try {
         await input.up(combo, 'deck');
@@ -488,14 +502,20 @@ export class DeckSession implements DeckHandle {
    */
   private async fireHeldReleases(reason: string): Promise<void> {
     this.holds.clear();
-    const pending = [...this.heldRelease.entries()];
+    // Each one's context now, not in its turn: a lock that comes under the first ends the keys of them all.
+    const pending = [...this.heldRelease.entries()].map(([index, action]) => ({ index, action, ctx: this.context(index) }));
     this.heldRelease.clear();
-    for (const [index, action] of pending) {
-      try {
-        await runActionOrThrow(this.context(index), action);
-      } catch (err) {
-        console.error(`[${this.label()}] releasing ${this.keyName(index)} on ${reason} failed: ${(err as Error).message}`);
-      }
+    const inTurn = async () => {
+      for (const { index, action, ctx } of pending) await this.fireRelease(index, action, reason, ctx);
+    };
+    if (pending.length > 0) await sessionLock.followedDuring(inTurn());
+  }
+
+  private async fireRelease(index: string, action: ActionDef, reason: string, ctx = this.context(index)): Promise<void> {
+    try {
+      await sessionLock.followedDuring(runActionOrThrow(ctx, action));
+    } catch (err) {
+      console.error(`[${this.label()}] releasing ${this.keyName(index)} on ${reason} failed: ${(err as Error).message}`);
     }
   }
 
@@ -765,7 +785,7 @@ export class DeckSession implements DeckHandle {
     if (!force && this.lastSent.get(index) === buffer) return;
     if (force && this.lastSent.get(index) === buffer && this.drags.has(index)) return;
     try {
-      await this.device.draw(index, buffer);
+      await this.device.draw(index, buffer, emptyKey(button));
       this.lastSent.set(index, buffer);
     } catch (err) {
       console.error(`[${this.label()}] write to ${this.keyName(index)} failed: ${(err as Error).message}`);
@@ -795,13 +815,28 @@ export class DeckSession implements DeckHandle {
     for (const index of was) if (this.screens.has(index)) void this.renderButtonAt(index);
   }
 
-  /** Everything held let go, at the device's asking (DeckDevice.onLetGo): a locked session. */
-  private async letGo(reason: string): Promise<void> {
+  /**
+   * Everything held let go: as the session locks, a Stream Deck's by
+   * src/sleep.ts, or at a virtual deck's own asking (DeckDevice.onLetGo), which
+   * is for a lock too and for losing its screen or its place. All of it at
+   * once, not in turn as on a way off a page: a slow On release must not keep
+   * a key down in the lock, nor end after the unlock with others still to come.
+   */
+  letGo(reason: string): void {
     if (this.closed) return;
+    this.letGoes++;
     this.unpressAll();
     this.endDrags();
-    await this.fireHeldReleases(reason);
-    await this.releaseLatches(reason);
+    for (const [index, hold] of this.holds) void runLetGo(this.context(index), hold.action);
+    this.holds.clear();
+    void this.releaseLatches(reason);
+    const pending = [...this.heldRelease];
+    this.heldRelease.clear();
+    // A key's On release may latch it: its own latch goes after it, and no other. Not once the lock has ended, when it is one latched since.
+    for (const [index, action] of pending) {
+      const ctx = this.context(index);
+      void this.fireRelease(index, action, reason, ctx).then(() => (input.lockedSince(ctx) ? undefined : this.releaseLatches(reason, index)));
+    }
   }
 
   /** Whether a virtual deck's see-through background shows what is behind it (DeckDevice.seesThrough); undefined for a Stream Deck. */
@@ -822,6 +857,11 @@ export class DeckSession implements DeckHandle {
   /** A placed deck's screen pixels to a unit (DeckDevice.pixelScale); undefined for any other. */
   pixelScale(): number | undefined {
     return this.device.pixelScale?.();
+  }
+
+  /** How a placed deck's name is drawn on it (DeckDevice.nameLook); undefined while it is not shown, and for any other deck. */
+  nameLook(): NameLook | undefined {
+    return this.device.nameLook?.();
   }
 
   /** Whether a virtual deck's touches work now (DeckDevice.touchState); undefined for a Stream Deck. */
@@ -877,7 +917,7 @@ export class DeckSession implements DeckHandle {
     const profile = this.profileOf();
     const page = this.page;
     const button = this.currentButtons()[index];
-    const failure = await run(this.context(index));
+    const failure = await sessionLock.followedDuring(run(this.context(index)));
     if (!judged()) return;
     const slot = this.slotOf(profile, page, index);
     if (failure?.notSetUp) {
@@ -929,6 +969,7 @@ export class DeckSession implements DeckHandle {
       deck: this,
       key: index,
       source,
+      lockChanges: input.lockChanges,
       switchProfile: (profile) => this.switchProfile(profile),
       invalidateByType: (types) => this.invalidateByType(types),
       log: (message) => console.log(`[${this.label()}] ${message}`),
@@ -1020,7 +1061,7 @@ export class DeckSession implements DeckHandle {
     // inside its edge (render.ts OUTLINE_PX). A Stream Deck's key is
     // drawn exactly as before: square, filled out to a screen that is not.
     const buffer = this.geometry.units === 'pixels'
-      ? await renderFace(scaledLabel(display, this.geometry.scale), { ...screen, outline: true, ...placedOutline(this.geometry.scale) }, strictIcon)
+      ? await renderFace(scaledLabel(display, this.geometry.scale), { ...screen, outline: true, ...(this.geometry.outline ? { outlinePx: this.geometry.outline } : {}) }, strictIcon)
       : await fillScreen(await renderButton(display, side, strictIcon), side, screen.width, screen.height, display.background);
 
     this.lastRenderAt.set(index, Date.now());
@@ -1038,7 +1079,7 @@ export class DeckSession implements DeckHandle {
     if (!force && this.lastSent.get(index) === buffer) return;
 
     try {
-      await this.device.draw(index, buffer);
+      await this.device.draw(index, buffer, emptyKey(button));
       this.lastSent.set(index, buffer);
     } catch (err) {
       console.error(`[${this.label()}] write to ${this.keyName(index)} failed: ${(err as Error).message}`);
@@ -1394,20 +1435,19 @@ export class DeckSession implements DeckHandle {
   }
 }
 
-/** A face's label at a placed deck's scale: its size is in the page's units, the face in the screen's pixels. */
+/** A face's label at the scale its page is drawn at: its size is in the page's units, the face in the screen's pixels. */
 function scaledLabel(display: Display, scale: number | undefined): Display {
   return scale ? { ...display, labelSize: display.labelSize * scale } : display;
 }
 
-/**
- * A placed deck's key outline: one of its page's units, in whole pixels — on its
- * small keys, the share of a key that OUTLINE_PX is of a touchscreen's.
- */
-function placedOutline(scale: number | undefined): { outlinePx?: number } {
-  return scale ? { outlinePx: Math.max(1, Math.round(scale)) } : {};
-}
+/** Nothing on it at all, as the editor says it of a key (model.ts keyKind). */
+const emptyKey = (button: ButtonDef | undefined): boolean => !button || Object.keys(button).length === 0;
 
-/** Whether two sets of controls are the same, key for key: where each is, its size and its shape. */
+/**
+ * Whether two pages' controls are drawn the same, key for key: where each is, its size and its shape,
+ * and the scale of its label and its outline, which two pages laid out at different sizes do not share.
+ */
 function sameControls(a: DeckGeometry, b: DeckGeometry): boolean {
-  return JSON.stringify(a.keys) === JSON.stringify(b.keys) && JSON.stringify(a.canvas ?? null) === JSON.stringify(b.canvas ?? null);
+  const drawn = ({ keys, canvas, scale, outline }: DeckGeometry): string => JSON.stringify([keys, canvas ?? null, scale ?? null, outline ?? null]);
+  return drawn(a) === drawn(b);
 }

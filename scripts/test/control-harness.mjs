@@ -11,6 +11,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+// Never the desktop's own D-Bus buses: its lock state would stop a virtual deck's touches, or lock a Stream Deck (no-live-buses.mjs).
+import './no-live-buses.mjs';
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -47,8 +49,8 @@ const soundService = await import(dist('services/sounds.js'));
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let failures = 0;
-export function check(name, condition) {
-  console.log(`  ${condition ? 'ok  ' : 'FAIL'} ${name}`);
+export function check(name, condition, detail = '') {
+  console.log(`  ${condition ? 'ok  ' : 'FAIL'} ${name}${!condition && detail ? ` — ${detail}` : ''}`);
   if (!condition) failures++;
 }
 export const failureCount = () => failures;

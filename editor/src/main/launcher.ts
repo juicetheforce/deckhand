@@ -39,14 +39,20 @@ export interface LauncherDeps {
   /** Quit the application (app.quit(), whose before-quit writes unsaved edits). */
   quit(): void;
   /**
-   * Whether the editor on disk is no longer the one this process started
-   * from — `scripts/install.sh update` replaced it while the editor sat in the
-   * tray. A window made now would load the new page against this old main
-   * process.
+   * Whether to restart instead of making a window: the installed version is no
+   * longer the one this process started from — `scripts/install.sh update`
+   * replaced it while the editor sat in the tray. A window made now would load
+   * the new page against this old main process. Asked only with no window
+   * open, when closing the last window has written its edits and handed
+   * everything back (release), or for the person's own Relaunch.
    */
   installChanged(): boolean;
-  /** Start the editor again from what is on disk: quit (writing unsaved edits) and relaunch. */
+  /** Start the editor again from what is on disk: quit and relaunch. */
   restart(): void;
+  /** Write unsaved edits now; resolves with whether nothing is left unsaved. */
+  save(): Promise<boolean>;
+  /** Whether a quit has begun, however it was asked for: not every one goes through quit() below (a signal, the session ending). */
+  quitBegun(): boolean;
 }
 
 export class Launcher {
@@ -92,6 +98,29 @@ export class Launcher {
     });
   }
 
+  /**
+   * The person's Relaunch, with the window open. Writes first, then looks, then
+   * restarts: a save can fail only as it is tried, and a restart cannot be taken
+   * back once asked for. While it writes the person may quit, or close the
+   * window; either is what they asked for last, so nothing starts again. In
+   * turn, like the rest, so a second click finds the first's restart under way
+   * and does nothing. Resolves with whether it was held: edits it could not
+   * write, which a restart would lose.
+   */
+  relaunch(): Promise<boolean> {
+    const stopped = () => this.quitting || this.deps.quitBegun() || this.window === null || this.window.isDestroyed();
+    return this.inTurn(async () => {
+      if (stopped()) return false;
+      const saved = await this.deps.save();
+      if (stopped()) return false;
+      if (!saved) return true;
+      if (!this.deps.installChanged()) return false; // rolled back since the prompt
+      this.quitting = true;
+      this.deps.restart();
+      return false;
+    });
+  }
+
   /** Quit for good: the tray's Quit. */
   quit(): void {
     this.quitting = true;
@@ -119,10 +148,13 @@ export class Launcher {
     });
   }
 
-  private inTurn(work: () => Promise<void>): Promise<void> {
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
     const run = this.queue.then(work);
     // A failed step must not stop the ones after it.
-    this.queue = run.catch((err) => console.error(`[launcher] ${err instanceof Error ? err.message : String(err)}`));
+    this.queue = run.then(
+      () => undefined,
+      (err) => console.error(`[launcher] ${err instanceof Error ? err.message : String(err)}`),
+    );
     return run;
   }
 }

@@ -184,6 +184,18 @@ check('the editor draws a virtual deck\'s page at that page\'s grid, not the one
   assert.equal(pageGeometry(config, { decks: [] } as unknown as DaemonView, KEY, 'default', first), null, 'not described by the daemon: nothing drawn');
 });
 
+check('the Frame panel: the frame and the fullscreen choice saved, and nothing else of the deck; a default stored as nothing', () => {
+  const size = { width: 482, height: 154 };
+  const virtual = { output: 'DP-1', place: { screen: 'A', corner: 'top-left' as const, offset: { x: 1, y: 2 }, size } };
+  const c: Config = { decks: { bar: { name: 'Bar', virtual: structuredClone(virtual) }, XL: {} }, profiles: {} };
+  const frame = { border: null, name: { logo: true } };
+  apply(c, { kind: 'setFrame', serial: 'bar', frame, aboveFullscreen: false });
+  assert.deepEqual(c.decks!.bar, { name: 'Bar', virtual: { ...virtual, place: { ...virtual.place, aboveFullscreen: false }, frame } });
+  apply(c, { kind: 'setFrame', serial: 'bar', frame: null, aboveFullscreen: true });
+  assert.deepEqual(c.decks!.bar, { name: 'Bar', virtual });
+  assert.throws(() => apply(c, { kind: 'setFrame', serial: 'XL', frame, aboveFullscreen: true }), /not a deck placed/);
+});
+
 check('Reposition…: the place saved as given, its fullscreen choice kept; over a later deck it goes last; only a size changes its pages', () => {
   const size = { width: 482, height: 154 };
   const grid = { size, preset: 'custom', controls: Array.from({ length: 12 }, (_, i) => ({ id: `k${i + 1}`, x: (i % 6) * 82, y: Math.floor(i / 6) * 82, w: 72, h: 72 })) };
