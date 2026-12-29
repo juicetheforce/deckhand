@@ -38,6 +38,14 @@ import { mutterConnector } from '../connector-names.js';
  * so once (Ryan, 2026-12-22, a known limit). It matters only while those decks
  * are off: while on, each grabs its own touchscreen.
  *
+ * **A deck placed on a screen is touched through the desktop**, so one on a
+ * touchscreen nobody has mapped is not touched at all: its touches go elsewhere.
+ * Settings then offers the tap a pairing has, and the mapping written from it is
+ * that *screen's* (`screenOwner`), shared by every deck placed on it and put back
+ * once none is. No deck reads that touchscreen, so nothing is paired. It is
+ * offered only where it can be needed (`astray`): GNOME places many
+ * touchscreens by itself.
+ *
  * **A value someone has changed since Deckhand wrote it is theirs**: removing
  * the pairing then leaves it as it is. **And nothing is put back away from
  * GNOME either**: every write, the undo's included, needs mutter on the bus —
@@ -48,7 +56,8 @@ import { mutterConnector } from '../connector-names.js';
  * (`gnome-touch-map.json`), so it survives restarts and the uninstaller can put
  * it back (`node dist/services/gnome-touch-map.js restore`). One change at a
  * time. Nothing here runs at rest: only a pairing, its removal, the daemon's
- * start (a pairing removed while it was not running), and uninstalling.
+ * start (a pairing removed while it was not running), uninstalling, and
+ * Settings › Decks asking which screens a touch may miss.
  */
 
 /** Where what was written, and what was there before, is kept. */
@@ -65,9 +74,9 @@ interface Entry {
   before: string | null;
   /** What `dconf read` gave after Deckhand wrote it. */
   wrote: string;
-  /** The deck whose screen is written. */
+  /** The one of `decks` whose screen is written. */
   writer: string;
-  /** Every deck paired with a touchscreen of this model, and the value its screen would be. */
+  /** Every deck paired with a touchscreen of this model, and every screen with decks placed on it that one was tapped for (screenOwner), and the value its screen would be. */
   decks: Record<string, string>;
   /**
    * When each deck's pairing was saved (config.json's time once it had it), in
@@ -88,6 +97,8 @@ export interface TouchModel {
 export interface MapResult {
   /** Whether the mapping now sends this touchscreen's touches to this deck's screen. */
   mapped: boolean;
+  /** It does not, because GNOME keeps one mapping for every touchscreen of its model, and another's screen has it. */
+  shared?: true;
   /** What happened, in a few words, for the journal and the reply. */
   says: string;
 }
@@ -99,15 +110,28 @@ export function modelOf(touch: TouchModel): string | null {
   return /^[0-9a-f]{4}$/.test(vendor) && /^[0-9a-f]{4}$/.test(product) ? `${vendor}:${product}` : null;
 }
 
-/** Each virtual deck in the config with a touchscreen, and that touchscreen's model. */
-export function pairedTouchscreens(config: { decks?: Record<string, { virtual?: { touch?: TouchModel } }> } | null): Map<string, string> {
+/** Who a mapping is for when it is for the decks placed on a screen: the screen, by its key (src/screens.ts), where a pairing's is its deck. */
+export const screenOwner = (screen: string): string => `screen:${screen}`;
+
+/** An owner in the journal's words. */
+const who = (owner: string): string => (owner.startsWith('screen:') ? `the decks placed on ${owner.slice('screen:'.length)}` : owner);
+
+/** The model of a screen's touchscreen, which the config does not know: whichever was tapped for it. */
+const ANY = '*';
+
+/** Each virtual deck in the config with a touchscreen, and that touchscreen's model; and each screen with a deck placed on it. */
+export function pairedTouchscreens(config: { decks?: Record<string, { virtual?: { touch?: TouchModel; place?: { screen: string } } }> } | null): Map<string, string> {
   const paired = new Map<string, string>();
   for (const [deck, def] of Object.entries(config?.decks ?? {})) {
     const model = def.virtual?.touch ? modelOf(def.virtual.touch) : null;
     if (model) paired.set(deck, model);
+    if (def.virtual?.place) paired.set(screenOwner(def.virtual.place.screen), ANY);
   }
   return paired;
 }
+
+/** Whether a configuration still has what a mapping of `model` was written for. */
+const holds = (paired: ReadonlyMap<string, string>, owner: string, model: string): boolean => [model, ANY].includes(paired.get(owner) ?? '');
 
 /** The key of a touchscreen model's mapping, as dconf names it. */
 export function settingKey(model: string): string {
@@ -148,19 +172,22 @@ async function putBack(key: string, before: string | null): Promise<void> {
 
 // ---- mutter ----
 
-/** A screen as mutter names it. */
+/** A screen as mutter names it, whether it is the computer's own, and its size, 0 where mutter does not say. */
 interface MutterScreen {
   connector: string;
   vendor: string;
   product: string;
   serial: string;
+  builtIn: boolean;
+  widthMm: number;
+  heightMm: number;
 }
 
 interface DbusInterface {
   NameHasOwner(name: string): Promise<boolean>;
 }
 interface DisplayConfig {
-  GetCurrentState(): Promise<[number, Array<[[string, string, string, string], unknown, unknown]>, unknown, unknown]>;
+  GetCurrentState(): Promise<[number, Array<[[string, string, string, string], unknown, Record<string, dbus.Variant>]>, unknown, unknown]>;
 }
 
 /**
@@ -202,7 +229,15 @@ async function mutterScreens(why?: (reason: string) => void): Promise<MutterScre
     const object = await bus.getProxyObject(DISPLAY_CONFIG, '/org/gnome/Mutter/DisplayConfig');
     const config = object.getInterface(DISPLAY_CONFIG) as unknown as DisplayConfig;
     const [, monitors] = await config.GetCurrentState();
-    return monitors.map(([[connector, vendor, product, serial]]) => ({ connector, vendor, product, serial }));
+    return monitors.map(([[connector, vendor, product, serial], , more]) => ({
+      connector,
+      vendor,
+      product,
+      serial,
+      builtIn: more['is-builtin']?.value === true,
+      widthMm: Number(more['width-mm']?.value ?? 0),
+      heightMm: Number(more['height-mm']?.value ?? 0),
+    }));
   };
   try {
     return await Promise.race([ask(), lost]);
@@ -225,6 +260,41 @@ function valueFor(screen: MutterScreen, screens: MutterScreen[]): string[] {
   const three = [screen.vendor, screen.product, screen.serial];
   const twin = screens.some((s) => s !== screen && s.vendor === screen.vendor && s.product === screen.product && s.serial === screen.serial);
   return twin ? [...three, screen.connector] : three;
+}
+
+// ---- the screens a touch may miss ----
+
+/** A touchscreen that is attached, by what mutter goes by: its size as it reports it, 0 where it does not. */
+export interface Attached extends TouchModel {
+  name: string;
+  widthMm: number;
+  heightMm: number;
+}
+
+/** Whether mutter knows which screen an unmapped touchscreen is by itself: the screen's maker is in its name, or it is as large, within a twentieth (50.1's `meta-input-mapper.c`, `match_edid` and `match_size`, read). */
+function known(touch: Attached, screens: MutterScreen[]): boolean {
+  const alike = (of: number, by: number) => by > 0 && Math.abs(1 - of / by) < 0.05;
+  return screens.some((s) => touch.name.toLowerCase().includes(s.vendor.toLowerCase()) || (alike(s.widthMm, touch.widthMm) && alike(s.heightMm, touch.heightMm)));
+}
+
+/**
+ * On GNOME, those of the screens (`connectors`, the kernel's names) that touches may miss, going to
+ * another: a touchscreen is attached that nobody has mapped and mutter cannot
+ * place. Which screen it is only a tap can tell, so that is all of them but the
+ * computer's own, where mutter sends it. `attached`: the touchscreens no virtual
+ * deck is paired with. None anywhere else, or with one screen, and no more is
+ * read than it takes to say so.
+ */
+export async function astray(connectors: readonly string[], attached: readonly Attached[]): Promise<string[]> {
+  if (attached.length === 0 || connectors.length < 2) return [];
+  const screens = await mutterScreens();
+  if (screens === null) return [];
+  for (const touch of attached) {
+    const model = modelOf(touch);
+    if (!model || known(touch, screens) || (await readKey(settingKey(model))) !== null) continue;
+    return connectors.filter((connector) => screenOn(screens, connector)?.builtIn === false);
+  }
+  return [];
 }
 
 // ---- what was written ----
@@ -273,9 +343,10 @@ function log(line: string): void {
 }
 
 /**
- * A deck is no longer paired with a touchscreen of `model`'s: if it was the one
- * written, the next deck of that model is written instead, or, with none left,
- * what was there before is put back — unless someone has changed it since.
+ * A deck is no longer paired with a touchscreen of `model`'s, or a screen has no
+ * deck placed on it any more: if it was the one written, the next of that model
+ * is written instead, or, with none left, what was there before is put back —
+ * unless someone has changed it since.
  */
 async function releaseFrom(state: State, model: string, deck: string): Promise<void> {
   const entry = state.touchscreens[model];
@@ -301,7 +372,7 @@ async function releaseFrom(state: State, model: string, deck: string): Promise<v
   await dconf(['write', key, entry.decks[next]]);
   entry.writer = next;
   entry.wrote = (await readKey(key)) ?? '';
-  log(`${key} now ${entry.wrote}, for ${next}, the other deck with this touchscreen model`);
+  log(`${key} now ${entry.wrote}, for ${who(next)}, the other with this touchscreen model`);
 }
 
 /**
@@ -310,15 +381,17 @@ async function releaseFrom(state: State, model: string, deck: string): Promise<v
  * Called by the editor once the pairing is saved (`virtual.mapTouch`), with
  * `savedAt`, the time of config.json once it had the pairing: a configuration
  * written after that without the pairing removes it again, whenever this runs.
+ * For the decks placed on a screen, `deck` is that screen (`screenOwner`), and
+ * what the configuration has to have is one of them.
  */
 export function mapPairing(deck: string, output: string, touch: TouchModel, savedAt = Date.now()): Promise<MapResult> {
   return oneAtATime(async () => {
     const model = modelOf(touch);
     if (!model) throw new Error(`a touchscreen's vendor and product are four hex digits each, not ${touch.vendor}:${touch.product}`);
     // A config saved after the pairing, and already read without it, has removed it again (Codex, PR #27).
-    if (latest && latest.readAt > savedAt && latest.paired.get(deck) !== model) {
-      log(`${deck}'s pairing is no longer in config.json: its touchscreen mapping is not written`);
-      return { mapped: false, says: 'the pairing is no longer in config.json' };
+    if (latest && latest.readAt > savedAt && !holds(latest.paired, deck, model)) {
+      log(`${who(deck)}: no longer in config.json, so the touchscreen mapping is not written`);
+      return { mapped: false, says: 'no longer in config.json' };
     }
     const screens = await mutterScreens();
     if (screens === null) return { mapped: false, says: 'not GNOME: nothing written' };
@@ -339,8 +412,8 @@ export function mapPairing(deck: string, output: string, touch: TouchModel, save
       (entry.pairedAt ??= {})[deck] = savedAt;
       await save(state);
       if (value === entry.decks[entry.writer]) return { mapped: true, says: `already ${entry.wrote}` };
-      log(`GNOME keeps one mapping per touchscreen model, so every ${model} touchscreen goes to the screen of ${entry.writer} while its deck is off, ${deck}'s too`);
-      return { mapped: false, says: `GNOME sends every ${model} touchscreen to one screen: ${entry.writer}'s` };
+      log(`GNOME keeps one mapping per touchscreen model: every ${model} touchscreen goes to the screen of ${who(entry.writer)}, that of ${who(deck)} too (a deck that is on and fills its touchscreen reads it itself)`);
+      return { mapped: false, shared: true, says: `GNOME sends every ${model} touchscreen to one screen, that of ${who(entry.writer)}` };
     }
     // This deck again (Tap again), or the first of its model.
     const was = entry ? { wrote: entry.wrote, value: entry.decks[deck], at: entry.pairedAt?.[deck] } : null;
@@ -369,7 +442,7 @@ export function mapPairing(deck: string, output: string, touch: TouchModel, save
     }
     fresh.wrote = (await readKey(key)) ?? value;
     await save(state);
-    log(`${key} = ${fresh.wrote}, for ${deck} on ${output} (before: ${fresh.before ?? 'unset'})`);
+    log(`${key} = ${fresh.wrote}, for ${who(deck)} on ${output} (before: ${fresh.before ?? 'unset'})`);
     return { mapped: true, says: fresh.wrote };
   });
 }
@@ -388,8 +461,7 @@ export function releasePairing(deck: string): Promise<void> {
  * A pairing no longer in the configuration — removed by the editor, an
  * import, a restore or a hand edit, while the daemon ran or before it started
  * — is let go as if removed then; one replaced by a touchscreen of another
- * model too. `paired` is each virtual deck's touchscreen model in the
- * configuration read; `readAt`, when the file read was written (its mtime,
+ * model too. `paired` is what the configuration read has (pairedTouchscreens); `readAt`, when the file read was written (its mtime,
  * taken before reading). **A pairing mapped after that is kept**: the file
  * predates it, as a reload of an older file finishing late would. Called at
  * start and after every reload that succeeds.
@@ -406,7 +478,7 @@ export function settle(paired: ReadonlyMap<string, string>, readAt: number): Pro
       return;
     }
     // Nothing written, nothing to settle: no bus asked at all.
-    const gone = (model: string, entry: Entry, deck: string) => paired.get(deck) !== model && (entry.pairedAt?.[deck] ?? 0) < readAt;
+    const gone = (model: string, entry: Entry, deck: string) => !holds(paired, deck, model) && (entry.pairedAt?.[deck] ?? 0) < readAt;
     const stale = Object.entries(state.touchscreens).some(([model, entry]) => Object.keys(entry.decks).some((deck) => gone(model, entry, deck)));
     if (!stale) return;
     let reason = '';

@@ -7,6 +7,7 @@ import { geometryAt, geometryOfPanel, type DeckGeometry } from '../geometry.js';
 import { controlAt, type HitControl } from '../hit-test.js';
 import { OUTLINE_PX, renderMessage } from '../render.js';
 import { findScreen, isScreenOff, listScreens, type Screen } from '../screens.js';
+import { astray } from '../services/gnome-touch-map.js';
 import * as sessionLock from '../services/session-lock.js';
 import * as power from '../services/virtual-power.js';
 import { watchScreensAndTouch } from '../services/hotplug.js';
@@ -1253,9 +1254,13 @@ export interface VirtualDriver extends DeckDriver {
    * Show "Tap this screen" on a connector and wait for a touchscreen to be
    * touched: the one touched is that screen's — nothing else links a
    * touchscreen to its screen. A virtual deck on that screen is closed meanwhile, and
-   * comes back after. Ends early, rejected, when `signal` aborts.
+   * comes back after. Ends early, rejected, when `signal` aborts. `forPlaced`:
+   * for the decks placed there, whose touches the desktop gives them, and not to
+   * make a deck of it, as the screen then says.
    */
-  pair(connector: string, signal?: AbortSignal): Promise<Pairing>;
+  pair(connector: string, signal?: AbortSignal, forPlaced?: boolean): Promise<Pairing>;
+  /** On GNOME, the connectors of the screens touches may miss, for a deck placed on one (services/gnome-touch-map.ts). */
+  touchAstray(): Promise<string[]>;
   /**
    * Let every placed deck that is on be put somewhere else, on any screen, by
    * hand (drivers/placing.ts): resolves with where each one moved or resized
@@ -1682,7 +1687,13 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
 
     inUse: (id) => hidden.has(id),
 
-    async pair(connector, signal) {
+    touchAstray() {
+      const nodes = listInputNodes();
+      const paired = new Set(Object.values(config()?.decks ?? {}).flatMap((d) => (d.virtual?.touch ? (findTouch(nodes, d.virtual.touch)?.touchscreen.devnode ?? []) : [])));
+      return astray(listScreens().map((s) => s.connector), nodes.filter((n) => n.touchscreen && !paired.has(n.devnode)));
+    },
+
+    async pair(connector, signal, forPlaced) {
       await leaving;
       const screen = listScreens().find((s) => s.connector === connector);
       if (!screen) throw new PairingError('not_found', `no screen is connected on ${connector}`);
@@ -1708,7 +1719,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
         // The deck is laid out at the one size, and this drawn at the other.
         const { width, height } = started.ready;
         const drawn = drawnSize(started.ready);
-        const message = await renderMessage(['Tap this screen', 'to use it as a deck'], drawn.width, drawn.height);
+        const message = await renderMessage(['Tap this screen', forPlaced ? 'to set up its touch' : 'to use it as a deck'], drawn.width, drawn.height);
         proc.stdin.write(canvasFrame(drawn.width, drawn.height));
         proc.stdin.write(imageFrame(0, 0, drawn.width, drawn.height, message));
         proc.stdin.write(touchFrame(2, touchscreens.map((n) => ['t', n.devnode] as ['t', string])));

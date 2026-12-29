@@ -354,6 +354,7 @@ const made = all.filter((f) => f.type === 'W');
 const firstShown = all.findIndex((f) => f.type === 'H' && f.on === false && f.by === made[0]?.by);
 check('both have surfaces of their own on that screen, the one on top made last, once the other is shown', firstShown >= 0 && firstShown < all.indexOf(made[1]) && made.length === 2 && made.every((f) => f.output === 'Virtual-1') && made[0].by !== made[1].by && all.filter((f) => f.type === 'H' && f.on === false).length === 2 && (await (async () => { const start = (await frames()).find((f) => f.type === 'start' && f.place?.startsWith('top-left,700')); return made[0].by === start.pid; })()), made);
 check('…and only then do the overlays go', all.map((f) => f.type === 'H' && f.on === false).lastIndexOf(true) < all.findIndex((f) => f.type === 'Q') && all.filter((f) => f.type === 'Q').length === 2, all.map((f) => f.type).join(' '));
+check('…at once: a surface drawn is one that is seen, but through X11', all.find((f) => f.type === 'Q').ms - all.filter((f) => f.type === 'H' && !f.on).at(-1).ms < 100, all.find((f) => f.type === 'Q').ms - all.filter((f) => f.type === 'H' && !f.on).at(-1).ms);
 await scan();
 check('a scan before it is saved leaves it there', shownOn(KEY) === 'Virtual-1' && !(await frames()).slice(at + all.length).some((f) => f.type === 'W' || f.type === 'P'));
 at = (await frames()).length;
@@ -837,6 +838,13 @@ console.log('on GNOME');
   run.abort.abort();
   await until(() => run.over !== null);
   await sleep(400);
+  // Each deck's own window is drawn a little before it is seen, through X11: the overlays with their pictures stay that much longer.
+  const timed = async (since) => {
+    const last = (await frames()).slice(since);
+    return last.find((f) => f.type === 'Q' && f.of)?.ms - last.filter((f) => f.type === 'H' && !f.on).at(-1)?.ms;
+  };
+  const stayed = await timed(run.from);
+  check('the overlays stay until the decks\' own windows can be seen', stayed >= 120 && stayed < 1000, stayed);
   check('no overlay says Esc there: the app that asked goes, and all is as it was', run.over.code === 'cancelled' && shownOn(KEY) === 'Virtual-0' && (await until(() => !sessions.has('away'))), run.over);
 
   await onDesks({ ...GNOME, 'Virtual-1': { ...GNOME['Virtual-1'], after: undefined } });

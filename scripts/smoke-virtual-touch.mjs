@@ -546,9 +546,16 @@ await settle('pairing', async () => {
   check('every touchscreen read without a grab (pairing mode), nothing else', t?.mode === 2 && t.entries.map((e) => e.join(':')).join() === `t:${DEVI}/event7,t:${DEVI}/event15,t:${DEVI}/event20,t:${DEVI}/event256`, JSON.stringify(t));
   check('the helper is quit after', shown.some((f) => f.type === 'Q'));
 
+  // The same tap for the decks placed on it, which make no deck of it: the screen says what it is for.
+  const placed = driver.pair('DP-6', undefined, true);
+  await helperSays('DP-6', { ev: 'tap', device: `${DEVI}/event256` });
+  const forPlaced = await placed;
+  const said2 = (await frames()).slice(all.length);
+  check('for the decks placed there: the same tap, read the same way, in other words', forPlaced.touch.serial === '9LQ0172005164' && said2.find((f) => f.type === 'T')?.mode === 2 && said2.some((f) => f.type === 'Q') && said2.find((f) => f.type === 'I').sum !== shown.find((f) => f.type === 'I').sum, JSON.stringify(said2.map((f) => f.type)));
+
   const abort = new AbortController();
   const cancelled = driver.pair('DP-6', abort.signal).then(() => 'paired', (err) => err.message);
-  await until(async () => (await frames()).filter((f) => f.type === 'start' && f.output === 'DP-6').length === 2);
+  await until(async () => (await frames()).filter((f) => f.type === 'start' && f.output === 'DP-6').length === 3);
   abort.abort();
   check('cancelled (the client went away): rejected, helper quit', /cancelled/.test(await cancelled));
 

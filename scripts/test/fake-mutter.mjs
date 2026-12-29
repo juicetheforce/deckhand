@@ -4,7 +4,8 @@
  * GetCurrentState's monitors, each `(connector, vendor, product, serial)` as
  * mutter names them (measured on GNOME 50.1: `HDMI-1`, `GRA`, `HD Display`,
  * `0x00000000` for the 10.3" panel; `DP-2`, `ACR`, `KA272U`, its serial for
- * the Acer). Modes, logical monitors and properties are left empty.
+ * the Acer). Modes and logical monitors are left empty, and so are properties
+ * but for those a monitor is given a fifth value of: { builtIn, widthMm, heightMm }.
  *
  *   const mutter = await startFakeMutter(busAddress, [['HDMI-1', 'GRA', 'HD Display', '0x00000000']]);
  *   mutter.monitors = [...]      // what the next GetCurrentState says
@@ -27,7 +28,11 @@ class DisplayConfig extends Interface {
     this.state.calls.push('GetCurrentState');
     // `hang`: never answers, as a mutter that is stuck, or a bus closed while it is asked.
     if (this.state.hang) return new Promise(() => undefined);
-    const monitors = this.state.monitors.map((spec) => [spec, [], {}]);
+    const monitors = this.state.monitors.map(([connector, vendor, product, serial, more]) => [
+      [connector, vendor, product, serial],
+      [],
+      more ? { 'is-builtin': new dbus.Variant('b', more.builtIn ?? false), 'width-mm': new dbus.Variant('i', more.widthMm ?? 0), 'height-mm': new dbus.Variant('i', more.heightMm ?? 0) } : {},
+    ]);
     // `delay` ms: answers late, as a busy mutter does.
     if (this.state.delay) return new Promise((resolve) => setTimeout(() => resolve([1, monitors, [], {}]), this.state.delay));
     return [1, monitors, [], {}];

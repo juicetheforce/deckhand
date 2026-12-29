@@ -212,12 +212,15 @@ export async function startDaemon(directory, config, extraDeps = {}, options = {
  * dist/config.js reads it when first imported. Returns stop().
  */
 export async function reloadLikeTheDaemon(daemon, { applyDelayMs = 0, onReload = () => undefined } = {}) {
-  const { loadConfig, watchConfig } = await import(dist('config.js'));
+  const { CONFIG_PATH, loadConfig, watchConfig } = await import(dist('config.js'));
+  const touchMap = await import(dist('services/gnome-touch-map.js'));
   return watchConfig(async () => {
     try {
+      const readAt = await fs.stat(CONFIG_PATH).then((st) => st.mtimeMs, () => Date.now());
       const { config } = await loadConfig();
       daemon.state.config = config;
       daemon.state.lastReload = { ok: true, at: new Date().toISOString() };
+      void touchMap.settle(touchMap.pairedTouchscreens(config), readAt);
       if (daemon.failures.prune(config)) daemon.events.state();
       if (applyDelayMs > 0) await sleep(applyDelayMs);
       await daemon.profiles.applyReload(config, daemon.sessions);

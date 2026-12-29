@@ -60,7 +60,7 @@ export interface ControlDeps {
   /** The audio cache (services/audio.ts cachedState), or null before its first refresh. */
   audioState: () => AudioState | null;
   /** Virtual decks' screens and pairing; absent in tests that have none. */
-  virtual?: Pick<VirtualDriver, 'screens' | 'pair' | 'place' | 'placeNew' | 'inUse' | 'canPlace'>;
+  virtual?: Pick<VirtualDriver, 'screens' | 'pair' | 'touchAstray' | 'place' | 'placeNew' | 'inUse' | 'canPlace'>;
 }
 
 /**
@@ -252,14 +252,17 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
      * the reply names the touchscreen touched, as `decks[key].virtual.touch`
      * keeps it. Waits for the tap (up to a minute); cancelled if this
      * connection closes. The daemon writes nothing — the caller saves it.
+     * `forPlaced`: only to know the touchscreen of a screen with decks placed on
+     * it (`virtual.touchAstray`), and the screen says so.
      */
     async 'virtual.pair'(args, connection) {
       const output = requireString(args, 'output');
+      if (args.forPlaced !== undefined && typeof args.forPlaced !== 'boolean') throw new ControlError('bad_request', '"forPlaced" must be true or false');
       if (!deps.virtual) throw new ControlError('not_found', 'virtual decks are not available');
       const abort = new AbortController();
       connection.onClose(() => abort.abort());
       try {
-        return await deps.virtual.pair(output, abort.signal);
+        return await deps.virtual.pair(output, abort.signal, args.forPlaced as boolean | undefined);
       } catch (err) {
         if (err instanceof PairingError) throw new ControlError(err.code, err.message);
         throw err;
@@ -271,10 +274,11 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
      * the deck is off (services/gnome-touch-map.ts): the editor's, once a
      * pairing is saved — `deck`, its kernel connector `output`, `touch`'s
      * `vendor` and `product`, and `savedAt`, config.json's time once it had it. Writes nothing unless mutter is on the session
-     * bus. Replies `mapped` and what it did, in a few words.
+     * bus. Replies `mapped` and what it did, in a few words. With `screen`, a screen's key, in place of `deck`: for the
+     * decks placed on it, until none is.
      */
     async 'virtual.mapTouch'(args) {
-      const deck = requireString(args, 'deck');
+      const deck = args.screen === undefined ? requireString(args, 'deck') : touchMap.screenOwner(requireString(args, 'screen'));
       const output = requireString(args, 'output');
       const touch = args.touch as { vendor?: unknown; product?: unknown } | undefined;
       if (typeof touch?.vendor !== 'string' || typeof touch.product !== 'string' || !touchMap.modelOf({ vendor: touch.vendor, product: touch.product })) {
@@ -283,6 +287,15 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
       if (args.savedAt !== undefined && (typeof args.savedAt !== 'number' || !Number.isFinite(args.savedAt))) throw new ControlError('bad_request', '"savedAt" must be a time in ms');
       // When config.json had the pairing; without it, now (before any queue).
       return touchMap.mapPairing(deck, output, { vendor: touch.vendor, product: touch.product }, (args.savedAt as number | undefined) ?? Date.now());
+    },
+
+    /**
+     * On GNOME, the screens touches may miss (`screens`, by connector): a touchscreen is attached that nobody has mapped
+     * and GNOME cannot place, so a deck placed on one of them may not be touched. The tap (`virtual.pair`, `forPlaced`)
+     * says which touchscreen it is, and `virtual.mapTouch` sends its touches there. None anywhere else.
+     */
+    async 'virtual.touchAstray'() {
+      return { screens: (await deps.virtual?.touchAstray()) ?? [] };
     },
 
     /** The pairing of `deck` removed: on GNOME, what its touchscreen's mapping was before is put back. */

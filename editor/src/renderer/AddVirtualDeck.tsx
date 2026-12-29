@@ -22,6 +22,10 @@ import { Banner, Slider, Switch } from './settings-ui.js';
  * (src/drivers/placing.ts); one drawn out is given its first page after that.
  *
  * **Nothing is saved until the end**, so Cancel and Esc add nothing, at any step.
+ *
+ * On GNOME one step may follow, with the deck made: a touchscreen GNOME cannot tell
+ * the screen of sends its touches to another, so the tap is offered that says which
+ * it is. A deck's row offers it as well (VirtualDecksSettings.tsx).
  */
 
 type Step =
@@ -31,12 +35,17 @@ type Step =
   | { at: 'tap' }
   | { at: 'size'; pairing: PairReply; grid: GridState }
   /** Drawn out: its first page. */
-  | { at: 'page'; placed: PlaceNewReply; grid: GridState; blank: boolean; template: string | null };
+  | { at: 'page'; placed: PlaceNewReply; grid: GridState; blank: boolean; template: string | null }
+  /** Made, on a screen touches may miss: the tap offered, or waited for. Its editing waits behind Settings, with `blank`. */
+  | { at: 'touch'; deck: string; screen: string; blank: boolean; tapping: boolean };
 
 /** The daemon's "nothing was tapped", in words that say what to do. */
 export function pairingError(error: string, screen: string): string {
   return /nothing was tapped/.test(error) ? `No touch was detected on ${screen}. It may not be the screen with the touchscreen: choose another.` : error;
 }
+
+/** The same for a deck placed there, which stays where it is. */
+export const touchError = (error: string, screen: string): string => (/nothing was tapped/.test(error) ? `No touch was detected on ${screen}.` : error);
 
 /** A name for it until the person gives one: "Deck 2", numbered from how many virtual decks there are, and no deck's already. */
 export function suggestedName(labels: ReadonlyArray<string>): string {
@@ -64,6 +73,8 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
   const [texture, setTexture] = useState<string | null>(null);
   /** Out on the screens, or saving. */
   const [busy, setBusy] = useState(false);
+  /** The screens touches may miss (GNOME). */
+  const [astray, setAstray] = useState<string[]>([]);
   /** Closed while something was still on its way: what comes of it is dropped. */
   const closed = useRef(false);
 
@@ -73,14 +84,16 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
       setScreens(reply.result);
       if (reply.result.canPlace === false) setTouch(reply.result.touchscreens.length > 0);
     });
+    void window.deckhand.touchAstray().then(setAstray);
   }, []);
 
   const cancel = () => {
     if (closed.current) return;
     closed.current = true;
-    if (step.at === 'tap' || step.at === 'size') void window.deckhand.cancelPairing();
+    if (step.at === 'tap' || step.at === 'size' || (step.at === 'touch' && step.tapping)) void window.deckhand.cancelPairing();
     if (busy) void window.deckhand.cancelPlacing();
     onClose();
+    if (step.at === 'touch' && step.blank) window.close();
   };
 
   // A laptop's own first, where a missing deck comes up too.
@@ -154,14 +167,31 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
       return setError(noActiveProfile);
     }
     setBusy(true);
+    const offer = astray.includes(placed.output);
     const result = await window.deckhand.addPlacedDeck(
       { kind: 'addPlacedDeck', name: name.trim() || suggested, output: placed.output, place: placed.place, panel, ...(page ? { page } : {}), background: texture !== null ? { texture } : null, profile: profile.id, pageName: 'Main', ...(showName ? { showName } : {}) },
       blank,
+      offer,
     );
     setBusy(false);
     if (!result.ok) return setError(result.error);
+    if (offer && result.deck !== null) return setStep({ at: 'touch', deck: result.deck, screen: placed.place.screenName ?? placed.output, blank, tapping: false });
     closed.current = true;
     onClose();
+  };
+
+  const setUpTouch = async (at: Extract<Step, { at: 'touch' }>) => {
+    setError(null);
+    setStep({ ...at, tapping: true });
+    const reply = await window.deckhand.setUpTouch(at.deck);
+    if (closed.current) return;
+    if (!reply.ok && reply.code !== 'cancelled') {
+      setStep({ ...at, tapping: false });
+      return setError(touchError(reply.error, at.screen));
+    }
+    closed.current = true;
+    onClose();
+    if (at.blank) window.close();
   };
 
   const addDrawn = ({ placed, grid: size, blank, template }: Extract<Step, { at: 'page' }>) => {
@@ -184,7 +214,7 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
   );
 
   return (
-    <Modal label="Add a virtual deck" count={step.at === 'where' ? '1 of 2' : '2 of 2'} onCancel={cancel} data-vd-step={step.at}
+    <Modal label="Add a virtual deck" count={step.at === 'where' ? '1 of 2' : step.at === 'touch' ? undefined : '2 of 2'} onCancel={cancel} data-vd-step={step.at}
       footer={
         step.at === 'where' ? (
           <>
@@ -205,6 +235,12 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
             <span className="vd-space" />
             {cancelButton}
             <button className="vd-button vd-button-go" disabled={busy} onClick={() => addDrawn(step)} data-vd="finish-add">Add</button>
+          </>
+        ) : step.at === 'touch' ? (
+          <>
+            <span className="vd-space" />
+            <button className="vd-button" onClick={cancel} data-vd={step.tapping ? 'cancel-tap' : 'skip-touch'}>{step.tapping ? 'Cancel' : 'Skip'}</button>
+            {!step.tapping && <button className="vd-button vd-button-go" onClick={() => void setUpTouch(step)} data-vd="set-up-touch">Set up touch</button>}
           </>
         ) : (
           <>
@@ -284,13 +320,19 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
           {!drawOut && <GridPreview columns={grid.columns} rows={grid.rows} side={grid.key} texture={texture} name={showName ? name.trim() || suggested : null} />}
         </>
       )}
-      {step.at === 'tap' && (
+      {(step.at === 'tap' || (step.at === 'touch' && step.tapping)) && (
         <>
           <span className="sp-row-title">Tap the screen that says “Tap this screen”</span>
           <p className="muted small">
-            Enter your password first if asked: until you tap, Deckhand can read every touchscreen; after, only the one you tapped. You have
+            Enter your password first if asked: until you tap, Deckhand can read every touchscreen; after, {step.at === 'tap' ? 'only the one you tapped' : 'none'}. You have
             30 seconds from when the screen says to tap.
           </p>
+        </>
+      )}
+      {step.at === 'touch' && !step.tapping && (
+        <>
+          <span className="sp-row-title">Is {step.screen} a touchscreen?</span>
+          <p className="muted small">GNOME may send its touches to another screen until you tap it once.</p>
         </>
       )}
       {step.at === 'size' && (

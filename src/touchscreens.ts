@@ -10,8 +10,8 @@ import type { TouchDeviceDef } from './types.js';
  * one** (the Xeneon Edge's controller: `9LQ0172005164`), **else by its
  * vendor and product and the port it hangs from** (udev's `ID_PATH`; the
  * 10.3" panel's ILITEK has no serial). The pairing tap is what links a
- * touchscreen to its screen: nothing else does on either machine measured. **Its reported physical size is never used**: both
- * controllers measured misreport it.
+ * touchscreen to its screen: nothing else does on either machine measured. **Its reported physical size never says which screen
+ * it is**: both controllers measured misreport it. It is kept because GNOME goes by it (services/gnome-touch-map.ts).
  *
  * A touchscreen's **siblings** are the other input nodes of the same physical
  * device — the ILITEK's "Mouse" twin is on another USB interface of the same
@@ -42,6 +42,9 @@ export interface InputNode {
   serial?: string;
   /** udev's ID_PATH: the port it hangs from. */
   idPath?: string;
+  /** Its size as it reports it, which udev works out; 0 when it does not. */
+  widthMm: number;
+  heightMm: number;
   /** The physical device it belongs to (a USB device, else its own parent): siblings share it. */
   physical: string;
 }
@@ -118,6 +121,8 @@ export function listInputNodes(inputDir = INPUT_DIR, udevDir = UDEV_DATA_DIR): I
       product: product.toLowerCase(),
       serial,
       idPath: props?.get('ID_PATH') || undefined,
+      widthMm: Number(props?.get('ID_INPUT_WIDTH_MM')) || 0,
+      heightMm: Number(props?.get('ID_INPUT_HEIGHT_MM')) || 0,
       physical: usb ?? path.dirname(input),
     });
   }

@@ -10,7 +10,7 @@ import { BACKUP_DIR, STATE_DIR } from '../../../src/backups.js';
 import { CONFIG_PATH, DEFAULTS, expandPath, loadConfig } from '../../../src/config.js';
 import { socketPath } from '../../../src/control/server.js';
 import { parseCombo } from '../../../src/keymap.js';
-import type { DiscordList, ObsList, TwitchList, VtsList } from '../../../src/control/protocol.js';
+import type { DiscordList, ObsList, PairReply, TwitchList, VtsList } from '../../../src/control/protocol.js';
 import type { ActionDef, ButtonDef } from '../../../src/types.js';
 import type { Appearance, DaemonResult, DeleteProfileResult, EditorSnapshot, IconFolderResult, IconSearchResult, ObsForm, ObsSaveResult, SleepSettings, SettingsSection, StoreView, WindowState } from '../shared/bridge.js';
 import { MAX_SHOWN_DECKS, type NewDeckAt, type VirtualDeckRow, VirtualDecksView } from '../shared/bridge.js';
@@ -26,7 +26,7 @@ import { BUILTIN_FOLDER, BUILTIN_PREFIX, iconUrl, isPairIconField, type PairIcon
 import { LAYERS, type LayerName } from '../../../src/value-controls.js';
 import { cleanSettingsPatch, deckOptions, DEFAULT_SETTINGS, readSettings, type AppSettings, type DeckOption } from '../shared/settings.js';
 import { ConfigStore } from './config-store.js';
-import { DaemonClient, DaemonError, mapTouchscreen, pairScreen, placeDecks, placeNewDeck, turnOffVirtualDecks, unmapTouchscreen, type NewDeckAsk } from './daemon-client.js';
+import { DaemonClient, DaemonError, mapScreenTouch, mapTouchscreen, pairScreen, placeDecks, placeNewDeck, turnOffVirtualDecks, unmapTouchscreen, type NewDeckAsk } from './daemon-client.js';
 import type { ScreenSize } from '../../../src/panel-presets.js';
 import type { Config, DeckDef, LayoutDef } from '../../../src/types.js';
 import { deckBox, frameOf } from '../../../src/deck-place.js';
@@ -1063,8 +1063,8 @@ function registerIpc(): void {
       return { ok: false, error: (err as Error).message };
     }
   });
-  ipcMain.handle('pairScreen', async (event, output: unknown) => {
-    if (!fromSettingsWindow(event) || typeof output !== 'string' || output === '') return { ok: false, code: 'not_allowed', error: 'not allowed' };
+  /** "Tap this screen" on a connector, and which touchscreen was tapped: with the touchscreens' temporary access held in `access` when it was. */
+  const tapOn = async (output: string, forPlaced: boolean): Promise<{ ok: true; result: PairReply } | { ok: false; code: string; error: string }> => {
     const path = socketPath();
     if (path === null) return { ok: false, code: 'not_connected', error: 'XDG_RUNTIME_DIR is not set, so the daemon cannot be reached.' };
     pairing?.abort();
@@ -1080,7 +1080,7 @@ function registerIpc(): void {
         return { ok: false, code: 'cancelled', error: 'cancelled' };
       }
       access = granted;
-      return { ok: true, result: await pairScreen(path, output, mine.signal) };
+      return { ok: true, result: await pairScreen(path, output, mine.signal, forPlaced) };
     } catch (err) {
       access?.cancel();
       access = null;
@@ -1088,6 +1088,32 @@ function registerIpc(): void {
       return { ok: false, code: err instanceof DaemonError ? err.code : 'internal', error: (err as Error).message };
     } finally {
       if (pairing === mine) pairing = null;
+    }
+  };
+  ipcMain.handle('pairScreen', async (event, output: unknown) =>
+    fromSettingsWindow(event) && typeof output === 'string' && output !== '' ? tapOn(output, false) : { ok: false, code: 'not_allowed', error: 'not allowed' },
+  );
+  // The screens touches may miss, on GNOME: asked only while Settings › Decks shows a deck placed on one, or adds one.
+  ipcMain.handle('touchAstray', async (event) => (fromSettingsWindow(event) ? daemon.touchAstray().catch(() => []) : []));
+  // The tap for a deck placed on a touchscreen GNOME has no mapping for. No deck reads that touchscreen, so the
+  // access is only for the tap: dropped once it is made, and never a rule.
+  ipcMain.handle('setUpTouch', async (event, key: unknown) => {
+    const virtual = fromSettingsWindow(event) && typeof key === 'string' ? store?.state().config.decks?.[key]?.virtual : undefined;
+    const path = socketPath();
+    if (!virtual?.place || path === null) return { ok: false, code: 'not_allowed', error: 'not allowed' };
+    const output = daemon.view().status?.decks.find((d) => d.serial === key)?.output ?? virtual.output;
+    const tapped = await tapOn(output, true);
+    access?.cancel();
+    access = null;
+    if (!tapped.ok) return tapped.code === 'not_authorized' ? { ...tapped, error: 'Not set up: it needs your password.' } : tapped;
+    // As old as the file that has the deck: one written since without any on that screen wins (services/gnome-touch-map.ts).
+    const savedAt = await fs.stat(CONFIG_PATH).then((st) => st.mtimeMs, () => Date.now());
+    try {
+      const { mapped, shared, says } = await mapScreenTouch(path, virtual.place.screen, output, tapped.result.touch, savedAt);
+      // One of two touchscreens of a model is a known limit, which the journal says.
+      return mapped || shared ? { ok: true } : { ok: false, code: 'not_mapped', error: `Not set up: ${says}.` };
+    } catch (err) {
+      return { ok: false, code: 'internal', error: `Not set up: ${(err as Error).message}` };
     }
   });
   /**
@@ -1139,7 +1165,7 @@ function registerIpc(): void {
   ipcMain.handle('cancelPlacing', (event) => {
     if (fromSettingsWindow(event)) placing?.abort();
   });
-  ipcMain.handle('addPlacedDeck', async (event, edit: Extract<Edit, { kind: 'addPlacedDeck' }>, blank: unknown) => {
+  ipcMain.handle('addPlacedDeck', async (event, edit: Extract<Edit, { kind: 'addPlacedDeck' }>, blank: unknown, more: unknown) => {
     if (!fromSettingsWindow(event) || !store || edit?.kind !== 'addPlacedDeck') return { ok: false, error: 'not allowed' };
     const result = store.apply(edit);
     if (!result.ok) return { ok: false, error: result.error };
@@ -1147,9 +1173,9 @@ function registerIpc(): void {
     await store.flush();
     const { deckKey, pageId } = result.result;
     if (deckKey && pageId) window?.webContents.send('showDeck', { serial: deckKey, profile: edit.profile, page: pageId, blank: blank === true } satisfies NewDeckAt);
-    // An empty layout is made in the editor, which Settings lies over.
-    if (blank === true) settingsWindow?.close();
-    return { ok: true };
+    // An empty layout is made in the editor, which Settings lies over: closed now, unless its dialog has something left to ask, and then closes it itself.
+    if (blank === true && more !== true) settingsWindow?.close();
+    return { ok: true, deck: deckKey ?? null };
   });
   ipcMain.handle('removePlacedDeck', async (event, key: unknown) =>
     fromSettingsWindow(event) && typeof key === 'string' ? removeDeckKeepingACopy(deleteDeps(), key) : { ok: false, error: 'not allowed' },

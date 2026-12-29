@@ -391,6 +391,13 @@ export interface DeckhandBridge {
   /** "Tap this screen" on a connector, waiting for the tap (`virtual.pair`); cancelPairing ends it. One at a time. */
   pairScreen(output: string): Promise<{ ok: true; result: PairReply } | { ok: false; code: string; error: string }>;
   cancelPairing(): Promise<void>;
+  /**
+   * On GNOME, the connectors of the screens touches may miss: one of them may be a touchscreen that GNOME cannot tell which
+   * screen it is, so that a deck placed there is not touched. Empty anywhere else, and once it is mapped.
+   */
+  touchAstray(): Promise<string[]>;
+  /** The tap for a placed deck's screen, which then gets that touchscreen's touches; cancelPairing ends it. Nothing is paired. */
+  setUpTouch(key: string): Promise<{ ok: true } | { ok: false; code: string; error: string }>;
   /** Reposition…: every placed deck that is on can be put somewhere by hand, on the screens themselves, and is saved there. Answers when that is over; code `cancelled` on Esc. */
   placeDecks(): Promise<{ ok: true } | { ok: false; code: string; error: string }>;
   /**
@@ -400,8 +407,11 @@ export interface DeckhandBridge {
    */
   placeNewDeck(ask: { output: string; name: string; grid?: { columns: number; rows: number; key: number }; texture?: string; showName?: boolean }): Promise<{ ok: true; result: PlaceNewReply } | { ok: false; code: string; error: string }>;
   cancelPlacing(): Promise<void>;
-  /** Make the deck placed, and show it in the editor: in Edit layout, empty, with `blank`, and Settings closes. */
-  addPlacedDeck(edit: Extract<Edit, { kind: 'addPlacedDeck' }>, blank: boolean): Promise<{ ok: true } | { ok: false; error: string }>;
+  /**
+   * Make the deck placed, and show it in the editor: in Edit layout, empty, with `blank`, and Settings closes, unless the
+   * dialog has `more` to ask first. Answers with its key.
+   */
+  addPlacedDeck(edit: Extract<Edit, { kind: 'addPlacedDeck' }>, blank: boolean, more: boolean): Promise<{ ok: true; deck: string | null } | { ok: false; error: string }>;
   /** Remove… on a deck placed on a screen: it and its pages go, once a copy of the configuration is kept. */
   removePlacedDeck(key: string): Promise<{ ok: true } | { ok: false; error: string }>;
   /** A deck just added from Settings, to be shown in the editor (main window only). */

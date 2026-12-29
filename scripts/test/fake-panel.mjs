@@ -46,6 +46,7 @@
  * ("output-lost"), as KWin does when a screen wakes; SIGHUP: it is back
  * (ready again). The real helper waits for its output rather than exiting.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -166,8 +167,8 @@ process.stdin.on('data', (chunk) => {
       const h = body.readUInt32LE(12);
       const px = body.subarray(16);
       // The first pixel, for checking what was drawn without logging megabytes.
-      // A small image whole (base64), so a test can read any of its pixels.
-      record({ type, x: body.readInt32LE(0), y: body.readInt32LE(4), w, h, bytes: px.length, first: [...px.subarray(0, 4)], ...(px.length <= Number(process.env.FAKE_PANEL_RGBA_MAX ?? 64 * 64 * 4) ? { rgba: px.toString('base64') } : {}) });
+      // A small image whole (base64), so a test can read any of its pixels; `sum` tells any two apart.
+      record({ type, sum: createHash('sha1').update(px).digest('hex'), x: body.readInt32LE(0), y: body.readInt32LE(4), w, h, bytes: px.length, first: [...px.subarray(0, 4)], ...(px.length <= Number(process.env.FAKE_PANEL_RGBA_MAX ?? 64 * 64 * 4) ? { rgba: px.toString('base64') } : {}) });
       acks = acks.then(() => new Promise((resolve) => setTimeout(resolve, ackMs))).then(() => say({ ev: 'drawn' }));
     } else if (type === 'B') {
       record({ type, percent: body[0] });
@@ -190,7 +191,7 @@ process.stdin.on('data', (chunk) => {
       // Follow a contact: the real helper reports its moves from then on; a test says them itself.
       record({ type, contact: body.readUInt32LE(0) });
     } else if (type === 'H') {
-      record({ type, on: body[0] === 1, by: process.pid });
+      record({ type, on: body[0] === 1, by: process.pid, ms: Date.now() });
     } else if (type === 'L') {
       record({ type, on: body[0] === 1 });
     } else if (type === 'W') {
@@ -220,7 +221,7 @@ process.stdin.on('data', (chunk) => {
     } else if (type === 'C') {
       record({ type });
     } else if (type === 'Q') {
-      record({ type });
+      record({ type, ms: Date.now() });
       acks.then(() => process.exit(0));
     }
   }

@@ -1,7 +1,10 @@
 /**
  * On GNOME, a paired touchscreen's mapping (src/services/gnome-touch-map.ts):
  * written at pairing, put back at removal and at uninstall, as it was before —
- * unset, or a value — and never written without mutter on the session bus.
+ * unset, or a value — and never written without mutter on the session bus. And one
+ * written for a screen with decks placed on it, which they share: put back with the
+ * last of them. And which screens a touch may miss: only with a touchscreen nobody
+ * has mapped and mutter cannot place.
  * A fake mutter on a private bus standing in for the session bus
  * (scripts/test/fake-mutter.mjs), and a stand-in dconf on a scratch database
  * that logs every call (scripts/test/fake-dconf.mjs), so "nothing written" is
@@ -85,6 +88,7 @@ try {
   await map.settle(new Map(), Date.now());
   check('not GNOME: removing a pairing or starting changes nothing, and runs no dconf', calls().length === 0 && db()[KEY] === PANEL_VALUE && record() !== null, calls().join(' | '));
   const away = await map.restoreAll();
+  check('not GNOME: no screen is said to be missed, and dconf is not run', JSON.stringify(await map.astray(['DP-2', 'HDMI-A-1'], [{ ...TOUCH, name: 'T', widthMm: 0, heightMm: 0 }])) === '[]' && calls().length === 0, calls().join(' | '));
   check('not GNOME: uninstalling leaves it, and says what to run on GNOME', calls().length === 0 && db()[KEY] === PANEL_VALUE && away.length === 1 && away[0].includes(`dconf reset ${KEY}`), away.join(' | '));
 
   const mutter = await startFakeMutter(busAddress, [ACER, PANEL]);
@@ -184,6 +188,84 @@ try {
     check('paired again on another connector: written afresh, the first before kept', db()[KEY].endsWith("'HDMI-2']") && record()?.touchscreens['222a:0001']?.before === "['X', 'Y', 'Z']", JSON.stringify(record()));
     await map.releasePairing('GRA-544b');
     check('…removed: the value from before the first pairing', db()[KEY] === "['X', 'Y', 'Z']", db()[KEY]);
+
+    // ---- decks placed on a screen: the mapping is the screen's, and they share it ----
+    {
+      const on = (screen, more = {}) => ({ virtual: { output: 'HDMI-A-1', place: { screen, corner: 'top-left', offset: { x: 0, y: 0 }, size: { width: 100, height: 100 } }, ...more } });
+      const owners = (decks) => map.pairedTouchscreens({ decks });
+      const SCREEN = map.screenOwner('GRA-544b');
+      mutter.monitors = [ACER, PANEL];
+      await fresh({ [KEY]: "['X', 'Y', 'Z']" });
+      const at = Date.now() - 1000;
+      await map.settle(owners({ one: on('GRA-544b'), two: on('GRA-544b') }), at);
+      result = await map.mapPairing(SCREEN, 'HDMI-A-1', TOUCH, at);
+      check('a screen with decks placed on it: mapped as a pairing is, what was there before kept', result.mapped && db()[KEY] === PANEL_VALUE && record()?.touchscreens['222a:0001']?.before === "['X', 'Y', 'Z']", `${JSON.stringify(result)} ${JSON.stringify(record())}`);
+      await map.settle(owners({ two: on('GRA-544b') }), at + 100);
+      check('…one of the two removed: kept', db()[KEY] === PANEL_VALUE && record() !== null, JSON.stringify(record()));
+      await map.settle(owners({ two: on('ACR-0afd'), 'GRA-544b': { virtual: { output: 'HDMI-A-1' } } }), at + 200);
+      check('…the last moved to another screen: put back as it was', db()[KEY] === "['X', 'Y', 'Z']" && record() === null, `${db()[KEY]} ${JSON.stringify(record())}`);
+
+      // The touchscreen paired as a deck of its own as well, and each let go in turn.
+      await fresh();
+      await map.settle(owners({ one: on('GRA-544b') }), at + 300);
+      await map.mapPairing(SCREEN, 'HDMI-A-1', TOUCH, at + 300);
+      result = await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH, at + 400);
+      check('its touchscreen paired as a deck too: one mapping for both', result.mapped && db()[KEY] === PANEL_VALUE && Object.keys(record().touchscreens['222a:0001'].decks).length === 2, JSON.stringify(record()));
+      await map.settle(owners({ 'GRA-544b': { virtual: { output: 'HDMI-A-1', touch: { vendor: '222a', product: '0001' } } } }), at + 500);
+      check('…the decks placed there gone: kept for the pairing', db()[KEY] === PANEL_VALUE, JSON.stringify(db()));
+      await map.releasePairing('GRA-544b');
+      check('…and unset with that', !(KEY in db()) && record() === null, JSON.stringify(record()));
+
+      // Another touchscreen tapped for the same screen: the first one's is put back.
+      await fresh();
+      await map.settle(owners({ one: on('GRA-544b') }), at + 600);
+      await map.mapPairing(SCREEN, 'HDMI-A-1', TOUCH, at + 600);
+      await map.mapPairing(SCREEN, 'HDMI-A-1', { vendor: '0eef', product: 'c000' }, at + 600);
+      check('another touchscreen for that screen: the first one\'s mapping is put back', !(KEY in db()) && Object.keys(db()).length === 1, JSON.stringify(db()));
+
+      // Set up while the last deck there is being removed: the newer configuration wins.
+      await fresh();
+      await map.settle(owners({}), at + 800);
+      result = await map.mapPairing(SCREEN, 'HDMI-A-1', TOUCH, at + 700);
+      check('no deck is placed there any more by the time it is written: nothing written', !result.mapped && !(KEY in db()) && record() === null, `${JSON.stringify(result)} ${JSON.stringify(db())}`);
+    }
+
+    // ---- which screens a touch may miss: asked before the tap is offered ----
+    {
+      const ILITEK = { vendor: '222a', product: '0001', name: 'ILITEK ILITEK-TP', widthMm: 528, heightMm: 300 };
+      const LAPTOP = ['eDP-1', 'BOE', '0x0d79', '0x00000000', { builtIn: true, widthMm: 345, heightMm: 215 }];
+      const [Panel, Acer] = [[...PANEL, { widthMm: 243, heightMm: 91 }], [...ACER, { widthMm: 597, heightMm: 336 }]];
+      const BOTH = ['DP-2', 'HDMI-A-1'];
+      const asks = async (connectors, attached) => JSON.stringify(await map.astray(connectors, attached));
+      mutter.monitors = [Acer, Panel];
+      await fresh();
+      let got = await asks(BOTH, [ILITEK]);
+      check('a touchscreen nobody has mapped, and no screen of the computer\'s own: a touch may miss either screen', got === JSON.stringify(BOTH), got);
+      check('…found by reading alone', calls().join() === `read ${KEY}` && record() === null, calls().join(' | '));
+      await fresh({ [KEY]: PANEL_VALUE });
+      got = await asks(BOTH, [ILITEK]);
+      check('mapped already, by hand or by Deckhand: none', got === '[]', got);
+      await fresh({ [KEY]: "['', '', '']" });
+      got = await asks(BOTH, [ILITEK]);
+      check('…or set to what mutter takes as set: none', got === '[]', got);
+      await fresh();
+      mutter.monitors = [LAPTOP, Acer, Panel];
+      got = await asks(['eDP-1', ...BOTH], [ILITEK]);
+      check('a laptop: mutter sends it to the laptop\'s own screen, so a touch may miss the others', got === JSON.stringify(BOTH), got);
+      mutter.monitors = [Acer, Panel];
+      got = await asks(BOTH, [{ ...ILITEK, widthMm: 250, heightMm: 94 }]);
+      check('one as large as a screen, which mutter then knows it by: none, and nothing read', got === '[]' && calls().filter((c) => c.startsWith('read')).length === 1, `${got} ${calls().join(' | ')}`);
+      got = await asks(BOTH, [{ ...ILITEK, widthMm: 250, heightMm: 120 }]);
+      check('…as wide and not as high: not known by it', got === JSON.stringify(BOTH), got);
+      got = await asks(BOTH, [{ ...ILITEK, name: 'Gra Touch 2' }]);
+      check('one with a screen\'s maker in its name, the same: none', got === '[]', got);
+      got = await asks(BOTH, []);
+      check('none attached that no deck is paired with: none', got === '[]', got);
+      mutter.monitors = [Panel];
+      got = await asks(['HDMI-A-1'], [ILITEK]);
+      check('a computer with one screen: a touch cannot miss it', got === '[]', got);
+      mutter.monitors = [ACER, PANEL];
+    }
 
     // ---- a write that fails keeps nothing ----
     mutter.monitors = [ACER, PANEL];
