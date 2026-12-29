@@ -214,6 +214,7 @@ static struct fit now;
 static XRectangle screen_now; /* the screen it is on, in X11's pixels */
 static struct { int x, y, w, h, strip; } window_at; /* the window as last put, an overlay's two as one */
 static int up; /* it is shown */
+static unsigned long down_since; /* the request that last took it down */
 
 static int gcd(int a, int b) {
   while (b) { int rest = a % b; a = b; b = rest; }
@@ -878,6 +879,10 @@ int x11_dispatch(void) {
       if (e.xclient.message_type == new_manager && (Atom)e.xclient.data.l[1] == manager && !managed) ask_manager();
     } else if (!pressable) {
       continue;
+    } else if ((long)(e.xany.serial - down_since) < 0) {
+      /* Of the mouse or a finger from before the window was last taken down, and only read now: that lifted them all, and
+       * for a press told of after it no lift would come. */
+      continue;
     } else if (e.type == GenericEvent && xi_opcode && e.xcookie.extension == xi_opcode) {
       if (!x.XGetEventData(dpy, &e.xcookie)) continue;
       finger(e.xcookie.data);
@@ -933,7 +938,10 @@ void x11_hide(void) {
       fingers[i].used = 0;
     }
   }
-  if (up && strip) x.XUnmapWindow(dpy, strip);
-  if (up) x.XUnmapWindow(dpy, win);
+  if (up) {
+    down_since = NextRequest(dpy);
+    if (strip) x.XUnmapWindow(dpy, strip);
+    x.XUnmapWindow(dpy, win);
+  }
   up = 0;
 }
