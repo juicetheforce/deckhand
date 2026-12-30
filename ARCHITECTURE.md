@@ -277,18 +277,20 @@ is added, for every page made without a choice.
   only the tap can tell. Mutter's own guess is not taken for right: it goes by the size a
   touchscreen says it has, which was wrong on both measured, one of them saying a 24-inch
   screen's. It is asked by reading alone, as Settings › Decks shows a placed deck, as one is
-  added, and again when the number of touchscreens no deck is paired with is another, which
-  the daemon counts as one comes or goes and with each config. **Once a tap is made it can
-  be made again, from a deck on any other screen** (`again`), the computer's own among them,
-  since a laptop's touchscreen is on USB on many: made while the wrong screen asked, it
-  sends a touchscreen to a screen it is not on, and only the person can know. Adding a deck
-  asks nothing more, and a mapping made by hand, or a pairing's, is left alone. The record
-  keeps which touchscreen was tapped, by its serial or else its port, so of two of a model
-  the one tapped again moves, and the other, for which GNOME has no setting of its own, is
-  refused and told so, on a second panel of the same kind too. **Only the touchscreens it is
-  about are read for the tap, and grabbed**: a finger on another says nothing, and the
-  desktop, which would send this one to another screen, does not have it to press something
-  there. The decks on the screen stay up, reading nothing themselves.
+  added, and again when the screens connected, or the touchscreens no deck is paired with,
+  are others, which the daemon says by a number in its status (`touchVersion`). **Once a tap
+  is made it can be made again, from a deck on any other screen** (`again`), the computer's
+  own among them, since a laptop's touchscreen is on USB on many: made while the wrong
+  screen asked, it sends a touchscreen to a screen it is not on, and only the person can
+  know. Adding a deck asks nothing more, and a mapping made by hand, or a pairing's, is left
+  alone. The record keeps which touchscreen was tapped, by its serial or else its port, so
+  of two of a model the one tapped again moves, and the other, for which GNOME has no
+  setting of its own, is refused and told so, on a second panel of the same kind too. **Only
+  the touchscreens it is about are read for the tap, and grabbed**: a finger on another says
+  nothing, and the desktop, which would send this one to another screen, does not have it to
+  press something there, nor by another node of the same device, a "mouse" that may click
+  with it, where Deckhand may read that. The decks on the screen stay up, reading nothing
+  themselves.
 - **No touch runs an action while the session is locked or not the active
   one**, as logind's `LockedHint` and `Active` say, followed by their change
   signals; if they cannot be read, touches are refused. Reading the device
