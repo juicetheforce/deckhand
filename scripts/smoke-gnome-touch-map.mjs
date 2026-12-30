@@ -219,6 +219,20 @@ try {
       check('one of the two paired for a second deck: the screen of the last, the first deck\'s kept', result.mapped && db()[KEY] === PANEL_VALUE && said() === '["ACR-0afd","GRA-544b"]', `${db()[KEY]} ${said()}`);
       await map.releasePairing('GRA-544b');
       await map.releasePairing('ACR-0afd');
+      // Two panels alike, which share a key as they share all they say of themselves, with decks placed on each.
+      mutter.monitors = [PANEL, ['HDMI-2', ...PANEL.slice(1)]];
+      const [FIRST, SECOND] = ['HDMI-1', 'HDMI-2'].map((at) => `['GRA', 'HD Display', '0x00000000', '${at}']`);
+      await map.mapPairing(GRA, 'HDMI-A-1', ONE, Date.now(), true);
+      const kept = JSON.stringify(record());
+      result = await map.mapPairing(GRA, 'HDMI-A-2', TWO, Date.now(), true);
+      check('two panels alike, each tapped for its own: the first one\'s stays, and the second is told so', !result.mapped && /one screen, that of the decks placed on GRA-544b at HDMI-1$/.test(result.says) && db()[KEY] === FIRST && JSON.stringify(record()) === kept, `${JSON.stringify(result)} ${db()[KEY]} ${JSON.stringify(record())}`);
+      result = await map.mapPairing(GRA, 'HDMI-A-1', ONE, Date.now(), true);
+      check('…the first tapped there again: as it was', result.mapped && db()[KEY] === FIRST, `${JSON.stringify(result)} ${db()[KEY]}`);
+      result = await map.mapPairing(GRA, 'HDMI-A-2', ONE, Date.now(), true);
+      check('…and tapped for the second: it is on that one', result.mapped && db()[KEY] === SECOND, `${JSON.stringify(result)} ${db()[KEY]}`);
+      await map.releasePairing(GRA);
+      check('…unset with the last deck on either', !(KEY in db()) && record() === null, JSON.stringify(record()));
+      mutter.monitors = [ACER, PANEL];
       // One said of neither, as a build before kept it: nothing is taken for the same as nothing.
       const { path: _, ...unnamed } = ONE;
       await map.mapPairing(ACR, 'DP-2', unnamed, Date.now(), true);
@@ -394,6 +408,11 @@ try {
       await mutter.sends({ '/dev/input/event7': 'eDP-1', '/dev/input/event8': 'eDP-1' });
       got = await asks(['eDP-1', ...BOTH], [ELAN]);
       check('…its own touchscreen, not on USB: none, on the others either', got === '[]', got);
+      // On USB, as many are, a laptop's own is any other's like: tapped for the screen beside it, the way back is on the laptop's.
+      await map.mapPairing(map.screenOwner('ACR-0afd'), 'DP-2', TOUCH);
+      got = `${await asks(['eDP-1', 'DP-2'], [ILITEK])} ${await again(['eDP-1', 'DP-2'], [ILITEK])}`;
+      check('…on USB, and tapped for the screen beside it: it can be tapped for on its own', got === '[] ["eDP-1"]', got);
+      await fresh();
       got = await taps([ELAN, ILITEK]);
       check('…and that one is not what a tap is waited for on', got === '/dev/input/event8', got);
       mutter.monitors = [[...ACER, { off: true }], PANEL, ['DP-3', 'TST', 'Third', '1']];
@@ -466,7 +485,8 @@ try {
       for (const [what, there, want, first, last] of [
         ['two of the model attached: the first one\'s screen stays', two, ACER_VALUE, { path: 'usb1' }, { path: 'usb2' }],
         ['…the same one tapped again, by its port: the last tap says whose it is', two, PANEL_VALUE, { path: 'usb1' }, { path: 'usb1' }],
-        ['…and by its serial, on whichever port', two, PANEL_VALUE, { serial: 'A', path: 'usb1' }, { serial: 'A', path: 'usb2' }],
+        ['…and by its serial, on whichever port', [{ ...one, serial: 'A' }, { ...two[1], serial: 'B' }], PANEL_VALUE, { serial: 'A', path: 'usb1' }, { serial: 'A', path: 'usb2' }],
+        ['…a serial both of them say, as some makers write the same in each: the first one\'s stays', two.map((t) => ({ ...t, serial: 'A' })), ACER_VALUE, { serial: 'A' }, { serial: 'A' }],
         ['one, with two nodes of its own: the last tap says whose it is', [one, { ...one }], PANEL_VALUE, {}, {}],
       ]) {
         await fresh();

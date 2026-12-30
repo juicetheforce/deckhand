@@ -70,6 +70,7 @@ Object.assign(process.env, {
   DECKHAND_DCONF: path.join(REPO, 'scripts/test/fake-dconf.mjs'),
   FAKE_DCONF_DB: path.join(TMP, 'dconf.json'),
   FAKE_DCONF_LOG: path.join(TMP, 'dconf.log'),
+  FAKE_UDEVADM_SAYS: path.join(TMP, 'udev-says'),
 });
 
 const { parseEdid, screenKey, listScreens, findScreen, isScreenOff } = await import(path.join(REPO, 'dist/screens.js'));
@@ -247,8 +248,11 @@ const logind = { current: await startFakeLogind(busAddress) };
 const asked = [];
 const driver = createVirtualDriver(() => config);
 let session = null;
+/** How many touchscreens the driver said were free as it asked for each scan, before that scan. */
+const freeAsAsked = [];
 driver.watch(async (why) => {
   asked.push(why);
+  freeAsAsked.push(driver.freeTouchscreens());
   // As the daemon's scan does: a deck no longer listed is closed.
   if (session && !(await driver.list()).some((f) => f.id === 'GRA-6e4e')) {
     await session.close();
@@ -696,6 +700,22 @@ await settle('states', async () => {
   check('…never "touches work"', !said.slice(saidBefore).some((l) => /touches work/.test(l)), JSON.stringify(said.slice(saidBefore)));
   await session.close();
   session = null;
+});
+
+console.log('how many touchscreens no deck is paired with');
+await settle('counted', async () => {
+  const cell = { size: { width: 480, height: 240 }, preset: 'custom', controls: [{ id: 'k1', x: 0, y: 0, w: 240, h: 240 }] };
+  const place = { screen: 'GRA-6e4e', corner: 'top-left', offset: { x: 10, y: 10 }, size: cell.size };
+  const touchscreens = listInputNodes().filter((n) => n.touchscreen).length;
+  config = validateConfig({ decks: { 'GRA-6e4e': { virtual: { output: 'DP-4', touch: ILITEK } } }, profiles: config.profiles });
+  await driver.list();
+  check('no deck is placed on a screen: not counted', driver.freeTouchscreens() === 0, String(driver.freeTouchscreens()));
+  config = validateConfig({ ...config, decks: { ...config.decks, 'deck-1': { virtual: { output: 'DP-4', panel: cell, place } } } });
+  await driver.list();
+  check('one is: all but the one a deck is paired with', touchscreens > 1 && driver.freeTouchscreens() === touchscreens - 1, `${driver.freeTouchscreens()} of ${touchscreens}`);
+  const n = asked.length;
+  await fs.writeFile(process.env.FAKE_UDEVADM_SAYS, 'add /devices/pci0/usb3/3-9/input/input90/event90 (input)\n');
+  check('any input device plugged in: a scan asked for, and until then the number is what it was', (await until(() => asked.length > n)) && asked.at(-1) === 'add event90' && freeAsAsked.at(-1) === touchscreens - 1, JSON.stringify([asked.slice(n), freeAsAsked.slice(n)]));
 });
 
 check('a touch config needs vendor and product, four hex digits each', (() => {

@@ -289,9 +289,12 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
       if (args.savedAt !== undefined && (typeof args.savedAt !== 'number' || !Number.isFinite(args.savedAt))) throw new ControlError('bad_request', '"savedAt" must be a time in ms');
       // When config.json had the pairing; without it, now (before any queue).
       const model = touchMap.modelOf({ vendor: touch.vendor, product: touch.product });
-      const alike = new Set((deps.virtual?.screens().touchscreens ?? []).filter((t) => touchMap.modelOf(t) === model).map((t) => t.physical));
-      const unit = { ...(typeof touch.serial === 'string' ? { serial: touch.serial } : {}), ...(typeof touch.path === 'string' ? { path: touch.path } : {}) };
-      return touchMap.mapPairing(deck, output, { vendor: touch.vendor, product: touch.product, ...unit }, (args.savedAt as number | undefined) ?? Date.now(), alike.size > 1);
+      const attached = (deps.virtual?.screens().touchscreens ?? []).filter((t) => touchMap.modelOf(t) === model);
+      const units = (some: typeof attached) => new Set(some.map((t) => t.physical)).size;
+      // A serial that two of them say tells neither from the other.
+      const serial = typeof touch.serial === 'string' && units(attached.filter((t) => t.serial === touch.serial)) < 2 ? { serial: touch.serial } : {};
+      const port = typeof touch.path === 'string' ? { path: touch.path } : {};
+      return touchMap.mapPairing(deck, output, { vendor: touch.vendor, product: touch.product, ...serial, ...port }, (args.savedAt as number | undefined) ?? Date.now(), units(attached) > 1);
     },
 
     /**

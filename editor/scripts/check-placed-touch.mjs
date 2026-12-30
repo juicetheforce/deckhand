@@ -403,7 +403,7 @@ for (const how of [() => click('[data-vd=cancel-tap]'), esc]) {
   const key = await add('HDMI-A-1');
   await offered();
   since = (await frames()).length;
-  await click('[data-vd=set-up-touch]');
+  await click('dialog [data-vd=set-up-touch]');
   await waiting(since);
   await how();
   r.dialogGivenUp.push([await closed(), (await onDisk()).decks[key] !== undefined, await mapping(), await noAccess(), await noticeText()]);
@@ -414,7 +414,7 @@ for (const how of [() => click('[data-vd=cancel-tap]'), esc]) {
 const fourth = await add('HDMI-A-1');
 await offered();
 since = (await frames()).length;
-await click('[data-vd=set-up-touch]');
+await click('dialog [data-vd=set-up-touch]');
 await waiting(since);
 r.tapStep = await inSettings("(() => { const d = document.querySelector('dialog'); return [d.querySelector('.vd-dialog-body').innerText.split('\\n').filter(Boolean), [...d.querySelectorAll('.vd-dialog-foot button')].map((b) => b.textContent.trim() + (b.disabled ? ' (off)' : ''))]; })()");
 await shotAt('tap');
@@ -457,7 +457,7 @@ r.blankBehind = await until(layoutOpen);
 await until(() => daemon.sessions.size > 0);
 await sleep(1500);
 since = (await frames()).length;
-await click('[data-vd=set-up-touch]');
+await click('dialog [data-vd=set-up-touch]');
 await waiting(since);
 await tap();
 r.blank = [await until(async () => !(await stateOf(editor)).settingsOpen), await mapping(), await sleep(1000), await layoutOpen()];
@@ -504,7 +504,7 @@ await waiting(since);
 let n = told;
 await tell('DP-2', { ev: 'tap', device: `${sysfs.dev}/event15` });
 await closed();
-r.wrongOne = [await toldAgain(n), await mapping(), await exists(button(beside)), await exists(button(there)), await noticeText()];
+r.wrongOne = [await toldAgain(n), await mapping(), await exists(button(beside)), await exists(button(own)), await exists(button(there)), await noticeText()];
 since = (await frames()).length;
 if (await exists(button(beside))) {
   await click(button(beside));
@@ -581,9 +581,9 @@ check('a touchscreen that is a deck of its own, off: nothing offered for it; tha
   assert.deepEqual([...r.pairedOffers, r.pairedMapped], [false, false, null, TO_PANEL]);
   assert.deepEqual(r.pairedNoMore, [true, null]);
 });
-check('tapped for a monitor that is no touchscreen: said to be its, and the deck on the other screen has the button', () => {
+check('tapped for a monitor that is no touchscreen: said to be its, and the decks on the other screens have the button, on the laptop\'s own too', () => {
   assert.equal(r.monitorAsked, true);
-  assert.deepEqual(r.wrongOne, [true, TO_MONITOR, true, false, null]);
+  assert.deepEqual(r.wrongOne, [true, TO_MONITOR, true, true, false, null]);
 });
 check('…tapped again, for that one: its mapping, and the button is where another tap could be meant for; Add asks nothing', () => {
   assert.deepEqual(r.rightOne, [true, true, false, true, null, true]);

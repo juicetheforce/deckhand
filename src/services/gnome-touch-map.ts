@@ -343,7 +343,8 @@ async function sortOut<T extends Attached>(attached: readonly T[], screens: Mutt
  * a controller can say it is as large as another screen (touchscreens.ts).
  *
  * And those a tap was made for another screen than (`again`), that touchscreen being there: which of the two it was
- * meant for only the person knows. Not a screen that is another's by someone's own hand, or by a pairing.
+ * meant for only the person knows. The computer's own is one of them, its touchscreen being on USB on many. Not a screen
+ * that is another's by someone's own hand, or by a pairing.
  */
 export function astray(connectors: readonly string[], attached: readonly Attached[]): Promise<TouchAstrayReply> {
   if (attached.length === 0 || connectors.length === 0) return Promise.resolve({ screens: [], again: [] });
@@ -357,14 +358,14 @@ async function missedNow(connectors: readonly string[], attached: readonly Attac
   const { loose, tapped, theirs } = await sortOut(attached, screens);
   const said = [...tapped.values()];
   const sent = loose.length === 0 ? [] : await sentTo(loose.map((t) => t.devnode));
-  /** Of the screens a mapping can name and a touch be missed on, those that `may` is true of. */
+  /** Of the screens that are on, that a mapping can name and that are nobody else's, those that `may` is true of. */
   const those = (may: (screen: MutterScreen) => boolean) =>
     connectors.filter((connector) => {
       const screen = screenOn(screens, connector);
-      return screen !== undefined && screen.at !== null && screen !== ownOf(screens) && !theirs.has(screen) && !nameless(screen) && may(screen);
+      return screen !== undefined && screen.at !== null && !theirs.has(screen) && !nameless(screen) && may(screen);
     });
   return {
-    screens: those((screen) => !said.includes(screen) && sent.some((at) => at !== screen.at)),
+    screens: those((screen) => screen !== ownOf(screens) && !said.includes(screen) && sent.some((at) => at !== screen.at)),
     again: those((screen) => said.some((other) => other !== screen)),
   };
 }
@@ -527,13 +528,17 @@ export function mapPairing(deck: string, output: string, touch: Tapped, savedAt 
     };
     /** What the one that is written wants: none, if that was only just forgotten. */
     const wanted = entry?.decks[entry.writer];
-    // Another's stays while it says the same, or while there is another touchscreen of the model that can be on its screen.
-    if (entry && entry.writer !== deck && wanted !== undefined && now === entry.wrote && (value === wanted || (twin && !ofThis(entry.writer) && namedBy(now, screens)))) {
-      keep(entry);
+    const another = entry?.writer !== deck;
+    // It stays while it says the same, or while there is another touchscreen of the model that can be on its screen: one with this
+    // one's key too, as two panels alike have. A deck of its own tapped again is that deck's to change.
+    if (entry && (another || isScreen(deck)) && wanted !== undefined && now === entry.wrote && (value === wanted || (twin && !ofThis(entry.writer) && namedBy(now, screens)))) {
+      // Of two screens with one key, what is kept is what was said of the first.
+      if (another || value === wanted) keep(entry);
       await save(state);
       if (value === wanted) return { mapped: true, says: `already ${entry.wrote}` };
-      log(`GNOME keeps one mapping per touchscreen model: every ${model} touchscreen goes to the screen of ${who(entry.writer)}, that of ${who(deck)} too (a deck that is on and fills its touchscreen reads it itself)`);
-      return { mapped: false, says: `GNOME sends every ${model} touchscreen to one screen, that of ${who(entry.writer)}` };
+      const first = another ? who(entry.writer) : `${who(entry.writer)} at ${namedBy(now, screens)?.connector}`;
+      log(`GNOME keeps one mapping per touchscreen model: every ${model} touchscreen goes to the screen of ${first}, that of ${who(deck)} on ${output} too (a deck that is on and fills its touchscreen reads it itself)`);
+      return { mapped: false, says: `GNOME sends every ${model} touchscreen to one screen, that of ${first}` };
     }
     // This deck again (Tap again), or the first of its model, or in another's place.
     const fresh: Entry = entry ?? { before: now, wrote: value, writer: deck, decks: {} };
