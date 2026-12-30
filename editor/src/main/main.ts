@@ -291,7 +291,7 @@ function virtualDecksView(): VirtualDecksView {
   // A layout with a panel anywhere — the layout's, before pages had their own, or a page's — for a screen no longer a virtual deck.
   const kept = (layout: LayoutDef) => layout.panel !== undefined || Object.values(layout.pages).some((page) => page.panel !== undefined);
   const keptLayouts = Object.entries(activeLayouts).flatMap(([key, layout]) => (kept(layout) && !config?.decks?.[key]?.virtual ? [key] : []));
-  return { decks, textures: config?.textures ?? [], templates: config?.templates ?? [], keptLayouts, activeProfile: active ? { id: active.id, name: active.name ?? active.id } : null, freeTouchscreens: view.status?.freeTouchscreens ?? 0 };
+  return { decks, textures: config?.textures ?? [], templates: config?.templates ?? [], keptLayouts, activeProfile: active ? { id: active.id, name: active.name ?? active.id } : null, touchVersion: view.status?.touchVersion ?? 0 };
 }
 
 /** How many pages a deck has, and keys with something on them, in every profile. */
@@ -1042,7 +1042,7 @@ function registerIpc(): void {
   });
   // --- Virtual decks (Settings › Decks) ---
   ipcMain.handle('virtualDecks', (event) => {
-    if (!fromSettingsWindow(event)) return { decks: [], textures: [], templates: [], keptLayouts: [], activeProfile: null, freeTouchscreens: 0 };
+    if (!fromSettingsWindow(event)) return { decks: [], textures: [], templates: [], keptLayouts: [], activeProfile: null, touchVersion: 0 };
     const view = virtualDecksView();
     sentVirtual = JSON.stringify(view);
     return view;

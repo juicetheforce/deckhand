@@ -79,7 +79,7 @@
  *                same device, such as a touchscreen's mouse twin), grabbed only
  *                so the desktop does not see it. Mode 2, pairing: every 't'
  *                read without a grab, and the first to be touched is named.
- *                Mode 3: as 2, and grabbed. Mode 0: none.
+ *                Mode 3: as 2, and grabbed, each 's' with them. Mode 0: none.
  *   'M' follow   u32 contact: report this contact's movement ("move") until it
  *                lifts — a slider's or dial's, which the daemon hit-tested on
  *                its way down. Ignored for a contact not down. Movement of any
@@ -809,7 +809,7 @@ static int set_touch(const unsigned char *body, size_t len) {
     if (!end || (role != 't' && role != 's')) { emit_error("bad touch frame"); return 5; }
     const char *path = (const char *)body + at;
     at = (size_t)(end - body) + 1;
-    if (touch_mode == 0 || (touch_mode >= 2 && role != 't')) continue;
+    if (touch_mode == 0 || (touch_mode == 2 && role != 't')) continue;
     char err[400];
     int source = touch_open(path, touch_mode == 1 || touch_mode == 3, touch_test_max, err, sizeof err);
     if (source < 0) {

@@ -1186,6 +1186,9 @@ function startHelper(id: string, output: string, place?: string): Promise<{ proc
   });
 }
 
+/** The screens connected, and which each is, in a line to compare with another. */
+const signatureOf = (screens: ReadonlyArray<Screen>): string => screens.map((s) => `${s.connector}=${s.key}`).join(',');
+
 /**
  * Whether a display event changed anything a virtual deck cares about. A
  * DRM "change" on the card is the GPU's hotplug signal, and some come in
@@ -1196,7 +1199,7 @@ function startHelper(id: string, output: string, place?: string): Promise<{ proc
  * sysfs reads, instead of a rescan of every driver.
  */
 export function screenChangeFilter(wanted: () => boolean, drmDir?: string): () => boolean {
-  const signature = () => listScreens(drmDir).map((s) => `${s.connector}=${s.key}`).join(',');
+  const signature = () => signatureOf(listScreens(drmDir));
   let last = signature();
   return () => {
     if (!wanted()) return false;
@@ -1268,8 +1271,11 @@ export interface VirtualDriver extends DeckDriver {
   pair(connector: string, signal?: AbortSignal, forPlaced?: boolean): Promise<Pairing>;
   /** On GNOME, the connectors of the screens a tap can be made for, for a deck placed on one (services/gnome-touch-map.ts). */
   touchAstray(): Promise<TouchAstrayReply>;
-  /** How many touchscreens are connected that no deck is paired with, where a deck is placed on a screen: another number is a reason to ask that again. */
-  freeTouchscreens(): number;
+  /**
+   * Another number is a reason to ask that again: the screens connected are others, or the touchscreens no deck is paired with. 0 where
+   * there is nothing to ask: no such touchscreen, or no deck placed on a screen.
+   */
+  touchVersion(): number;
   /**
    * Let every placed deck that is on be put somewhere else, on any screen, by
    * hand (drivers/placing.ts): resolves with where each one moved or resized
@@ -1309,8 +1315,12 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
     const paired = Object.values(config()?.decks ?? {}).flatMap(({ virtual }) => (virtual?.touch ? [findTouch(nodes, virtual.touch)?.touchscreen] : []));
     return nodes.filter((n) => n.touchscreen && !paired.includes(n));
   };
-  /** freeTouchscreens, counted with each configuration (`of`), and again once an input device has come or gone, that forgotten; not at every scan. */
-  const free: { of?: Config | null; count: number } = { count: 0 };
+  /**
+   * touchVersion, and what it is the number of, as the last scan found it (`on`): the touchscreens no deck is paired with (`free`), where a deck is
+   * placed on a screen, and the screens. Those touchscreens are listed with each configuration (`of`), and again once an input
+   * device has come or gone, that forgotten; not at every scan.
+   */
+  const asking: { of?: Config | null; free: string; on: string; version: number } = { free: '', on: '', version: 0 };
   const warnedAmbiguous = new Set<string>();
   let rescan: ((why: string) => void) | null = null;
   let asked: Promise<boolean | null> | null = null;
@@ -1437,9 +1447,14 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
             return found ? [found.touchscreen.devnode] : [];
           }),
         ));
-      if (free.of !== config()) {
-        free.of = config();
-        free.count = Object.values(config()?.decks ?? {}).some((d) => d.virtual?.place) ? unpaired().length : 0;
+      if (asking.of !== config()) {
+        asking.of = config();
+        asking.free = Object.values(config()?.decks ?? {}).some((d) => d.virtual?.place) ? unpaired().map((n) => JSON.stringify(touchIdentity(n))).join() : '';
+      }
+      const on = asking.free && `${asking.free} ${signatureOf(screens)}`;
+      if (on !== asking.on) {
+        asking.on = on;
+        asking.version += 1;
       }
       const filled = filledOf(screens);
       hidden.clear();
@@ -1549,7 +1564,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
         if (screensChanged()) onChange(why(action, devpath));
       });
       const stopTouchscreens = watchTouchscreens((action, devpath) => {
-        delete free.of;
+        delete asking.of;
         onChange(why(action, devpath));
       });
       return () => {
@@ -1719,14 +1734,15 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
       return astray(screens.filter((s) => !paired.includes(s)).map((s) => s.connector), unpaired());
     },
 
-    freeTouchscreens: () => free.count,
+    touchVersion: () => (asking.on === '' ? 0 : asking.version),
 
     async pair(connector, signal, forPlaced) {
       await leaving;
       const screen = listScreens().find((s) => s.connector === connector);
       if (!screen) throw new PairingError('not_found', `no screen is connected on ${connector}`);
       // For the decks placed there, only those it can be about: a finger on any other touchscreen meanwhile, a laptop's own, says nothing.
-      const touchscreens = forPlaced ? await tappable(unpaired()) : listInputNodes().filter((n) => n.touchscreen);
+      const nodes = listInputNodes();
+      const touchscreens = forPlaced ? await tappable(unpaired()) : nodes.filter((n) => n.touchscreen);
       if (touchscreens.length === 0) throw new PairingError('not_found', forPlaced ? 'no touchscreen is connected that needs it' : 'no touchscreen is connected');
       if (pairing.has(connector)) throw new PairingError('busy', `${connector} is being paired already`);
       if (placing) throw new PairingError('busy', 'decks are being placed');
@@ -1752,8 +1768,10 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
         const message = await renderMessage(['Tap this screen', forPlaced ? 'to set up its touch' : 'to use it as a deck'], drawn.width, drawn.height);
         proc.stdin.write(canvasFrame(drawn.width, drawn.height));
         proc.stdin.write(imageFrame(0, 0, drawn.width, drawn.height, message));
-        // Such a one's touches go to another screen, so the desktop is not to have this one: it would press whatever is there.
-        proc.stdin.write(touchFrame(forPlaced ? 3 : 2, touchscreens.map((n) => ['t', n.devnode] as ['t', string])));
+        // Such a one's touches go to another screen, so the desktop is not to have this one: it would press whatever is there. Nor by
+        // another node of the same device, a "mouse" that may click with it, where Deckhand may read that: as a deck holds its own.
+        const siblings = forPlaced ? nodes.filter((n) => !n.touchscreen && readable(n) && touchscreens.some((t) => t.physical === n.physical)) : [];
+        proc.stdin.write(touchFrame(forPlaced ? 3 : 2, [...touchscreens.map((n) => ['t', n.devnode] as ['t', string]), ...siblings.map((n) => ['s', n.devnode] as ['s', string])]));
 
         const helper = proc;
         const tapped = await new Promise<string>((resolve, reject) => {
@@ -1773,7 +1791,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
           lines.on('line', (line) => {
             const event = parseLine(line);
             if (event?.ev === 'tap') done(() => resolve(String(event.device)));
-            else if (event?.ev === 'touch-failed') {
+            else if (event?.ev === 'touch-failed' && touchscreens.some((n) => n.devnode === event.device)) {
               failed.set(String(event.device), String(event.message));
               // Every touchscreen refused: nothing can be tapped. Usually the
               // udev rule that lets Deckhand read touchscreens is not installed.

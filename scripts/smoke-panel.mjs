@@ -627,11 +627,18 @@ try {
   console.log('pairing');
   const a = fifo('pair-a');
   const b = fifo('pair-b');
+  const mouse = fifo('pair-mouse');
   // As a deck is paired, and as the touch of a screen with decks placed on it is set up on GNOME, held from the desktop (which a stand-in device cannot show).
-  for (const [mode, what] of [[2, 'to pair it'], [3, 'to know its screen']]) {
+  // The "mouse" of the same device is held with it then, and its clicks are no tap.
+  for (const [mode, what, opened] of [[2, 'to pair it', [a, b]], [3, 'to know its screen', [a, b, mouse]]]) {
     mark = t.events.length;
-    t.proc.stdin.write(touchFrame(mode, [['t', a.path], ['t', b.path]]));
-    await until(() => t.events.slice(mark).filter((e) => e.ev === 'touch-open').length === 2);
+    t.proc.stdin.write(touchFrame(mode, [['t', a.path], ['t', b.path], ['s', mouse.path]]));
+    await until(() => t.events.slice(mark).filter((e) => e.ev === 'touch-open').length === opened.length);
+    await sleep(100);
+    const open = t.events.slice(mark).filter((e) => e.ev === 'touch-open').map((e) => e.device);
+    check(`${what}: ${mode === 2 ? 'both read, and not the mouse of one' : 'both held, and the mouse of one'}`, open.join() === opened.map((f) => f.path).join(), open.join());
+    if (mode === 3) send(mouse, ev(EV.KEY, C.BTN_TOUCH, 1), ev(EV.ABS, C.ABS_X, 400), ev(EV.ABS, C.ABS_Y, 400), syn());
+    await sleep(100);
     send(b, ev(EV.KEY, C.BTN_TOUCH, 1), ev(EV.ABS, C.ABS_X, 400), ev(EV.ABS, C.ABS_Y, 400), syn());
     await until(() => t.events.slice(mark).some((e) => e.ev === 'tap'));
     send(a, ev(EV.KEY, C.BTN_TOUCH, 1), ev(EV.ABS, C.ABS_X, 400), ev(EV.ABS, C.ABS_Y, 400), syn());
@@ -641,7 +648,7 @@ try {
   }
   t.proc.stdin.write(quitFrame());
   check('quit: exit 0', (await t.exited) === 0);
-  for (const f of [sibling, a, b]) closeSync(f.fd);
+  for (const f of [sibling, a, b, mouse]) closeSync(f.fd);
 
   console.log('the placing overlay, beside a taskbar');
   // Where the room it leaves starts: Wayland has no word for it, so the helper asks in a roundabout way (ask_start).

@@ -440,7 +440,7 @@ export class DaemonClient {
     if (!status) return; // before the handshake finished; status will be fresh
     if (name === 'state') {
       const snapshot = data as StateSnapshot;
-      this.update({ status: { ...status, activeProfile: snapshot.activeProfile, decks: snapshot.decks, previewingSound: snapshot.previewingSound, freeTouchscreens: snapshot.freeTouchscreens } });
+      this.update({ status: { ...status, activeProfile: snapshot.activeProfile, decks: snapshot.decks, previewingSound: snapshot.previewingSound, touchVersion: snapshot.touchVersion } });
       const connected = snapshot.decks.filter((d) => d.connected).map((d) => d.serial).sort().join(',');
       const known = (this.current.decks ?? []).map((d) => d.serial).sort().join(',');
       if (connected !== known || this.hasVirtualDeck()) void this.refreshDecks();

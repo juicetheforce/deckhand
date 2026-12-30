@@ -219,8 +219,11 @@ export interface StateSnapshot {
   decks: DeckStatus[];
   /** The clip `sound.preview` is playing, as it was given; absent when none is. */
   previewingSound?: string;
-  /** How many touchscreens are connected that no deck is paired with, where a deck is placed on a screen; absent for none. */
-  freeTouchscreens?: number;
+  /**
+   * Another number, and `virtual.touchAstray` may answer otherwise: the screens connected are others, or the touchscreens no deck is
+   * paired with. Absent where there is nothing to ask: no such touchscreen, or no deck placed on a screen.
+   */
+  touchVersion?: number;
 }
 
 /** The "status" result. */

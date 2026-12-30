@@ -60,7 +60,7 @@ export interface ControlDeps {
   /** The audio cache (services/audio.ts cachedState), or null before its first refresh. */
   audioState: () => AudioState | null;
   /** Virtual decks' screens and pairing; absent in tests that have none. */
-  virtual?: Pick<VirtualDriver, 'screens' | 'pair' | 'touchAstray' | 'freeTouchscreens' | 'place' | 'placeNew' | 'inUse' | 'canPlace'>;
+  virtual?: Pick<VirtualDriver, 'screens' | 'pair' | 'touchAstray' | 'touchVersion' | 'place' | 'placeNew' | 'inUse' | 'canPlace'>;
 }
 
 /**
@@ -171,12 +171,12 @@ export function stateSnapshot(deps: ControlDeps): StateSnapshot {
 
   const activeId = profiles?.activeProfile();
   const previewing = soundService.previewing();
-  const free = deps.virtual?.freeTouchscreens() ?? 0;
+  const touchVersion = deps.virtual?.touchVersion() ?? 0;
   return {
     activeProfile: activeId === undefined ? null : { id: activeId, name: profiles?.profileName(activeId) ?? null },
     decks,
     ...(previewing !== null ? { previewingSound: previewing } : {}),
-    ...(free > 0 ? { freeTouchscreens: free } : {}),
+    ...(touchVersion > 0 ? { touchVersion } : {}),
   };
 }
 

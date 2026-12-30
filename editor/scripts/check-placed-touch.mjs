@@ -7,7 +7,8 @@
 // - A placed deck's row offers it as well, for as long as it may be needed, and not on a laptop's own screen.
 // - Only the touchscreens whose screen nobody has said are read for it, not the laptop's own, and the desktop has none of the tap.
 // - The row follows the touchscreen, plugged in and out, and a touchscreen deck removed, with the page open all along; also when
-//   the graphics card says something right after it, as with a screen and its touchscreen on one cable.
+//   the graphics card says something right after it, as with a screen and its touchscreen on one cable; and the screens: another
+//   one, connected or gone, and the desktop may send the touches elsewhere.
 // - The password refused, or no tap: said, and it can be tried again. Cancelled: nothing said.
 // - Tapped: the mapping is that touchscreen's, to that screen; the temporary access is dropped and no rule is ever written; the
 //   deck stays up through it; it is not offered again, there or in Add. It stays until no placed deck is left on that screen, and is then as it was before.
@@ -35,7 +36,8 @@ await onPrivateBus('DECKHAND_PLACED_TOUCH_PRIVATE_BUS');
 
 const editorRoot = path.join(import.meta.dirname, '..');
 const repoRoot = path.join(editorRoot, '..');
-const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'dh-ptouch-'));
+// Mutter is asked by a touchscreen's device path, sent as a D-Bus object path: so no hyphen in it, as /dev/input/event15 has none.
+const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'dh_ptouch_'));
 const [configDir, stateDir, socks] = ['config', 'state', 'socks'].map((d) => path.join(scratch, d));
 const [panelLog, dconfFile, dconfLog] = ['panel.log', 'dconf.json', 'dconf.log'].map((f) => path.join(scratch, f));
 await fs.mkdir(configDir);
@@ -521,6 +523,26 @@ await sysfs.plug('DP-2', 'disconnected');
 mutter.monitors = mutter.monitors.slice(0, 2);
 await card();
 
+// ANOTHER SCREEN connected, with the page open: GNOME sends the panel's touches to the panel until then, and to that one from then on; and gone again.
+const sent = (output) => mutter.sends({ [`${sysfs.dev}/event7`]: 'eDP-1', [`${sysfs.dev}/event15`]: output });
+await sent('HDMI-1');
+const alone = await add('HDMI-A-1');
+r.touchedAlready = [await offers(), await exists(button(alone))];
+// All that Settings asks as the dialog closes, answered: what it is told after is of the screens.
+await sleep(700);
+await sysfs.plug('DP-2', 'connected', edid({ maker: 'TST', product: '0002', name: 'Monitor', widthMm: 527, heightMm: 296 }), ['1920x1080']);
+mutter.monitors = [...mutter.monitors, ['DP-2', 'TST', 'Monitor', '0x00000001']];
+await sent('DP-2');
+await card();
+r.screenCame = await until(() => exists(button(alone)), 5000);
+await sysfs.plug('DP-2', 'disconnected');
+mutter.monitors = mutter.monitors.slice(0, 2);
+await sent('HDMI-1');
+await card();
+r.screenWent = await until(async () => !(await exists(button(alone))), 5000);
+await remove(alone);
+await sent('eDP-1');
+
 // NO MUTTER, as on KDE.
 await mutter.stop();
 const runs = (await dconfRuns()).length;
@@ -590,6 +612,10 @@ check('…tapped again, for that one: its mapping, and the button is where anoth
   assert.equal(r.monitorNotAsked, false);
 });
 check('…and the decks gone: as it was before the first tap', () => assert.equal(r.allGone, true));
+check('another screen connected, which takes the touches: the button comes, with the page open; gone: it goes', () => {
+  assert.deepEqual(r.touchedAlready, [false, false]);
+  assert.deepEqual([r.screenCame, r.screenWent], [true, true]);
+});
 check('without mutter, as on KDE: nothing offered, and dconf never run', () => assert.deepEqual(r.onKde, [false, false, 0]));
 const all = await passwords();
 check('every password was for a tap: none to write a rule', () => assert.ok(all.length === 12 && all.every((l) => l === 'pair'), all.join(' | ')));

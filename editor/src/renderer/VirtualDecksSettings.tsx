@@ -42,7 +42,7 @@ function whereIs(deck: VirtualDeckRow): string {
 }
 
 export function VirtualDecks() {
-  const [view, setView] = useState<VirtualDecksView>({ decks: [], textures: [], templates: [], keptLayouts: [], activeProfile: null, freeTouchscreens: 0 });
+  const [view, setView] = useState<VirtualDecksView>({ decks: [], textures: [], templates: [], keptLayouts: [], activeProfile: null, touchVersion: 0 });
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [tapping, setTapping] = useState<string | null>(null);
@@ -54,14 +54,14 @@ export function VirtualDecks() {
     void window.deckhand.virtualDecks().then(setView);
     return window.deckhand.onVirtualDecks(setView);
   }, []);
-  // Asked as the page opens and as what it hangs on may have changed: the decks' screens, one added, a tap, a touchscreen that comes, goes or is a deck's no more.
+  // Asked as the page opens and as what it hangs on may have changed: the decks' screens, one added, a tap, a screen or a touchscreen that comes or goes, or is a deck's no more.
   const placedOn = view.decks.flatMap((d) => (d.placed && d.connected ? [d.output] : [])).sort().join(' ');
   useEffect(() => {
     let current = true;
     if (placedOn === '') setToTap([]);
     else if (!adding && tapping === null) void window.deckhand.touchAstray().then(({ screens, again }) => current && setToTap([...screens, ...again]));
     return () => void (current = false);
-  }, [placedOn, adding, tapping, view.freeTouchscreens]);
+  }, [placedOn, adding, tapping, view.touchVersion]);
 
   const tapAgain = async (deck: VirtualDeckRow) => {
     setNotice(null);

@@ -575,8 +575,8 @@ export interface VirtualDecksView {
   keptLayouts: string[];
   /** Where a new virtual deck gets its layout: the profile the decks show now. */
   activeProfile: { id: string; name: string } | null;
-  /** How many touchscreens are connected that no deck is paired with: another number, and touchAstray is asked again. */
-  freeTouchscreens: number;
+  /** The daemon's: another number, and touchAstray is asked again. */
+  touchVersion: number;
 }
 
 /** Settings › General › Appearance as saved in config.json: each the stored value, or null for the default. */
