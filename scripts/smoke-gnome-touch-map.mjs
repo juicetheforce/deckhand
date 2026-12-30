@@ -178,7 +178,7 @@ try {
 
     // ---- one touchscreen, tapped while the wrong screen asked: the next tap puts it right ----
     mutter.monitors = [ACER, PANEL];
-    const ACER_VALUE = "['ACR', 'KA272U', '1312158E04202']";
+    const ACER_VALUE = map.gvariantStrings(ACER.slice(1));
     await fresh();
     await map.mapPairing(map.screenOwner('ACR-0afd'), 'DP-2', TOUCH);
     check('tapped while the other screen asked: said to be that one\'s', db()[KEY] === ACER_VALUE, db()[KEY]);
