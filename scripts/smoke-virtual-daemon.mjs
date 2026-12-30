@@ -22,10 +22,13 @@
  *   leaves it off; turned on, attached again on the page it was on;
  * - stopping the daemon quits the helper;
  * - a virtual deck turned off stays off when the daemon starts again (its
- *   state directory's virtual-off.json), until it is turned on.
+ *   state directory's virtual-off.json), until it is turned on;
+ * - with a deck placed on a screen, the editor is told how many touchscreens no deck is paired
+ *   with as one goes and comes, a graphics card heard of right after it included.
  *
  * The child gets scripts/test/fake-decks.mjs with no Stream Decks plugged in
- * (SIGUSR2 forces its scan), scripts/test/fake-panel.mjs as the helper, a
+ * (SIGUSR2 forces its scan; the last one has its own udev watch instead, on
+ * scripts/test/fake-udevadm.mjs), scripts/test/fake-panel.mjs as the helper, a
  * scratch /sys/class/drm, /sys/class/input and udev database, the fake input
  * helper, and a private D-Bus that is its session bus and its system bus,
  * where scripts/test/fake-logind.mjs answers. Every path it writes is inside
@@ -134,9 +137,10 @@ await fs.mkdir(SOCKS);
 const logind = await startFakeLogind(process.env.DBUS_SESSION_BUS_ADDRESS);
 
 /** The real daemon, on the scratch config, state, sysfs and buses: started again later, for a restart. */
-const spawnDaemon = () => spawn(process.execPath, ['--import', path.join(REPO, 'scripts/test/fake-decks.mjs'), path.join(REPO, 'dist/index.js')], {
+const spawnDaemon = (hooks = 'fake-decks.mjs', more = {}) => spawn(process.execPath, ['--import', path.join(REPO, 'scripts/test', hooks), path.join(REPO, 'dist/index.js')], {
   env: {
     ...process.env,
+    ...more,
     DECKHAND_CONFIG_DIR: CONFIG_DIR,
     DECKHAND_STATE_DIR: path.join(TMP, 'state'),
     DECKHAND_SOCKET: SOCKET,
@@ -343,6 +347,44 @@ try {
   client2.close();
   second.kill('SIGTERM');
   await secondExited;
+
+  console.log('the touchscreens no deck is paired with');
+  const cell = { size: { width: 480, height: 240 }, preset: 'custom', controls: [{ id: 'k1', x: 0, y: 0, w: 240, h: 240 }] };
+  await writeConfig({
+    version: 2,
+    decks: { 'deck-1': { name: 'Placed', virtual: { output: 'DP-4', panel: cell, place: { screen: KEY, corner: 'top-left', offset: { x: 10, y: 10 }, size: cell.size } } } },
+    profiles: { default: { name: 'Default', layouts: { 'deck-1': { startPage: 'one', pages: { one: { name: 'One', panel: cell, buttons: {} } } } } } },
+    startProfile: 'default',
+  });
+  const SAYS = path.join(TMP, 'udev-says');
+  const third = spawnDaemon('no-decks.mjs', { FAKE_UDEVADM_SAYS: SAYS });
+  try {
+    const thirdOutput = [];
+    for (const from of [third.stdout, third.stderr]) from.setEncoding('utf8').on('data', (c) => thirdOutput.push(c));
+    await until(() => /attached Placed/.test(thirdOutput.join('')) && /\[control\] listening on/.test(thirdOutput.join('')));
+    const client3 = await connect(SOCKET);
+    await client3.request('subscribe', { events: ['state'] });
+    check('a deck placed on a screen, a touchscreen nobody paired: status counts it', (await client3.request('status')).result.freeTouchscreens === 1, thirdOutput.join('').slice(-600));
+    /** What udev says as it goes or comes, and then the graphics card for itself, as it may at any time. */
+    const heard = async (what) => {
+      const from = client3.events.length;
+      await fs.appendFile(SAYS, `${what} /devices/pci0/usb3/3-2.3/input/input68/event15 (input)\n`);
+      await sleep(100);
+      await fs.appendFile(SAYS, 'change /devices/pci0/0000:00:02.0/drm/card1 (drm)\n');
+      return () => client3.events.slice(from).filter((e) => e.event === 'state').map((e) => e.data.freeTouchscreens ?? 0);
+    };
+    await sysfs.unplugNode('event15');
+    const gone = await heard('remove');
+    check('it is unplugged, a graphics card heard of right after: the editor is told of none, once', (await until(() => gone().length > 0)) && (await sleep(900), gone().join()) === '0', gone().join());
+    await sysfs.inputNode(ILITEK_NODES[0]);
+    const come = await heard('add');
+    check('…plugged in: of one', (await until(() => come().length > 0)) && (await sleep(900), come().join()) === '1', come().join());
+    client3.close();
+  } finally {
+    const thirdExited = new Promise((resolve) => third.on('exit', resolve));
+    third.kill('SIGTERM');
+    await thirdExited;
+  }
 } finally {
   child.kill('SIGKILL');
   await logind.stop().catch(() => undefined);

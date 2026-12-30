@@ -141,6 +141,14 @@ export interface PairReply {
   name?: string;
 }
 
+/** `virtual.touchAstray`: the screens "Set up touch" is offered for, by connector (services/gnome-touch-map.ts). None of either but on GNOME. */
+export interface TouchAstrayReply {
+  /** Those touches may miss: a touchscreen is connected whose screen nobody has said, and whose touches GNOME sends elsewhere. */
+  screens: string[];
+  /** Those a tap was made for another screen than, and may have been meant for: how one made for the wrong screen is put right. */
+  again: string[];
+}
+
 /**
  * `virtual.place`: where each deck that was moved or resized was put, as its
  * config has it (`decks[deck].virtual`), in the order they were put down. A

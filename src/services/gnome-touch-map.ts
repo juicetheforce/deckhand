@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { STATE_DIR } from '../backups.js';
 import { mutterConnector } from '../connector-names.js';
+import type { TouchAstrayReply } from '../control/protocol.js';
 
 /**
  * On GNOME, the screen a paired touchscreen's touches go to.
@@ -45,7 +46,8 @@ import { mutterConnector } from '../connector-names.js';
  * that *screen's* (`screenOwner`), shared by every deck placed on it and put back
  * once none is. No deck reads that touchscreen, so nothing is paired. It is
  * offered only where it can be needed (`astray`): GNOME places many
- * touchscreens by itself.
+ * touchscreens by itself. One such a tap was made for stays open to another, on every other
+ * screen: nothing else shows that it was made for the wrong one, or could put it right.
  *
  * **A value someone has changed since Deckhand wrote it is theirs**: removing
  * the pairing then leaves it as it is. **And nothing is put back away from
@@ -86,6 +88,8 @@ interface Entry {
    * (settle). Absent: long ago.
    */
   pairedAt?: Record<string, number>;
+  /** Which touchscreen of this model each was said of: its serial, else the port it hung from. Absent: not kept yet, or it has neither. */
+  tapped?: Record<string, string>;
 }
 interface State {
   touchscreens: Record<string, Entry>;
@@ -94,6 +98,11 @@ interface State {
 export interface TouchModel {
   vendor: string;
   product: string;
+}
+/** A touchscreen as a tap knows it (touchscreens.ts, touchIdentity): of two of a model, which. */
+export interface Tapped extends TouchModel {
+  serial?: string;
+  path?: string;
 }
 
 export interface MapResult {
@@ -113,8 +122,11 @@ export function modelOf(touch: TouchModel): string | null {
 /** Who a mapping is for when it is for the decks placed on a screen: the screen, by its key (src/screens.ts), where a pairing's is its deck. */
 export const screenOwner = (screen: string): string => `screen:${screen}`;
 
+/** Whether an owner is a screen, and not a deck. */
+const isScreen = (owner: string): boolean => owner.startsWith('screen:');
+
 /** An owner in the journal's words. */
-const who = (owner: string): string => (owner.startsWith('screen:') ? `the decks placed on ${owner.slice('screen:'.length)}` : owner);
+const who = (owner: string): string => (isScreen(owner) ? `the decks placed on ${owner.slice('screen:'.length)}` : owner);
 
 /** The model of a screen's touchscreen, which the config does not know: whichever was tapped for it. */
 const ANY = '*';
@@ -297,26 +309,30 @@ export interface Attached extends TouchModel {
 }
 
 /**
- * Of the touchscreens, those whose screen nobody has said, and the screens the others are said to be. Said: by a mapping that
- * names a screen that is connected, for mutter can do nothing with any other. Nor is a laptop's own a question, its screen
- * being off or not.
+ * Of the touchscreens, those whose screen nobody has said (`loose`), those a tap for placed decks has said it of, with that
+ * screen (`tapped`), and the screens the rest are said to be, by someone's own hand or a pairing (`theirs`). Said: by a
+ * mapping that names a screen that is connected, for mutter can do nothing with any other. Nor is a laptop's own a question,
+ * its screen being off or not.
  */
-async function sortOut<T extends Attached>(attached: readonly T[], screens: MutterScreen[]): Promise<{ loose: T[]; taken: Set<MutterScreen> }> {
+async function sortOut<T extends Attached>(attached: readonly T[], screens: MutterScreen[]): Promise<{ loose: T[]; tapped: Map<T, MutterScreen>; theirs: Set<MutterScreen> }> {
   const loose: T[] = [];
-  const taken = new Set<MutterScreen>();
+  const tapped = new Map<T, MutterScreen>();
+  const theirs = new Set<MutterScreen>();
+  const ours = written();
   for (const touch of attached) {
     const model = modelOf(touch);
     if (!model || (!touch.usb && ownOf(screens))) continue;
     const mapping = await readKey(settingKey(model));
     const screen = mapping === null ? undefined : namedBy(mapping, screens);
-    if (screen) taken.add(screen);
-    else loose.push(touch);
+    if (!screen) loose.push(touch);
+    else if (ours[model]?.wrote === mapping && isScreen(ours[model].writer)) tapped.set(touch, screen);
+    else theirs.add(screen);
   }
-  return { loose, taken };
+  return { loose, tapped, theirs };
 }
 
 /**
- * On GNOME, those of the screens (`connectors`, the kernel's names) that touches may miss: a
+ * On GNOME, those of the screens (`connectors`, the kernel's names) that touches may miss (`screens`): a
  * touchscreen is attached whose screen nobody has said, and mutter sends its
  * touches to another, or to all of them as one. Whether the screen is that touchscreen's
  * only a tap can tell. Never the computer's own, unless it has two, nor one another touchscreen is said to be,
@@ -325,29 +341,42 @@ async function sortOut<T extends Attached>(attached: readonly T[], screens: Mutt
  * No more is read than it takes to say so. **What mutter goes by for one nobody has mapped is
  * not taken for right**: before all else a screen as large as the touchscreen says it is, and
  * a controller can say it is as large as another screen (touchscreens.ts).
+ *
+ * And those a tap was made for another screen than (`again`), that touchscreen being there: which of the two it was
+ * meant for only the person knows. Not a screen that is another's by someone's own hand, or by a pairing.
  */
-export function astray(connectors: readonly string[], attached: readonly Attached[]): Promise<string[]> {
-  if (attached.length === 0 || connectors.length === 0) return Promise.resolve([]);
+export function astray(connectors: readonly string[], attached: readonly Attached[]): Promise<TouchAstrayReply> {
+  if (attached.length === 0 || connectors.length === 0) return Promise.resolve({ screens: [], again: [] });
   // In its turn: after a pairing that has just been removed has had its mapping put back.
   return oneAtATime(() => missedNow(connectors, attached));
 }
 
-async function missedNow(connectors: readonly string[], attached: readonly Attached[]): Promise<string[]> {
+async function missedNow(connectors: readonly string[], attached: readonly Attached[]): Promise<TouchAstrayReply> {
   const screens = (await mutterScreens()) ?? [];
-  if (new Set(screens.flatMap((s) => s.at ?? [])).size < 2) return [];
-  const { loose, taken } = await sortOut(attached, screens);
-  if (loose.length === 0) return [];
-  const sent = await sentTo(loose.map((t) => t.devnode));
-  return connectors.filter((connector) => {
-    const screen = screenOn(screens, connector);
-    return screen !== undefined && screen.at !== null && screen !== ownOf(screens) && !taken.has(screen) && !nameless(screen) && sent.some((at) => at !== screen.at);
-  });
+  if (new Set(screens.flatMap((s) => s.at ?? [])).size < 2) return { screens: [], again: [] };
+  const { loose, tapped, theirs } = await sortOut(attached, screens);
+  const said = [...tapped.values()];
+  const sent = loose.length === 0 ? [] : await sentTo(loose.map((t) => t.devnode));
+  /** Of the screens a mapping can name and a touch be missed on, those that `may` is true of. */
+  const those = (may: (screen: MutterScreen) => boolean) =>
+    connectors.filter((connector) => {
+      const screen = screenOn(screens, connector);
+      return screen !== undefined && screen.at !== null && screen !== ownOf(screens) && !theirs.has(screen) && !nameless(screen) && may(screen);
+    });
+  return {
+    screens: those((screen) => !said.includes(screen) && sent.some((at) => at !== screen.at)),
+    again: those((screen) => said.some((other) => other !== screen)),
+  };
 }
 
-/** On GNOME, those of the touchscreens a tap can say the screen of: no other is to be sent anywhere by it. */
-export async function tappable<T extends Attached>(attached: readonly T[]): Promise<T[]> {
-  const screens = await mutterScreens();
-  return screens === null ? [] : (await sortOut(attached, screens)).loose;
+/** On GNOME, those of the touchscreens a tap can say the screen of, for the first time or again: no other is to be sent anywhere by it. */
+export function tappable<T extends Attached>(attached: readonly T[]): Promise<T[]> {
+  return oneAtATime(async () => {
+    const screens = await mutterScreens();
+    if (screens === null) return [];
+    const { loose, tapped } = await sortOut(attached, screens);
+    return attached.filter((touch) => loose.includes(touch) || tapped.has(touch));
+  });
 }
 
 // ---- what was written ----
@@ -366,6 +395,15 @@ function load(): State {
   } catch (err) {
     // Kept, not overwritten, so what it says can still be put back by hand.
     throw new Error(`${MAP_PATH} cannot be read (${(err as Error).message}): nothing is changed until it is fixed or removed`);
+  }
+}
+
+/** What was written, for asking alone: nothing, when that cannot be read. */
+function written(): State['touchscreens'] {
+  try {
+    return load().touchscreens;
+  } catch {
+    return {};
   }
 }
 
@@ -395,6 +433,13 @@ function log(line: string): void {
   console.log(`[touch-map] ${line}`);
 }
 
+/** All that is kept of one of an entry's decks or screens, gone. */
+function forget(entry: Entry, owner: string): void {
+  delete entry.decks[owner];
+  delete entry.pairedAt?.[owner];
+  delete entry.tapped?.[owner];
+}
+
 /**
  * A deck is no longer paired with a touchscreen of `model`'s, or a screen has no
  * deck placed on it any more: if it was the one written, the next of that model
@@ -404,8 +449,7 @@ function log(line: string): void {
 async function releaseFrom(state: State, model: string, deck: string): Promise<void> {
   const entry = state.touchscreens[model];
   if (!entry || !(deck in entry.decks)) return;
-  delete entry.decks[deck];
-  if (entry.pairedAt) delete entry.pairedAt[deck];
+  forget(entry, deck);
   const key = settingKey(model);
   if (entry.writer !== deck) return;
   const now = await readKey(key);
@@ -437,10 +481,12 @@ async function releaseFrom(state: State, model: string, deck: string): Promise<v
  * For the decks placed on a screen, `deck` is that screen (`screenOwner`), and
  * what the configuration has to have is one of them. `twin`: another touchscreen of
  * its model is connected, whose the one mapping there is may be; without one, or with
- * the screen it names not there, the newest tap says whose it is, so one made on the
- * wrong screen is put right by the next.
+ * the screen it names not there, the newest tap says whose it is. **A touchscreen is on one screen**:
+ * what a tap for placed decks said of this very one before was made for the wrong screen, and goes; so does
+ * what it said of any of the model, where there is this one alone. What a deck is paired with stays the deck's
+ * until the configuration has it no more: its own touchscreen may only be unplugged.
  */
-export function mapPairing(deck: string, output: string, touch: TouchModel, savedAt = Date.now(), twin = false): Promise<MapResult> {
+export function mapPairing(deck: string, output: string, touch: Tapped, savedAt = Date.now(), twin = false): Promise<MapResult> {
   return oneAtATime(async () => {
     const model = modelOf(touch);
     if (!model) throw new Error(`a touchscreen's vendor and product are four hex digits each, not ${touch.vendor}:${touch.product}`);
@@ -468,28 +514,32 @@ export function mapPairing(deck: string, output: string, touch: TouchModel, save
     const key = settingKey(model);
     const entry = state.touchscreens[model];
     const now = await readKey(key);
+    const was = structuredClone(entry);
+    const unit = touch.serial ?? touch.path;
+    /** Whether that was said of this very touchscreen. */
+    const ofThis = (owner: string) => unit !== undefined && entry?.tapped?.[owner] === unit;
+    if (entry) for (const [other, its] of Object.entries(entry.decks)) if (isScreen(other) && its !== value && (!twin || ofThis(other))) forget(entry, other);
+    const keep = (its: Entry) => {
+      forget(its, deck);
+      its.decks[deck] = value;
+      (its.pairedAt ??= {})[deck] = savedAt;
+      if (unit !== undefined) (its.tapped ??= {})[deck] = unit;
+    };
+    /** What the one that is written wants: none, if that was only just forgotten. */
+    const wanted = entry?.decks[entry.writer];
     // Another's stays while it says the same, or while there is another touchscreen of the model that can be on its screen.
-    if (entry && entry.writer !== deck && now === entry.wrote && (value === entry.decks[entry.writer] || (twin && namedBy(now, screens)))) {
-      entry.decks[deck] = value;
-      (entry.pairedAt ??= {})[deck] = savedAt;
+    if (entry && entry.writer !== deck && wanted !== undefined && now === entry.wrote && (value === wanted || (twin && !ofThis(entry.writer) && namedBy(now, screens)))) {
+      keep(entry);
       await save(state);
-      if (value === entry.decks[entry.writer]) return { mapped: true, says: `already ${entry.wrote}` };
+      if (value === wanted) return { mapped: true, says: `already ${entry.wrote}` };
       log(`GNOME keeps one mapping per touchscreen model: every ${model} touchscreen goes to the screen of ${who(entry.writer)}, that of ${who(deck)} too (a deck that is on and fills its touchscreen reads it itself)`);
       return { mapped: false, says: `GNOME sends every ${model} touchscreen to one screen, that of ${who(entry.writer)}` };
     }
-    // This deck again (Tap again), or the first of its model.
-    const was = structuredClone(entry);
+    // This deck again (Tap again), or the first of its model, or in another's place.
     const fresh: Entry = entry ?? { before: now, wrote: value, writer: deck, decks: {} };
     // Someone has changed it since: theirs is what there was before this.
     if (now !== fresh.wrote) fresh.before = now;
-    // The only one of its model is on one screen: said to be on another before, by a tap made on the wrong one, it is not.
-    for (const [other, its] of Object.entries(fresh.decks)) {
-      if (twin || its === value) continue;
-      delete fresh.decks[other];
-      delete fresh.pairedAt?.[other];
-    }
-    fresh.decks[deck] = value;
-    (fresh.pairedAt ??= {})[deck] = savedAt;
+    keep(fresh);
     fresh.writer = deck;
     fresh.wrote = value;
     state.touchscreens[model] = fresh;

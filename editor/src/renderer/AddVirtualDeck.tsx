@@ -25,7 +25,7 @@ import { Banner, Slider, Switch } from './settings-ui.js';
  *
  * On GNOME one step may follow, with the deck made: a touchscreen GNOME cannot tell
  * the screen of sends its touches to another, so the tap is offered that says which
- * it is. A deck's row offers it as well (VirtualDecksSettings.tsx).
+ * it is. A deck's row offers it as well, and again once it is made (VirtualDecksSettings.tsx).
  */
 
 type Step =
@@ -84,7 +84,7 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
       setScreens(reply.result);
       if (reply.result.canPlace === false) setTouch(reply.result.touchscreens.length > 0);
     });
-    void window.deckhand.touchAstray().then(setAstray);
+    void window.deckhand.touchAstray().then(({ screens }) => setAstray(screens));
   }, []);
 
   const cancel = () => {

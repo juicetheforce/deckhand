@@ -19,7 +19,7 @@ import { preview as previewSound } from '../actions/sound.js';
 import { pickableDevices, type AudioState } from '../services/audio.js';
 import { resolveIcon } from '../services/icon-theme.js';
 import type { ActionDef, ButtonDef } from '../types.js';
-import type { AppListing, AudioList, BackupStatus, DeckStatus, ObsStatus, PlaceNewReply, PlaceReply, ReloadResult, ScreensReply, StateSnapshot, VtsStatus } from './protocol.js';
+import type { AppListing, AudioList, BackupStatus, DeckStatus, ObsStatus, PlaceNewReply, PlaceReply, ReloadResult, ScreensReply, StateSnapshot, TouchAstrayReply, VtsStatus } from './protocol.js';
 import { NEW_GRID } from './protocol.js';
 import {
   ControlError,
@@ -275,14 +275,14 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
      * On GNOME, send a paired touchscreen's touches to its deck's screen while
      * the deck is off (services/gnome-touch-map.ts): the editor's, once a
      * pairing is saved — `deck`, its kernel connector `output`, `touch`'s
-     * `vendor` and `product`, and `savedAt`, config.json's time once it had it. Writes nothing unless mutter is on the session
+     * `vendor` and `product`, with the `serial` or `path` it was tapped with if there is one, and `savedAt`, config.json's time once it had it. Writes nothing unless mutter is on the session
      * bus. Replies `mapped` and what it did, in a few words. With `screen`, a screen's key, in place of `deck`: for the
      * decks placed on it, until none is.
      */
     async 'virtual.mapTouch'(args) {
       const deck = args.screen === undefined ? requireString(args, 'deck') : touchMap.screenOwner(requireString(args, 'screen'));
       const output = requireString(args, 'output');
-      const touch = args.touch as { vendor?: unknown; product?: unknown } | undefined;
+      const touch = args.touch as { vendor?: unknown; product?: unknown; serial?: unknown; path?: unknown } | undefined;
       if (typeof touch?.vendor !== 'string' || typeof touch.product !== 'string' || !touchMap.modelOf({ vendor: touch.vendor, product: touch.product })) {
         throw new ControlError('bad_request', '"touch" needs "vendor" and "product", four hex digits each');
       }
@@ -290,16 +290,18 @@ export function createHandlers(deps: ControlDeps): Record<string, Handler> {
       // When config.json had the pairing; without it, now (before any queue).
       const model = touchMap.modelOf({ vendor: touch.vendor, product: touch.product });
       const alike = new Set((deps.virtual?.screens().touchscreens ?? []).filter((t) => touchMap.modelOf(t) === model).map((t) => t.physical));
-      return touchMap.mapPairing(deck, output, { vendor: touch.vendor, product: touch.product }, (args.savedAt as number | undefined) ?? Date.now(), alike.size > 1);
+      const unit = { ...(typeof touch.serial === 'string' ? { serial: touch.serial } : {}), ...(typeof touch.path === 'string' ? { path: touch.path } : {}) };
+      return touchMap.mapPairing(deck, output, { vendor: touch.vendor, product: touch.product, ...unit }, (args.savedAt as number | undefined) ?? Date.now(), alike.size > 1);
     },
 
     /**
      * On GNOME, the screens touches may miss (`screens`, by connector): a touchscreen is attached that nobody has mapped
      * and GNOME cannot place, so a deck placed on one of them may not be touched. The tap (`virtual.pair`, `forPlaced`)
-     * says which touchscreen it is, and `virtual.mapTouch` sends its touches there. None anywhere else.
+     * says which touchscreen it is, and `virtual.mapTouch` sends its touches there. And those it can be made for again
+     * (`again`), another screen having been tapped for. None anywhere else.
      */
     async 'virtual.touchAstray'() {
-      return { screens: (await deps.virtual?.touchAstray()) ?? [] };
+      return (await deps.virtual?.touchAstray()) ?? ({ screens: [], again: [] } satisfies TouchAstrayReply);
     },
 
     /** The pairing of `deck` removed: on GNOME, what its touchscreen's mapping was before is put back. */

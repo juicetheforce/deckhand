@@ -332,10 +332,10 @@ function followTouchMapping(kind: string, edit: { key?: unknown; output?: unknow
   const path = socketPath();
   if (typeof edit.key !== 'string' || path === null) return;
   const deck = edit.key;
-  const touch = edit.touch as { vendor?: unknown; product?: unknown } | undefined;
+  const touch = edit.touch as Partial<PairReply['touch']> | undefined;
   let work: Promise<unknown> | null = null;
   if ((kind === 'addVirtualDeck' || kind === 'repairVirtualDeck') && typeof edit.output === 'string' && typeof touch?.vendor === 'string' && typeof touch.product === 'string') {
-    work = mapTouchscreen(path, deck, edit.output, { vendor: touch.vendor, product: touch.product }, savedAt);
+    work = mapTouchscreen(path, deck, edit.output, { ...touch, vendor: touch.vendor, product: touch.product }, savedAt);
   } else if (kind === 'removeVirtualDeck') {
     work = unmapTouchscreen(path, deck);
   }
@@ -1093,8 +1093,11 @@ function registerIpc(): void {
   ipcMain.handle('pairScreen', async (event, output: unknown) =>
     fromSettingsWindow(event) && typeof output === 'string' && output !== '' ? tapOn(output, false) : { ok: false, code: 'not_allowed', error: 'not allowed' },
   );
-  // The screens touches may miss, on GNOME: asked only while Settings › Decks shows a deck placed on one, or adds one.
-  ipcMain.handle('touchAstray', async (event) => (fromSettingsWindow(event) ? daemon.touchAstray().catch(() => []) : []));
+  // The screens the tap is offered for, on GNOME: asked only while Settings › Decks shows a deck placed on one, or adds one.
+  ipcMain.handle('touchAstray', async (event) => {
+    const none = { screens: [], again: [] };
+    return fromSettingsWindow(event) ? daemon.touchAstray().catch(() => none) : none;
+  });
   // The tap for a deck placed on a touchscreen GNOME has no mapping for. No deck reads that touchscreen, so the
   // access is only for the tap: dropped once it is made, and never a rule.
   ipcMain.handle('setUpTouch', async (event, key: unknown) => {

@@ -120,10 +120,21 @@ export function watchHotplug(onChange: (action: HotplugAction, devpath: string) 
   );
 }
 
-/** A screen connected or disconnected, or an evdev node (a touchscreen, perhaps) added or removed: for virtual decks. */
-export function watchScreensAndTouch(onChange: (action: HotplugAction, devpath: string) => void): () => void {
+/** A screen connected or disconnected, perhaps: a change of a graphics card, which some say at rest too. For virtual decks. */
+export function watchScreens(onChange: (action: HotplugAction, devpath: string) => void): () => void {
   return watch(
-    (e) => (e.subsystem === 'drm' && /\/card\d+$/.test(e.devpath)) || (e.subsystem === 'input' && e.action !== 'change' && /\/event\d+$/.test(e.devpath)),
+    (e) => e.subsystem === 'drm' && /\/card\d+$/.test(e.devpath),
+    (e) => onChange(e.action, e.devpath),
+  );
+}
+
+/**
+ * An evdev node, a touchscreen's perhaps, added or removed: for virtual decks. Apart from the screens, since a
+ * watch is told of the last event of several: a card's, right after a touchscreen's own, would be all it heard.
+ */
+export function watchTouchscreens(onChange: (action: HotplugAction, devpath: string) => void): () => void {
+  return watch(
+    (e) => e.subsystem === 'input' && e.action !== 'change' && /\/event\d+$/.test(e.devpath),
     (e) => onChange(e.action, e.devpath),
   );
 }

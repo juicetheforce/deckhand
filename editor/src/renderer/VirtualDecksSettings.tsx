@@ -13,7 +13,8 @@ import { Banner, Divider, Group, Row, StatusDot } from './settings-ui.js';
  * pairing only: its layouts stay, for the same screen set up again. A placed
  * deck's Remove… takes its pages too, once a copy of the configuration is kept.
  * On GNOME one on a screen touches may miss has Set up touch, the tap that says
- * which touchscreen it is, until it is known.
+ * which touchscreen it is; and once that is known, one on any other screen, where a
+ * tap made for the wrong one is put right.
  * Sizes are not listed here: every page has its own layout, changed on the page
  * with Change layout… (2026-11-17).
  */
@@ -47,8 +48,8 @@ export function VirtualDecks() {
   const [tapping, setTapping] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
-  /** The screens touches may miss (GNOME). */
-  const [astray, setAstray] = useState<string[]>([]);
+  /** The screens Set up touch is offered for (GNOME). */
+  const [toTap, setToTap] = useState<string[]>([]);
   useEffect(() => {
     void window.deckhand.virtualDecks().then(setView);
     return window.deckhand.onVirtualDecks(setView);
@@ -57,8 +58,8 @@ export function VirtualDecks() {
   const placedOn = view.decks.flatMap((d) => (d.placed && d.connected ? [d.output] : [])).sort().join(' ');
   useEffect(() => {
     let current = true;
-    if (placedOn === '') setAstray([]);
-    else if (!adding && tapping === null) void window.deckhand.touchAstray().then((screens) => current && setAstray(screens));
+    if (placedOn === '') setToTap([]);
+    else if (!adding && tapping === null) void window.deckhand.touchAstray().then(({ screens, again }) => current && setToTap([...screens, ...again]));
     return () => void (current = false);
   }, [placedOn, adding, tapping, view.freeTouchscreens]);
 
@@ -177,7 +178,7 @@ export function VirtualDecks() {
                 {!deck.placed && <button className="sp-button" disabled={!deck.connected || tapping !== null || placing} title={deck.connected ? 'Pair it with its touchscreen again: after its USB cable moves to another port, say' : 'Its screen is not connected'} onClick={() => void tapAgain(deck)} data-vd="tap-again">
                   Tap again
                 </button>}
-                {deck.placed && deck.connected && astray.includes(deck.output) && (
+                {deck.placed && deck.connected && toTap.includes(deck.output) && (
                   <button className="sp-button" disabled={tapping !== null || placing} onClick={() => void setUpTouch(deck)} data-vd="set-up-touch">
                     Set up touch
                   </button>

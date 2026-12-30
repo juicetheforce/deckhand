@@ -4,7 +4,8 @@
  * unset, or a value — and never written without mutter on the session bus. And one
  * written for a screen with decks placed on it, which they share: put back with the
  * last of them. And which screens a touch may miss: only with a touchscreen nobody
- * has mapped and mutter cannot place.
+ * has mapped and mutter cannot place; and those a tap can be made for again, another
+ * having been tapped for.
  * A fake mutter on a private bus standing in for the session bus
  * (scripts/test/fake-mutter.mjs), and a stand-in dconf on a scratch database
  * that logs every call (scripts/test/fake-dconf.mjs), so "nothing written" is
@@ -88,7 +89,7 @@ try {
   await map.settle(new Map(), Date.now());
   check('not GNOME: removing a pairing or starting changes nothing, and runs no dconf', calls().length === 0 && db()[KEY] === PANEL_VALUE && record() !== null, calls().join(' | '));
   const away = await map.restoreAll();
-  check('not GNOME: no screen is said to be missed, and dconf is not run', JSON.stringify(await map.astray(['DP-2', 'HDMI-A-1'], [{ ...TOUCH, name: 'T', widthMm: 0, heightMm: 0 }])) === '[]' && calls().length === 0, calls().join(' | '));
+  check('not GNOME: no screen is said to be missed, and dconf is not run', JSON.stringify(await map.astray(['DP-2', 'HDMI-A-1'], [{ ...TOUCH, devnode: '/dev/input/event8', usb: true }])) === '{"screens":[],"again":[]}' && calls().length === 0, calls().join(' | '));
   check('not GNOME: uninstalling leaves it, and says what to run on GNOME', calls().length === 0 && db()[KEY] === PANEL_VALUE && away.length === 1 && away[0].includes(`dconf reset ${KEY}`), away.join(' | '));
 
   const mutter = await startFakeMutter(busAddress, [ACER, PANEL]);
@@ -191,6 +192,42 @@ try {
     await map.releasePairing('GRA-544b');
     check('…removed: as it was before the first, unset', !(KEY in db()) && record() === null, JSON.stringify(db()));
 
+    // ---- two of a model, by which was tapped: the one tapped again is where it was tapped last, and the other has no mapping of its own ----
+    {
+      const [ONE, TWO] = ['pci-usb-0:1:1.0', 'pci-usb-0:2:1.0'].map((port) => ({ ...TOUCH, path: port }));
+      const [ACR, GRA] = ['ACR-0afd', 'GRA-544b'].map(map.screenOwner);
+      const said = () => JSON.stringify(Object.keys(record()?.touchscreens['222a:0001']?.decks ?? {}).sort());
+      await fresh();
+      await map.mapPairing(ACR, 'DP-2', ONE, Date.now(), true);
+      result = await map.mapPairing(GRA, 'HDMI-A-1', TWO, Date.now(), true);
+      check('the other of the two: the first one\'s screen stays', !result.mapped && db()[KEY] === ACER_VALUE && said() === JSON.stringify([ACR, GRA]), `${db()[KEY]} ${said()}`);
+      result = await map.mapPairing(GRA, 'HDMI-A-1', ONE, Date.now(), true);
+      check('…the first tapped for that screen too: it is on that one, and was never on the other', result.mapped && db()[KEY] === PANEL_VALUE && said() === JSON.stringify([GRA]), `${db()[KEY]} ${said()}`);
+      await map.releasePairing(GRA);
+      check('…and gone: unset, as it was before the first', !(KEY in db()) && record() === null, JSON.stringify(record()));
+      // A touchscreen that is a deck's of its own, unplugged while another of the model is paired and removed.
+      await map.mapPairing('ACR-0afd', 'DP-2', { ...TOUCH, serial: 'A' });
+      await map.mapPairing('GRA-544b', 'HDMI-A-1', { ...TOUCH, serial: 'B' });
+      check('another of a model paired, the first unplugged: written, the first deck\'s kept', db()[KEY] === PANEL_VALUE && said() === '["ACR-0afd","GRA-544b"]', `${db()[KEY]} ${said()}`);
+      await map.releasePairing('GRA-544b');
+      check('…and removed again: the first deck\'s screen, which is paired still', db()[KEY] === ACER_VALUE, `${db()[KEY]} ${said()}`);
+      await map.releasePairing('ACR-0afd');
+      check('…and unset with that', !(KEY in db()) && record() === null, JSON.stringify(record()));
+      // The same touchscreen a second deck's, its twin there as well.
+      await map.mapPairing('ACR-0afd', 'DP-2', ONE, Date.now(), true);
+      result = await map.mapPairing('GRA-544b', 'HDMI-A-1', ONE, Date.now(), true);
+      check('one of the two paired for a second deck: the screen of the last, the first deck\'s kept', result.mapped && db()[KEY] === PANEL_VALUE && said() === '["ACR-0afd","GRA-544b"]', `${db()[KEY]} ${said()}`);
+      await map.releasePairing('GRA-544b');
+      await map.releasePairing('ACR-0afd');
+      // One said of neither, as a build before kept it: nothing is taken for the same as nothing.
+      const { path: _, ...unnamed } = ONE;
+      await map.mapPairing(ACR, 'DP-2', unnamed, Date.now(), true);
+      result = await map.mapPairing(GRA, 'HDMI-A-1', unnamed, Date.now(), true);
+      check('two that nothing tells apart: the first one\'s screen stays', !result.mapped && db()[KEY] === ACER_VALUE, `${db()[KEY]} ${said()}`);
+      await map.releasePairing(ACR);
+      await map.releasePairing(GRA);
+    }
+
     // ---- a value that is no longer Deckhand's, as another deck is paired ----
     await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH);
     await setDb({});
@@ -278,7 +315,9 @@ try {
       const LAPTOP = ['eDP-1', 'BOE', '0x0d79', '0x00000000', { builtIn: true }];
       const CLOSED = [...LAPTOP.slice(0, 4), { builtIn: true, off: true }];
       const BOTH = ['DP-2', 'HDMI-A-1'];
-      const asks = async (connectors, attached) => JSON.stringify(await map.astray(connectors, attached));
+      const asks = async (connectors, attached) => JSON.stringify((await map.astray(connectors, attached)).screens);
+      /** The screens it can be made for again, another having been tapped for. */
+      const again = async (connectors, attached) => JSON.stringify((await map.astray(connectors, attached)).again);
       const taps = async (attached) => (await map.tappable(attached)).map((t) => t.devnode).join();
       mutter.monitors = [ACER, PANEL];
       await fresh();
@@ -300,6 +339,45 @@ try {
       const before = mutter.calls.length;
       got = await asks(BOTH, [ILITEK]);
       check('mapped already, by hand or by Deckhand: none, and mutter is not asked where', got === '[]' && !mutter.calls.slice(before).some((c) => c.startsWith('GetDeviceMapping')), got);
+      got = await again(BOTH, [ILITEK]);
+      check('…by hand: nor is there a tap to make again', got === '[]' && (await taps([ILITEK])) === '', got);
+      // A tap, right or wrong: only the person knows which.
+      await fresh();
+      await map.mapPairing(map.screenOwner('ACR-0afd'), 'DP-2', TOUCH);
+      got = `${await asks(BOTH, [ILITEK])} ${await again(BOTH, [ILITEK])} ${await taps([ILITEK])}`;
+      check('tapped for one screen: nobody is asked about the other, and it can be tapped for there', got === '[] ["HDMI-A-1"] /dev/input/event8', got);
+      await map.mapPairing(map.screenOwner('GRA-544b'), 'HDMI-A-1', TOUCH);
+      got = `${await asks(BOTH, [ILITEK])} ${await again(BOTH, [ILITEK])} ${await taps([ILITEK])}`;
+      check('…tapped for there: the same the other way round', got === '[] ["DP-2"] /dev/input/event8', got);
+      await setDb({ [KEY]: ACER_VALUE });
+      got = `${await asks(BOTH, [ILITEK])} ${await again(BOTH, [ILITEK])} ${await taps([ILITEK])}`;
+      check('…set otherwise by hand since: theirs, and left alone', got === '[] [] ', got);
+      await fresh();
+      await map.mapPairing('GRA-544b', 'HDMI-A-1', TOUCH);
+      got = `${await asks(BOTH, [ILITEK])} ${await again(BOTH, [ILITEK])} ${await taps([ILITEK])}`;
+      check('…or written for a pairing: that deck has a Tap again of its own', got === '[] [] ', got);
+      // Two of different makes, each tapped for the other one's screen.
+      const EGALAX_KEY = '/org/gnome/desktop/peripherals/touchscreens/0eef:c000/output';
+      mutter.monitors = [ACER, PANEL, ['DP-3', 'TST', 'Third', '1']];
+      await fresh();
+      await map.mapPairing(map.screenOwner('ACR-0afd'), 'DP-2', TOUCH);
+      got = `${await asks([...BOTH, 'DP-3'], [ILITEK, EGALAX])} ${await again([...BOTH, 'DP-3'], [ILITEK, EGALAX])}`;
+      check('one of two tapped for: the other is asked about on the rest, and that one can be made again there', got === '["HDMI-A-1","DP-3"] ["HDMI-A-1","DP-3"]', got);
+      await map.mapPairing(map.screenOwner('GRA-544b'), 'HDMI-A-1', EGALAX);
+      got = `${await asks(BOTH, [ILITEK, EGALAX])} ${await again(BOTH, [ILITEK, EGALAX])} ${await taps([ILITEK, EGALAX])}`;
+      check('each tapped for the other\'s screen: both can be made again', got === '[] ["DP-2","HDMI-A-1"] /dev/input/event8,/dev/input/event9', got);
+      await fresh({ [EGALAX_KEY]: PANEL_VALUE });
+      await map.mapPairing(map.screenOwner('ACR-0afd'), 'DP-2', TOUCH);
+      got = await again([...BOTH, 'DP-3'], [ILITEK, EGALAX]);
+      check('…never for the screen that is another\'s by hand', got === '["DP-3"]', got);
+      mutter.monitors = [ACER, PANEL];
+      // What was written cannot be read: nothing is said to be ours, and one nobody has mapped is asked about as ever.
+      await fresh();
+      await fs.mkdir(path.dirname(map.MAP_PATH), { recursive: true });
+      await fs.writeFile(map.MAP_PATH, 'not json');
+      got = `${await asks(BOTH, [ILITEK])} ${await again(BOTH, [ILITEK])}`;
+      check('a record that cannot be read: asked about all the same', got === `${JSON.stringify(BOTH)} []`, got);
+      await fs.rm(map.MAP_PATH, { force: true });
       for (const [what, value] of [['to nothing, which mutter takes as set', "['', '', '']"], ['to a screen that is not there', "['X', 'Y', 'Z']"], ['to what is no mapping', '@as []']]) {
         await fresh({ [KEY]: value });
         got = await asks(BOTH, [ILITEK]);
@@ -384,14 +462,17 @@ try {
       await handlers['virtual.pair']({ output: 'DP-1', forPlaced: true }, { onClose: () => undefined });
       check('…for the decks placed there: said to be so', asked.join() === 'true', asked.join());
       const one = { ...TOUCH, physical: 'usb1' };
-      for (const [what, there, want] of [
-        ['two of the model attached: the first one\'s screen stays', [one, { ...one, physical: 'usb2' }], ACER_VALUE],
-        ['one, with two nodes of its own: the last tap says whose it is', [one, { ...one }], PANEL_VALUE],
+      const two = [one, { ...one, physical: 'usb2' }];
+      for (const [what, there, want, first, last] of [
+        ['two of the model attached: the first one\'s screen stays', two, ACER_VALUE, { path: 'usb1' }, { path: 'usb2' }],
+        ['…the same one tapped again, by its port: the last tap says whose it is', two, PANEL_VALUE, { path: 'usb1' }, { path: 'usb1' }],
+        ['…and by its serial, on whichever port', two, PANEL_VALUE, { serial: 'A', path: 'usb1' }, { serial: 'A', path: 'usb2' }],
+        ['one, with two nodes of its own: the last tap says whose it is', [one, { ...one }], PANEL_VALUE, {}, {}],
       ]) {
         await fresh();
         attached.splice(0, Infinity, ...there);
-        await handlers['virtual.mapTouch']({ screen: 'ACR-0afd', output: 'DP-2', touch: TOUCH });
-        await handlers['virtual.mapTouch']({ screen: 'GRA-544b', output: 'HDMI-A-1', touch: TOUCH });
+        await handlers['virtual.mapTouch']({ screen: 'ACR-0afd', output: 'DP-2', touch: { ...TOUCH, ...first } });
+        await handlers['virtual.mapTouch']({ screen: 'GRA-544b', output: 'HDMI-A-1', touch: { ...TOUCH, ...last } });
         check(what, db()[KEY] === want, `${db()[KEY]} ${JSON.stringify(record())}`);
         await map.releasePairing(map.screenOwner('ACR-0afd'));
         await map.releasePairing(map.screenOwner('GRA-544b'));

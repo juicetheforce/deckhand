@@ -6,10 +6,12 @@
 //   leave the deck as it is, and nothing is asked, read or written.
 // - A placed deck's row offers it as well, for as long as it may be needed, and not on a laptop's own screen.
 // - Only the touchscreens whose screen nobody has said are read for it, not the laptop's own, and the desktop has none of the tap.
-// - The row follows the touchscreen, plugged in and out, and a touchscreen deck removed, with the page open all along.
+// - The row follows the touchscreen, plugged in and out, and a touchscreen deck removed, with the page open all along; also when
+//   the graphics card says something right after it, as with a screen and its touchscreen on one cable.
 // - The password refused, or no tap: said, and it can be tried again. Cancelled: nothing said.
 // - Tapped: the mapping is that touchscreen's, to that screen; the temporary access is dropped and no rule is ever written; the
 //   deck stays up through it; it is not offered again, there or in Add. It stays until no placed deck is left on that screen, and is then as it was before.
+// - Tapped for the wrong screen: a deck on another has the button then, and the next tap, from there, puts it right. Add asks nothing.
 // - It is the screen the deck was put on that counts, not the one chosen for it first.
 // - With changes that are not saved: said, and nothing asked.
 // - The last deck on a screen gone while the tap is waited for: nothing written. Nor is it offered for a touchscreen a deck is
@@ -52,10 +54,13 @@ await sysfs.inputNode({ event: 'event7', minor: 71, physical: 'pci0/i2c-0/i2c-EL
 const DESKS = {
   'eDP-1': { screen: [0, 0, 2048, 1280], room: [1981, 1248], start: [67, 32], scale: 1.25, surface: 'x11-window' },
   'HDMI-A-1': { screen: [0, 1280, 1280, 480], room: [1280, 480], scale: 1.5, surface: 'x11-window' },
+  // Plugged in near the end.
+  'DP-2': { screen: [2048, 0, 1920, 1080], room: [1920, 1080], scale: 1, surface: 'x11-window' },
 };
 const SCREEN = 'GRA-544b';
 const MAPPING = '/org/gnome/desktop/peripherals/touchscreens/222a:0001/output';
 const TO_PANEL = "['GRA', 'Panel', '0x00000000']";
+const TO_MONITOR = "['TST', 'Monitor', '0x00000001']";
 Object.assign(process.env, {
   DECKHAND_CONFIG_DIR: configDir,
   DECKHAND_STATE_DIR: path.join(scratch, 'daemon-state'),
@@ -88,6 +93,7 @@ await mutter.sends({ [`${sysfs.dev}/event7`]: 'eDP-1', [`${sysfs.dev}/event15`]:
 const { startDaemon, reloadLikeTheDaemon, sleep } = await from('scripts/test/control-harness.mjs');
 const { createVirtualDriver } = await from('dist/drivers/virtual.js');
 const virtualPower = await from('dist/services/virtual-power.js');
+const { mapPairing } = await from('dist/services/gnome-touch-map.js');
 const electronPath = (await import('electron')).default;
 
 let failures = 0;
@@ -110,6 +116,15 @@ const decksOn = async (output) => Object.entries((await onDisk()).decks).filter(
 const daemon = await startDaemon(scratch, CONFIG, {});
 const driver = createVirtualDriver(() => daemon.state.config);
 daemon.deps.virtual = driver;
+let told = 0;
+const { touchAstray } = driver;
+driver.touchAstray = async () => {
+  const which = await touchAstray();
+  told++;
+  return which;
+};
+/** Once Settings has asked again which screens the tap is offered for, since `n` answers, and shows it: until then the rows are as they were. */
+const toldAgain = async (n) => (await until(() => told > n, 5000)) && (await sleep(250), true);
 let scanning = Promise.resolve();
 const scan = () =>
   (scanning = scanning.then(async () => {
@@ -267,8 +282,13 @@ r.rows = [await exists(button(first)), await exists(button(own))];
 r.rowSays = await inSettings(`document.querySelector('${button(first)}').textContent`);
 await shotAt('row');
 
-// PLUGGED OUT and in, the page open all along.
-const heard = (what) => fs.appendFile(process.env.FAKE_UDEVADM_SAYS, `${what} /devices/pci0/usb3/3-2.3/input/input68/event15 (input)\n`);
+// PLUGGED OUT and in, the page open all along, and the graphics card saying something of its own right after.
+const card = () => fs.appendFile(process.env.FAKE_UDEVADM_SAYS, 'change /devices/pci0/0000:00:02.0/drm/card1 (drm)\n');
+const heard = async (what) => {
+  await fs.appendFile(process.env.FAKE_UDEVADM_SAYS, `${what} /devices/pci0/usb3/3-2.3/input/input68/event15 (input)\n`);
+  await sleep(100);
+  await card();
+};
 await sysfs.unplugNode('event15');
 await heard('remove');
 r.unplugged = await until(async () => !(await exists(button(first))), 5000);
@@ -323,7 +343,7 @@ const writeConfig = async (config) => {
 };
 since = (await frames()).length;
 await click(button(first));
-await waiting(since);
+const waited = await waiting(since);
 const withoutFirst = structuredClone(withFirst);
 delete withoutFirst.decks[first];
 for (const p of Object.values(withoutFirst.profiles)) delete p.layouts[first];
@@ -331,9 +351,8 @@ await writeConfig(withoutFirst);
 await until(() => daemon.state.config.decks[first] === undefined);
 await sleep(300);
 await tap();
-await until(() => exists('[data-vd=add]:not([disabled])'), 5000);
-await sleep(500);
-r.goneMeanwhile = [await mapping(), await dconfWrites(), await noAccess()];
+await until(async () => (await noticeText()) !== null, 5000);
+r.goneMeanwhile = [waited, await noticeText(), await mapping(), await dconfWrites(), await noAccess()];
 await writeConfig(withFirst);
 await until(async () => daemon.sessions.has(first));
 await until(() => exists(button(first)));
@@ -353,6 +372,7 @@ r.mapped = await until(async () => (await mapping()) === TO_PANEL);
 r.tappedOn = (await frames()).slice(since).filter((f) => f.type === 'start' && !f.place).map((f) => f.output);
 await until(async () => !(await exists(`[data-vd-deck="${first}"] .vd-confirm`)));
 r.gone = await until(async () => !(await exists(button(first))));
+r.record = JSON.parse(await fs.readFile(path.join(scratch, 'daemon-state', 'gnome-touch-map.json'), 'utf8')).touchscreens['222a:0001'].tapped;
 r.tapped = [await noticeText(), await noAccess(), (await onDisk()).decks[first].virtual.touch ?? null, JSON.stringify((await onDisk()).decks[first]) === JSON.stringify(elsewhere.decks[first])];
 r.stayed = before !== undefined && daemon.sessions.get(first) === before && !(await frames()).slice(since).some((f) => f.type === 'start' && f.place);
 
@@ -465,10 +485,41 @@ await until(() => daemon.state.config.decks['GRA-544b'] !== undefined);
 await until(() => exists('[data-vd-deck="GRA-544b"]'));
 const beside = await add('HDMI-A-1');
 r.pairedOffers = [await offers(), await exists(button(beside)), await mapping()];
+// Mapped for it, as a pairing made here is: what was there before is put back first, or it would be asked about too soon.
+await mapPairing('GRA-544b', 'HDMI-A-1', ILITEK);
+r.pairedMapped = await mapping();
 await writeConfig(await onDisk().then((c) => { delete c.decks['GRA-544b']; delete c.profiles.default.layouts['GRA-544b']; return c; }));
 await until(async () => !(await exists('[data-vd-deck="GRA-544b"]')));
-r.pairedNoMore = await until(() => exists(button(beside)), 5000);
-await remove(beside);
+r.pairedNoMore = [await until(() => exists(button(beside)), 5000), await mapping()];
+
+// TAPPED FOR THE WRONG SCREEN: another monitor, no touchscreen, with a deck on it as well; and tapped again for the right one.
+await sysfs.plug('DP-2', 'connected', edid({ maker: 'TST', product: '0002', name: 'Monitor', widthMm: 527, heightMm: 296 }), ['1920x1080']);
+mutter.monitors = [...mutter.monitors, ['DP-2', 'TST', 'Monitor', '0x00000001']];
+await card();
+const there = await add('DP-2');
+r.monitorAsked = await offers();
+since = (await frames()).length;
+await click('dialog [data-vd=set-up-touch]');
+await waiting(since);
+let n = told;
+await tell('DP-2', { ev: 'tap', device: `${sysfs.dev}/event15` });
+await closed();
+r.wrongOne = [await toldAgain(n), await mapping(), await exists(button(beside)), await exists(button(there)), await noticeText()];
+since = (await frames()).length;
+if (await exists(button(beside))) {
+  await click(button(beside));
+  await waiting(since);
+  n = told;
+  await tap();
+}
+r.rightOne = [await until(async () => (await mapping()) === TO_PANEL), await toldAgain(n), await exists(button(beside)), await exists(button(there)), await noticeText(), await noAccess()];
+const another = await add('DP-2');
+r.monitorNotAsked = await offers();
+for (const key of [another, there, beside]) await remove(key);
+r.allGone = await until(async () => (await mapping()) === null, 5000);
+await sysfs.plug('DP-2', 'disconnected');
+mutter.monitors = mutter.monitors.slice(0, 2);
+await card();
 
 // NO MUTTER, as on KDE.
 await mutter.stop();
@@ -488,7 +539,7 @@ check("a deck's row offers it too, and not one on the laptop's own screen, which
   assert.deepEqual(r.rows, [true, false]);
   assert.equal(r.rowSays.trim(), 'Set up touch');
 });
-check('the touchscreen plugged out, and in again: the button goes, and comes', () => assert.deepEqual([r.unplugged, r.pluggedIn], [true, true]));
+check('the touchscreen plugged out, and in again, the graphics card heard of right after: the button goes, and comes', () => assert.deepEqual([r.unplugged, r.pluggedIn], [true, true]));
 check('the password refused: said, and it can be tried again', () => assert.deepEqual(r.refused, ['Not set up: it needs your password.', true, true]));
 check("the tap is waited for on that screen, and only on the touchscreen whose screen nobody has said: not the laptop's own", () => {
   assert.equal(r.waits, true);
@@ -501,6 +552,7 @@ check('nobody taps: said, and it can be tried again', () => assert.deepEqual(r.n
 check('tapped: GNOME sends that touchscreen to that screen, the access is dropped and no rule written, and the deck is as it was', () => {
   assert.equal(r.mapped, true);
   assert.deepEqual(r.tapped, [null, true, null, true]);
+  assert.deepEqual(r.record, { [`screen:${SCREEN}`]: ILITEK.path });
 });
 check('…waited for where the deck is shown, though its config names another connector', () => assert.deepEqual(r.tappedOn, ['HDMI-A-1']));
 check('…which stays where it is meanwhile, on the page it shows', () => assert.equal(r.stayed, true));
@@ -524,11 +576,23 @@ check('carried to that screen from another: offered; from it to another: not', (
 check('given up while the dialog waits for the tap, by Cancel and by Esc: closed, the deck there, nothing written, the access dropped', () => assert.deepEqual(r.dialogGivenUp, [[true, true, null, true, null], [true, true, null, true, null]]));
 check('with changes that are not saved yet: said, with no password asked and nothing written', () => assert.deepEqual(r.notSaved, ['Not set up: there are changes that are not saved yet.', 0, []]));
 check('while the decks are being placed it is off', () => assert.equal(r.whilePlacing, true));
-check('the last deck there gone as the tap is waited for: nothing written', () => assert.deepEqual(r.goneMeanwhile, [null, [], true]));
-check('a touchscreen that is a deck of its own, off: nothing offered for it; that deck gone: offered', () => assert.deepEqual([...r.pairedOffers, r.pairedNoMore], [false, false, null, true]));
+check('the last deck there gone as the tap is waited for: said, and nothing written', () => assert.deepEqual(r.goneMeanwhile, [true, 'Not set up: no longer in config.json.', null, [], true]));
+check('a touchscreen that is a deck of its own, off: nothing offered for it; that deck gone: offered, once its mapping is put back', () => {
+  assert.deepEqual([...r.pairedOffers, r.pairedMapped], [false, false, null, TO_PANEL]);
+  assert.deepEqual(r.pairedNoMore, [true, null]);
+});
+check('tapped for a monitor that is no touchscreen: said to be its, and the deck on the other screen has the button', () => {
+  assert.equal(r.monitorAsked, true);
+  assert.deepEqual(r.wrongOne, [true, TO_MONITOR, true, false, null]);
+});
+check('…tapped again, for that one: its mapping, and the button is where another tap could be meant for; Add asks nothing', () => {
+  assert.deepEqual(r.rightOne, [true, true, false, true, null, true]);
+  assert.equal(r.monitorNotAsked, false);
+});
+check('…and the decks gone: as it was before the first tap', () => assert.equal(r.allGone, true));
 check('without mutter, as on KDE: nothing offered, and dconf never run', () => assert.deepEqual(r.onKde, [false, false, 0]));
 const all = await passwords();
-check('every password was for a tap: none to write a rule', () => assert.ok(all.length === 10 && all.every((l) => l === 'pair'), all.join(' | ')));
+check('every password was for a tap: none to write a rule', () => assert.ok(all.length === 12 && all.every((l) => l === 'pair'), all.join(' | ')));
 
 console.log(`\nrecorded: ${JSON.stringify(r)}`);
 editor.child.kill();

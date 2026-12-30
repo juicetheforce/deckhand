@@ -10,9 +10,9 @@ import { findScreen, isScreenOff, listScreens, type Screen } from '../screens.js
 import { astray, tappable } from '../services/gnome-touch-map.js';
 import * as sessionLock from '../services/session-lock.js';
 import * as power from '../services/virtual-power.js';
-import { watchScreensAndTouch } from '../services/hotplug.js';
+import { watchScreens, watchTouchscreens } from '../services/hotplug.js';
 import { findTouch, listInputNodes, pairedElsewhere, readable, touchIdentity, type InputNode } from '../touchscreens.js';
-import type { PairReply } from '../control/protocol.js';
+import type { PairReply, TouchAstrayReply } from '../control/protocol.js';
 import { defaultPanelOf, gridArea, gridIn, makePanel, pagePanelOf, showable } from '../panel-presets.js';
 import type { Config, LayoutDef, PageBackgroundDef, PanelDef, PlaceDef, TouchDeviceDef, VirtualDeckDef } from '../types.js';
 import { renderAsleep, renderFramed, type Title } from '../deck-frame.js';
@@ -1266,8 +1266,8 @@ export interface VirtualDriver extends DeckDriver {
    * touchscreens touchAstray is about are read, and held from the desktop.
    */
   pair(connector: string, signal?: AbortSignal, forPlaced?: boolean): Promise<Pairing>;
-  /** On GNOME, the connectors of the screens touches may miss, for a deck placed on one (services/gnome-touch-map.ts). */
-  touchAstray(): Promise<string[]>;
+  /** On GNOME, the connectors of the screens a tap can be made for, for a deck placed on one (services/gnome-touch-map.ts). */
+  touchAstray(): Promise<TouchAstrayReply>;
   /** How many touchscreens are connected that no deck is paired with, where a deck is placed on a screen: another number is a reason to ask that again. */
   freeTouchscreens(): number;
   /**
@@ -1309,8 +1309,8 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
     const paired = Object.values(config()?.decks ?? {}).flatMap(({ virtual }) => (virtual?.touch ? [findTouch(nodes, virtual.touch)?.touchscreen] : []));
     return nodes.filter((n) => n.touchscreen && !paired.includes(n));
   };
-  /** freeTouchscreens, counted with each configuration and as an input device comes or goes, not at every scan. */
-  let free: { config: Config | null; count: number } | null = null;
+  /** freeTouchscreens, counted with each configuration (`of`), and again once an input device has come or gone, that forgotten; not at every scan. */
+  const free: { of?: Config | null; count: number } = { count: 0 };
   const warnedAmbiguous = new Set<string>();
   let rescan: ((why: string) => void) | null = null;
   let asked: Promise<boolean | null> | null = null;
@@ -1401,7 +1401,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
     const stopLock = sessionLock.onLockChange((state) => {
       if (state === 'locked' || state === 'inactive') run.cancel(`the session is ${state}`);
     });
-    const stopWatching = watchScreensAndTouch(() => {
+    const stopWatching = watchScreens(() => {
       if (JSON.stringify(listScreens().map((s) => [s.connector, s.key])) !== connected) run.cancel('the screens changed');
     });
     return () => {
@@ -1437,7 +1437,10 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
             return found ? [found.touchscreen.devnode] : [];
           }),
         ));
-      if (free?.config !== config()) free = { config: config(), count: Object.values(config()?.decks ?? {}).some((d) => d.virtual?.place) ? unpaired().length : 0 };
+      if (free.of !== config()) {
+        free.of = config();
+        free.count = Object.values(config()?.decks ?? {}).some((d) => d.virtual?.place) ? unpaired().length : 0;
+      }
       const filled = filledOf(screens);
       hidden.clear();
       // A deck being placed taken out of the config or turned off, or a screen it can go on become a deck itself.
@@ -1541,13 +1544,17 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
     watch(onChange) {
       rescan = onChange;
       const screensChanged = screenChangeFilter(() => Object.values(config()?.decks ?? {}).some((d) => d.virtual));
-      const stop = watchScreensAndTouch((action, devpath) => {
-        if (/\/card\d+$/.test(devpath) && !screensChanged()) return;
-        if (/\/event\d+$/.test(devpath)) free = null;
-        onChange(`${action} ${devpath.split('/').pop()}`);
+      const why = (action: string, devpath: string) => `${action} ${devpath.split('/').pop()}`;
+      const stopScreens = watchScreens((action, devpath) => {
+        if (screensChanged()) onChange(why(action, devpath));
+      });
+      const stopTouchscreens = watchTouchscreens((action, devpath) => {
+        delete free.of;
+        onChange(why(action, devpath));
       });
       return () => {
-        stop();
+        stopScreens();
+        stopTouchscreens();
         rescan = null;
       };
     },
@@ -1712,7 +1719,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
       return astray(screens.filter((s) => !paired.includes(s)).map((s) => s.connector), unpaired());
     },
 
-    freeTouchscreens: () => free?.count ?? 0,
+    freeTouchscreens: () => free.count,
 
     async pair(connector, signal, forPlaced) {
       await leaving;

@@ -13,7 +13,7 @@ import type { SleepSettingsPatch } from './edits.js';
 import type { Defaults } from '../../../src/types.js';
 import type { ImageRefusal } from '../../../src/image-limits.js';
 import type { InstalledOver, UpdateState } from './updates.js';
-import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, PlaceNewReply, ScreensReply, StatusResult, TouchState, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
+import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, PlaceNewReply, ScreensReply, StatusResult, TouchAstrayReply, TouchState, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
 import type { ActionDef, ButtonDef, Config, PanelDef, TemplateDef } from '../../../src/types.js';
 import type { ScreenSize } from '../../../src/panel-presets.js';
 import type { ApplyResult, ButtonLocation, Edit, IconChoice } from './edits.js';
@@ -392,10 +392,11 @@ export interface DeckhandBridge {
   pairScreen(output: string): Promise<{ ok: true; result: PairReply } | { ok: false; code: string; error: string }>;
   cancelPairing(): Promise<void>;
   /**
-   * On GNOME, the connectors of the screens touches may miss: one of them may be a touchscreen that GNOME cannot tell which
-   * screen it is, so that a deck placed there is not touched. Empty anywhere else, and once it is mapped.
+   * On GNOME, the screens the tap is offered for, by connector. `screens`: one of them may be a touchscreen that GNOME cannot tell which
+   * screen it is, so that a deck placed there is not touched. `again`: another screen was tapped for, and it may have been
+   * meant for one of these. Both empty anywhere else.
    */
-  touchAstray(): Promise<string[]>;
+  touchAstray(): Promise<TouchAstrayReply>;
   /** The tap for a placed deck's screen, which then gets that touchscreen's touches; cancelPairing ends it. Nothing is paired. */
   setUpTouch(key: string): Promise<{ ok: true } | { ok: false; code: string; error: string }>;
   /** Reposition…: every placed deck that is on can be put somewhere by hand, on the screens themselves, and is saved there. Answers when that is over; code `cancelled` on Esc. */

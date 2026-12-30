@@ -562,7 +562,7 @@ await settle('pairing', async () => {
   const mutter = await startFakeMutter(busAddress, [['eDP-1', 'SHP', '0x1517', '0x00000000', { builtIn: true }], ['DP-4', 'GRA', 'HD Display', '0x00000000'], ['DP-6', 'MSI', 'MSI G241V E2', '0x00000546']]);
   // With none mapped, another like the paired one being there.
   const missed = await driver.touchAstray();
-  check('…on GNOME: a touch may miss the screens but the laptop\'s own, and not one that is a touchscreen deck\'s', missed.join() === 'DP-6', missed.join());
+  check('…on GNOME: a touch may miss the screens but the laptop\'s own, and not one that is a touchscreen deck\'s', JSON.stringify(missed) === '{"screens":["DP-6"],"again":[]}', JSON.stringify(missed));
   await fs.writeFile(process.env.FAKE_DCONF_DB, JSON.stringify({ '/org/gnome/desktop/peripherals/touchscreens/222a:0001/output': "['GRA', 'HD Display', '0x00000000']" }));
   const placed = driver.pair('DP-6', undefined, true);
   await helperSays('DP-6', { ev: 'tap', device: `${DEVI}/event256` });
@@ -572,6 +572,20 @@ await settle('pairing', async () => {
   check('…and the same tap, in other words, on the one touchscreen it can be about, held from the desktop', forPlaced.touch.serial === '9LQ0172005164' && t2?.mode === 3 && t2.entries.map((e) => e.join(':')).join() === `t:${DEVI}/event256` && said2.some((f) => f.type === 'Q'), JSON.stringify(said2.map((f) => [f.type, f.entries])));
   const sumOf = async (...words) => createHash('sha1').update(await renderMessage(words, 1920, 720)).digest('hex');
   check('…each saying what it is for', shown.find((f) => f.type === 'I').sum === (await sumOf('Tap this screen', 'to use it as a deck')) && said2.find((f) => f.type === 'I').sum === (await sumOf('Tap this screen', 'to set up its touch')));
+  // Made while the wrong screen asked: nothing tells but the person, who can make it again for the right one.
+  const { mapPairing, screenOwner, releasePairing } = await import(path.join(REPO, 'dist/services/gnome-touch-map.js'));
+  await plug('DP-3', 'connected', edid({ maker: 'TST', product: '0003', name: 'Third' }));
+  mutter.monitors = [...mutter.monitors, ['DP-3', 'TST', 'Third', '0x00000001']];
+  await mapPairing(screenOwner(forPlaced.screen), 'DP-6', forPlaced.touch);
+  const toTap = await driver.touchAstray();
+  check('tapped for one screen: nobody is asked about the other, and the tap can be made for that one', JSON.stringify(toTap) === '{"screens":[],"again":["DP-3"]}', JSON.stringify(toTap));
+  const since3 = (await frames()).length;
+  const right = driver.pair('DP-3', undefined, true).catch((err) => err.message);
+  await helperSays('DP-3', { ev: 'tap', device: `${DEVI}/event256` });
+  const t3 = (await right.then(frames)).slice(since3).find((f) => f.type === 'T');
+  check('…on the same touchscreen, held as before', t3?.mode === 3 && t3.entries.map((e) => e.join(':')).join() === `t:${DEVI}/event256` && (await right).touch?.serial === '9LQ0172005164', JSON.stringify([t3, await right]));
+  await releasePairing(screenOwner(forPlaced.screen));
+  await plug('DP-3', 'disconnected');
   await mutter.stop();
 
   const abort = new AbortController();

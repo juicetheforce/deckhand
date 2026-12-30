@@ -170,9 +170,16 @@ const tell = async (output, ...events) => {
     await sleep(25);
   }
 };
+/** Why nothing was placed, each time, as the journal is told. The rest of what it is told is not shown here. */
+const reasons = [];
 for (const stream of ['log', 'error']) {
   const real = console[stream].bind(console);
-  console[stream] = (...args) => (/^\[/.test(args.join(' ')) ? undefined : real(...args));
+  console[stream] = (...args) => {
+    const line = args.join(' ');
+    if (!line.startsWith('[')) return real(...args);
+    const [, why] = /^\[virtual\] nothing was placed: (.*)$/.exec(line) ?? [];
+    if (why) reasons.push(why);
+  };
 }
 
 let config = validateConfig(configOf());
@@ -427,7 +434,7 @@ await become({ under: { output: 'Virtual-1', place: run.over.ok[0].place }, [KEY
 console.log('given up');
 await become({ [KEY]: {}, under: {} });
 await sleep(300);
-const back = async (name, how, after = async () => {}) => {
+const back = async (name, how, why, after = async () => {}) => {
   run = await begin(2);
   const on = deckOn(await last(run.from, 'Virtual-0'), 1.25);
   await down('Virtual-0', on.x + 30, on.y + 30);
@@ -446,15 +453,16 @@ const back = async (name, how, after = async () => {}) => {
   const surfaces = since.filter((f) => f.type === 'W').map((f) => f.output).sort();
   const places = since.filter((f) => f.type === 'P').map((f) => f.place.split(',').slice(0, 3).join());
   check(`${name}: cancelled, both decks back where they were, the overlays gone`, ended && run.over.code === 'cancelled' && same(where, [HOME, THERE]) && same(surfaces, ['Virtual-0', 'Virtual-1']) && since.filter((f) => f.type === 'Q').length >= 2 && places.length > 0 && places.every((p) => ['bottom-right,24,24', 'top-left,700,400'].includes(p)), [run.over, where, places, since.map((f) => f.type + (f.output ?? '')).join(' ')]);
+  check('…and the journal says why', reasons.at(-1) === why, reasons.at(-1));
   await after();
 };
-await back('Esc', () => tell('Virtual-0', { ev: 'esc' }));
-await back('the one who asked gone', (r) => r.abort.abort());
-await back('the session locked', () => logind.lock(true), async () => {
+await back('Esc', () => tell('Virtual-0', { ev: 'esc' }), 'Esc');
+await back('the one who asked gone', (r) => r.abort.abort(), 'the one who asked has gone');
+await back('the session locked', () => logind.lock(true), 'the session is locked', async () => {
   logind.lock(false);
   await sleep(200);
 });
-await back('a screen gone, or another size', () => tell('Virtual-0', { ev: 'output-lost' }));
+await back('a screen gone, or another size', () => tell('Virtual-0', { ev: 'output-lost' }), 'the screen on Virtual-0 changed');
 await sessions.get(KEY).goToPage('one');
 check('their keys work again', await (async () => {
   keys = (await typed()).length;
@@ -782,6 +790,7 @@ await pressNew(run, 'Place');
 check('drawn out: the strip is part of what was drawn', same(run.over.ok?.place.size, { width: 576, height: 300 - 24 - 36 }), run.over);
 
 console.log('…given up');
+reasons.length = 0;
 for (const [name, how, then] of [
   ['Esc', () => tell('Virtual-1', { ev: 'esc' })],
   ['the one who asked gone', (r) => r.abort.abort()],
@@ -799,6 +808,7 @@ for (const [name, how, then] of [
     check(`${name}, ${grid ? 'a grid' : 'one to be drawn out'}: cancelled, nothing left on any screen, no deck touched`, ended && run.over.code === 'cancelled' && gone && from1.filter((f) => f.type === 'A').at(-1).entries.length === 0 && !from1.some((f) => f.type === 'W') && sessions.size === 2, [run.over, from1.filter((f) => f.type === 'A').at(-1)]);
   }
 }
+check('…and the journal says why, each time', same(reasons, ['Esc', 'the one who asked has gone', 'the session is locked', 'the screen on Virtual-1 changed'].flatMap((why) => [why, why])), reasons);
 check('a screen in use, or not there', same(await Promise.all(['Virtual-2', 'DP-7'].map((output) => driver.placeNew({ name: 'x', output }).then(() => 'ok', (err) => err.code))), ['not_found', 'not_found']));
 await onDesks({ ...DESKS, 'Virtual-1': { off: true } });
 {

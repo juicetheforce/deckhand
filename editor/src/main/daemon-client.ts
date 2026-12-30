@@ -1,5 +1,5 @@
 import net from 'node:net';
-import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, PlaceNewReply, PlaceReply, ReloadResult, ScreensReply, StateSnapshot, StatusResult, SwitchResult, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
+import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, PlaceNewReply, PlaceReply, ReloadResult, ScreensReply, StateSnapshot, StatusResult, SwitchResult, TouchAstrayReply, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
 import type { ActionDef, ButtonDef } from '../../../src/types.js';
 import type { DaemonView, ObsForm } from '../shared/bridge.js';
 
@@ -123,9 +123,9 @@ export class DaemonClient {
     return (await this.request('screens')) as ScreensReply;
   }
 
-  /** On GNOME, the connectors of the screens touches may miss (`virtual.touchAstray`). */
-  async touchAstray(): Promise<string[]> {
-    return ((await this.request('virtual.touchAstray')) as { screens: string[] }).screens;
+  /** On GNOME, the screens "Set up touch" is offered for (`virtual.touchAstray`). */
+  async touchAstray(): Promise<TouchAstrayReply> {
+    return (await this.request('virtual.touchAstray')) as TouchAstrayReply;
   }
 
   /** Play a clip before it is chosen (`sound.preview`), on the key's output and at its volume. */
@@ -547,13 +547,13 @@ export function turnOffVirtualDecks(socketPath: string): Promise<{ decks: string
  * pairing is saved: its touches go to its deck's screen while the deck is off.
  * The daemon writes nothing away from GNOME.
  */
-export function mapTouchscreen(socketPath: string, deck: string, output: string, touch: { vendor: string; product: string }, savedAt: number): Promise<{ mapped: boolean; says: string }> {
-  return byHand(socketPath, 'virtual.mapTouch', { deck, output, touch: { vendor: touch.vendor, product: touch.product }, savedAt }, AbortSignal.timeout(15_000), 'Mapping the touchscreen');
+export function mapTouchscreen(socketPath: string, deck: string, output: string, touch: PairReply['touch'], savedAt: number): Promise<{ mapped: boolean; says: string }> {
+  return byHand(socketPath, 'virtual.mapTouch', { deck, output, touch, savedAt }, AbortSignal.timeout(15_000), 'Mapping the touchscreen');
 }
 
 /** The same for the decks placed on a screen, by its key, once its touchscreen was tapped: until none of them is there. */
-export function mapScreenTouch(socketPath: string, screen: string, output: string, touch: { vendor: string; product: string }, savedAt: number): Promise<{ mapped: boolean; says: string }> {
-  return byHand(socketPath, 'virtual.mapTouch', { screen, output, touch: { vendor: touch.vendor, product: touch.product }, savedAt }, AbortSignal.timeout(15_000), 'Mapping the touchscreen');
+export function mapScreenTouch(socketPath: string, screen: string, output: string, touch: PairReply['touch'], savedAt: number): Promise<{ mapped: boolean; says: string }> {
+  return byHand(socketPath, 'virtual.mapTouch', { screen, output, touch, savedAt }, AbortSignal.timeout(15_000), 'Mapping the touchscreen');
 }
 
 /** A pairing removed: on GNOME, its touchscreen's mapping put back as it was (`virtual.unmapTouch`). */

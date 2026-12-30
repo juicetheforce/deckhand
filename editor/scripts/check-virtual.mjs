@@ -258,6 +258,8 @@ r.rulesAfterAdd = await fs.readFile(rules, 'utf8').catch(() => '');
 r.accessAfterAdd = await panelAcl();
 r.mappedAtAdd = await until(async () => (await dconfDb())[MAPPING] === "['GRA', 'HD Display', '0x00000001']");
 r.mappingAfterAdd = (await dconfDb())[MAPPING];
+const { MAP_PATH } = await import(pathToFileURL(path.join(repoRoot, 'dist/services/gnome-touch-map.js')).href);
+r.mappedOf = JSON.parse(await fs.readFile(MAP_PATH, 'utf8').catch(() => '{}')).touchscreens?.['222a:0001']?.tapped;
 
 // A PROFILE MADE AFTER THE DECK (found on both machines, 2026-10-17: the deck
 // got no panel there, "0 keys", and Settings could not size it). The call the
@@ -615,6 +617,7 @@ check('…the new page is selected, drawn at its own grid in the editor, and sho
 });
 check('on GNOME, Add writes the touchscreen\'s mapping: mutter\'s own strings for the screen tapped', () => {
   assert.ok(r.mappedAtAdd, `the mapping after Add: ${r.mappingAfterAdd}`);
+  assert.deepEqual(r.mappedOf, { [KEY]: ILITEK.path }, 'which touchscreen it was said of');
 });
 check('a Remove whose save fails leaves the mapping as the pairing wrote it', () => {
   assert.ok(r.mappedBeforeUnsaved && r.settingsThere, `mapped ${r.mappedBeforeUnsaved}, Settings there ${r.settingsThere}`);
