@@ -290,10 +290,14 @@ screen is a touchscreen. If it is, **Set up touch** asks for your password, show
 screen" on it for up to 30 seconds, and has GNOME send that touchscreen's touches there from
 then on. If not, **Skip**. The deck is there either way, and the button is on its row in
 Settings › Decks for as long as such a touchscreen is connected; until the tap, place decks
-there with the mouse. It isn't asked about a laptop's own screen or touchscreen, or with only one
-screen on. Nothing is paired: until you tap, Deckhand can read every touchscreen, and after,
-only those paired as decks. When no deck is placed on that screen any more, GNOME's setting
-goes back to what it was.
+there with the mouse. **Tapped for the wrong screen?** Decks on your other screens keep the
+button: press it on the row of one on the right screen, and tap that (put a deck there first
+if there is none). GNOME has one setting for each model of touchscreen, so with two alike
+connected the touches of both go to the screen of the first one tapped. Deckhand doesn't ask
+about a laptop's own screen or touchscreen (unless it has two), or with only one screen on.
+Nothing is paired: until you tap, Deckhand can read every touchscreen, and after, only those
+paired as decks. When no deck is placed on that screen any more, GNOME's setting goes back
+to what it was.
 
 **Its frame.** A deck placed on a screen is drawn in the editor as it is there, at its
 own size, with the space round its keys. **Frame**, the second icon in its top bar, opens
@@ -1504,14 +1508,14 @@ answered with the code `busy`.
 
 | cmd | args | does |
 | --- | --- | --- |
-| `status` | | active profile, every deck, the config's last reload, backups; a virtual deck's `touch`: `ready` (its screen may still be off), or why not (`not-paired`, `missing`, `opening`, `failed`, `locked`, `inactive`, `unknown`; one placed on a screen is touched through the desktop, and this does not say where that sends a touchscreen's touches), and the connector it is shown on (`output`); `off: true` on a virtual deck turned off, `inUse: true` on a placed one whose screen another virtual deck fills; `nameLook` on a placed one whose name is shown, light or dark letters (`tone`) and whether they have an edge; `previewingSound`, the clip `sound.preview` is playing |
+| `status` | | active profile, every deck, the config's last reload, backups; a virtual deck's `touch`: `ready` (its screen may still be off), or why not (`not-paired`, `missing`, `opening`, `failed`, `locked`, `inactive`, `unknown`; one placed on a screen is touched through the desktop, and this does not say where that sends a touchscreen's touches), and the connector it is shown on (`output`); `off: true` on a virtual deck turned off, `inUse: true` on a placed one whose screen another virtual deck fills; `nameLook` on a placed one whose name is shown, light or dark letters (`tone`) and whether they have an edge; `previewingSound`, the clip `sound.preview` is playing; `freeTouchscreens`, how many touchscreens are connected that no deck is paired with, where a deck is placed on a screen: another number, and `virtual.touchAstray` may answer otherwise |
 | `decks` | | connected decks: serial, model, geometry (each key's ID, place and size: grid cells on a Stream Deck, pixels of the canvas on a virtual deck), unsupported controls |
 | `screens` | | connected screens, each with its key, EDID details, native resolution, whether it is built in (`eDP`, `LVDS`, `DSI`) and the virtual deck on it if any; the touchscreens; and `canPlace`, whether this desktop can place a deck on a screen (null when it could not be asked) |
 | `virtual.place` | | Reposition…: lets the person put the placed decks that are on somewhere, on the screens themselves. Replies when Done is clicked, with `decks`: for each one moved or resized, in the order they were put down, its key (`deck`), its `output` and `place` as the config keeps them, and `onTop: true` when it now lies over a deck listed after it. The caller saves them, and the decks stay there for 10 seconds without. One left alone is not named. `cancelled` on Esc, a lock or a change of screens or of the room a panel leaves on one, and, with no reply to give, when the connection closes: they all go back. On GNOME the screens can't have the keyboard, so there the caller takes Esc in its own window and closes the connection. `not_found` when none is on, `busy` while they are being placed or a screen is paired, `unplaceable` where the desktop cannot |
 | `virtual.placeNew` | `output` (a connector), `name`, optional `grid` (`columns` 1–24, `rows` 1–12, `key` 32–160), optional `texture` (as a page's background has it), optional `showName` (true: with its name on it) | Add a virtual deck…: lets the person put a deck that does not exist yet on that screen, drawn out, or as a grid, to be put on any. Replies when Place is clicked with its `output` and `place`, as the config is to have them, and its page's area in millimetres (`widthMm`, `heightMm`). Makes nothing: the caller does; a grid's picture stays up to 2 seconds for it. `cancelled` on Cancel, and as `virtual.place`, Esc on GNOME included; `not_found` for a screen not there or in use; `busy` and `unplaceable` as `virtual.place` |
 | `virtual.pair` | `output` (a connector), optional `forPlaced` (true: only to learn which touchscreen the screen has, for the decks placed on it, on GNOME) | shows "Tap this screen" on that screen and waits up to 30 s for a tap — the touchscreens must already be readable, which the editor arranges. With `forPlaced` the screen says so, the decks there stay, and only the touchscreens `virtual.touchAstray` is about are read, and held from the desktop meanwhile; `not_found` when there is none. Replies with the screen's key, the touchscreen tapped and the screen's size. Writes nothing. Cancelled if this connection closes |
-| `virtual.touchAstray` | | on GNOME, `screens`: the connectors of the screens touches may miss, because a touchscreen is connected whose screen nobody has said and whose touches GNOME sends elsewhere; empty when there is none, and on any other desktop |
-| `virtual.mapTouch` | `deck` (its key under `decks`), or `screen` (a screen's key) for the decks placed on it; `output` (a connector); `touch`, with `vendor` and `product`; optional `savedAt` (when `config.json` was written with it, in milliseconds) | on GNOME, sends that touchscreen's touches to that screen while the deck is off, or, with `screen`, for as long as the config has a deck placed there. Replies `mapped`, `says` (what was done, in a few words), and `shared: true` when another touchscreen of that model is connected and GNOME's one setting for them has another screen. Writes nothing on any other desktop |
+| `virtual.touchAstray` | | on GNOME, `screens`: the connectors of the screens touches may miss, because a touchscreen is connected whose screen nobody has said and whose touches GNOME sends elsewhere; and `again`, those that a tap made for another screen may have been meant for, so that it can be made again there. Both are empty when there is none, and on any other desktop |
+| `virtual.mapTouch` | `deck` (its key under `decks`), or `screen` (a screen's key) for the decks placed on it; `output` (a connector); `touch`, as `virtual.pair` gave it (`vendor` and `product`, and its `serial` or `path`, which tells two of a model apart); optional `savedAt` (when `config.json` was written with it, in milliseconds) | on GNOME, sends that touchscreen's touches to that screen while the deck is off, or, with `screen`, for as long as the config has a deck placed there. Replies `mapped` and `says`, what was done, in a few words: false when, among others, another touchscreen of that model is connected and GNOME's one setting for them has another screen. Writes nothing on any other desktop |
 | `virtual.unmapTouch` | `deck` | puts back what that touchscreen's setting was before; nothing where nothing was written |
 | `sound.preview` | `file`, optional `node`, `label`, `volume`; or `stop: true` | plays a clip once, as a Play sound key with those settings would — the editor's ▶ — replacing any clip it was playing; replies when it has started. `status` and the `state` event carry `previewingSound` while it plays |
 | `virtual.power` | `deck` (its key under `decks`), optional `on` (true or false; absent: the other way) | turns a virtual deck on or off, as its key does; replies `{ deck, on }`. `not_found` for one that is not a virtual deck. With `on: false` and no `deck`, every one that is on; replies `{ decks }`, those it turned off |
@@ -1634,13 +1638,13 @@ on KDE Plasma, **System Settings › Touchscreen › Target display**. Unset, th
 another screen. **On GNOME**, which has no page for it, pairing a touchscreen (Add a virtual
 deck…, or Tap again) sets it to that deck's screen, and for a deck placed on one **Set up
 touch** does, as it is added or on its row in Settings › Decks: the button is there while a
-touchscreen is connected whose screen nobody has said and whose touches go elsewhere. If the
-wrong screen was tapped, remove the decks placed on it or move them off, and tap again.
-Removing the deck (of those placed on a screen, the last), or uninstalling, puts back what
-was there before; the log says what it wrote (`[touch-map]`). GNOME keeps one such setting
-for every touchscreen of a model, so the touches of two identical touchscreens go to the
-same screen, whatever is set, except on one whose own deck is on; the log says so when the
-second is set. It is the `output` key under
+touchscreen is connected whose screen nobody has said and whose touches go elsewhere, and
+after a tap on the rows of decks on the other screens, so that one made for the wrong screen
+can be put right. Removing the deck (of those placed on a screen, the last), or
+uninstalling, puts back what was there before; the log says what it wrote (`[touch-map]`).
+GNOME keeps one such setting for every touchscreen of a model, so the touches of two
+identical touchscreens go to the same screen, whatever is set, except on one whose own deck
+is on; the log says so when the second is set. It is the `output` key under
 `/org/gnome/desktop/peripherals/touchscreens/<vendor>:<product>/` (`dconf read` it), as
 GNOME's own `[vendor, product, serial]` for the screen.
 
@@ -1757,10 +1761,11 @@ driver against the real helper under a headless KWin, through `scripts/test/pane
 logs every frame it shows, so a fast drag of a Brightness slider is checked frame by frame
 for black, a missing key, or an old level after the finger lifts, and its CPU per step
 measured against a Volume slider's. It skips as `smoke-panel` does.
-`scripts/test/fake-udevadm.mjs` is a `udevadm monitor` that says nothing (Traps in the
-checks, below). `scripts/test/fake-discord.mjs` is the Discord app's local socket and
-Discord's token endpoint (`DECKHAND_DISCORD_API_URL`), behaving as real Discord was measured
-to; `scripts/smoke-discord.mjs` and `check:discord` point `XDG_RUNTIME_DIR` at a scratch
+`scripts/test/fake-udevadm.mjs` is a `udevadm monitor` that says nothing but what a test
+adds to the file `FAKE_UDEVADM_SAYS` names (Traps in the checks, below).
+`scripts/test/fake-discord.mjs` is the Discord app's local socket and Discord's token
+endpoint (`DECKHAND_DISCORD_API_URL`), behaving as real Discord was measured to;
+`scripts/smoke-discord.mjs` and `check:discord` point `XDG_RUNTIME_DIR` at a scratch
 directory, so a Discord running on the machine is never found.
 
 The checks:
