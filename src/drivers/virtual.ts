@@ -1310,17 +1310,12 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
   /** The connectors a tap is waited for on, and whether the decks there are taken down for it. */
   const pairing = new Map<string, { away: boolean }>();
   /** The touchscreens that are connected and no deck is paired with. */
-  const unpaired = (): InputNode[] => {
-    const nodes = listInputNodes();
+  const unpaired = (nodes = listInputNodes()): InputNode[] => {
     const paired = Object.values(config()?.decks ?? {}).flatMap(({ virtual }) => (virtual?.touch ? [findTouch(nodes, virtual.touch)?.touchscreen] : []));
     return nodes.filter((n) => n.touchscreen && !paired.includes(n));
   };
-  /**
-   * touchVersion, and what it is the number of, as the last scan found it (`on`): the touchscreens no deck is paired with (`free`), where a deck is
-   * placed on a screen, and the screens. Those touchscreens are listed with each configuration (`of`), and again once an input
-   * device has come or gone, that forgotten; not at every scan.
-   */
-  const asking: { of?: Config | null; free: string; on: string; version: number } = { free: '', on: '', version: 0 };
+  /** touchVersion, and what it is the number of, as the last scan found it: the touchscreens no deck is paired with, where a deck is placed on a screen, and the screens. */
+  const asking = { on: '', version: 0 };
   const warnedAmbiguous = new Set<string>();
   let rescan: ((why: string) => void) | null = null;
   let asked: Promise<boolean | null> | null = null;
@@ -1434,7 +1429,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
       const found: FoundDevice[] = [];
       const screens = listScreens();
       const names = namesOf(screens);
-      // Read once per scan, and only if an open deck needs it.
+      // Read once per scan, and only if an open deck needs it, or one placed on a screen.
       let nodes: InputNode[] | null = null;
       const inputNodes = () => (nodes ??= listInputNodes());
       // The touchscreens the virtual decks' pairings name, by device node, so
@@ -1447,11 +1442,8 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
             return found ? [found.touchscreen.devnode] : [];
           }),
         ));
-      if (asking.of !== config()) {
-        asking.of = config();
-        asking.free = Object.values(config()?.decks ?? {}).some((d) => d.virtual?.place) ? unpaired().map((n) => JSON.stringify(touchIdentity(n))).join() : '';
-      }
-      const on = asking.free && `${asking.free} ${signatureOf(screens)}`;
+      const free = Object.values(config()?.decks ?? {}).some((d) => d.virtual?.place) ? unpaired(inputNodes()).map((n) => JSON.stringify(touchIdentity(n))).join() : '';
+      const on = free && `${free} ${signatureOf(screens)}`;
       if (on !== asking.on) {
         asking.on = on;
         asking.version += 1;
@@ -1563,10 +1555,7 @@ export function createVirtualDriver(config: () => Config | null): VirtualDriver 
       const stopScreens = watchScreens((action, devpath) => {
         if (screensChanged()) onChange(why(action, devpath));
       });
-      const stopTouchscreens = watchTouchscreens((action, devpath) => {
-        delete asking.of;
-        onChange(why(action, devpath));
-      });
+      const stopTouchscreens = watchTouchscreens((action, devpath) => onChange(why(action, devpath)));
       return () => {
         stopScreens();
         stopTouchscreens();

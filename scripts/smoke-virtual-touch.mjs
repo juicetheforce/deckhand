@@ -734,6 +734,9 @@ await settle('asked again', async () => {
   check('another screen connected: another', await isNew(), JSON.stringify([versions, driver.touchVersion()]));
   await plug('DP-3', 'connected', edid({ maker: 'TST', product: '0004', name: 'Fourth' }));
   check('…and one in its place', await isNew(), JSON.stringify([versions, driver.touchVersion()]));
+  // As the 60 s scan is for: udev's word missed, or no udevadm to hear it from.
+  await unplugNode('event20');
+  check('a touchscreen gone, and udev not heard: another, by the next scan', await isNew(), JSON.stringify([versions, driver.touchVersion()]));
   // All the rest paired: the screens may change as they will.
   const paired = listInputNodes().filter((t) => t.touchscreen).map((t, i) => [`TST-${i}`, { virtual: { output: `DP-${20 + i}`, touch: touchIdentity(t) } }]);
   config = validateConfig({ ...config, decks: { ...Object.fromEntries(paired), 'deck-1': config.decks['deck-1'] } });
