@@ -803,9 +803,14 @@ async function daemonSide(configOf, { key }) {
       }));
       return side.scan();
     },
-    /** Another configuration, as a reload brings it. */
-    become(next) {
+    /** Another configuration, as a reload brings it: a deck that is there is given its layout, if that is another. */
+    async become(next) {
+      const was = config;
       config = validateConfig(next);
+      for (const [id, session] of side.sessions) {
+        const layout = config.profiles.p.layouts[id];
+        if (layout && JSON.stringify(layout) !== JSON.stringify(was.profiles.p.layouts[id])) await session.reconfigure(config.decks[id], layout, {}, true);
+      }
       return side.scan();
     },
     async session0(id, device) {
@@ -1409,8 +1414,21 @@ async function overlayPart() {
   check('…in the last row too', lowFinger.map((e) => e.edge).join() === 'down,up' && wrong(b, lowFinger.slice(0, 1), [[640, 1559.5]]).length === 0, lowFinger);
 
   console.log('among other windows');
+  // The last X11 knew was a finger on this screen, and the mouse is on the other now, over nothing of X11's: that is where the pointer is.
+  await pointer.tap(700, 500, 1);
+  await sleep(100);
   await a.quit();
   await b.quit();
+  await pointer.move(400, 1080 + 200);
+  await sleep(100);
+  {
+    const [here, there] = [overlay(MAIN), overlay(OTHER)];
+    await Promise.all([here.ready(), there.ready()]);
+    const came = (await until(() => there.said('enter').length > 0, 2000)) && there.said('enter')[0];
+    check('come after a finger, the pointer elsewhere since: only the one it is on says so', came && Math.abs(came.x - 400) <= 1 && Math.abs(came.y - 200) <= 1 && here.said('enter').length === 0, [came, here.said('enter')]);
+    await here.quit();
+    await there.quit();
+  }
   {
     // The pointer over the top bar as it comes: that is GNOME Shell's own, and the overlay is over it.
     await pointer.move(960, 10);

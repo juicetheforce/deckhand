@@ -560,9 +560,10 @@ await settle('pairing', async () => {
   const refusedThere = await driver.pair('DP-6', undefined, true).then(() => 'paired', (err) => `${err.code}: ${err.message}`);
   check('for the decks placed there, with no GNOME: nothing to tap', refusedThere === 'not_found: no touchscreen is connected that needs it', refusedThere);
   const mutter = await startFakeMutter(busAddress, [['eDP-1', 'SHP', '0x1517', '0x00000000', { builtIn: true }], ['DP-4', 'GRA', 'HD Display', '0x00000000'], ['DP-6', 'MSI', 'MSI G241V E2', '0x00000546']]);
-  await fs.writeFile(process.env.FAKE_DCONF_DB, JSON.stringify({ '/org/gnome/desktop/peripherals/touchscreens/222a:0001/output': "['GRA', 'HD Display', '0x00000000']" }));
+  // With none mapped, another like the paired one being there.
   const missed = await driver.touchAstray();
   check('…on GNOME: a touch may miss the screens but the laptop\'s own, and not one that is a touchscreen deck\'s', missed.join() === 'DP-6', missed.join());
+  await fs.writeFile(process.env.FAKE_DCONF_DB, JSON.stringify({ '/org/gnome/desktop/peripherals/touchscreens/222a:0001/output': "['GRA', 'HD Display', '0x00000000']" }));
   const placed = driver.pair('DP-6', undefined, true);
   await helperSays('DP-6', { ev: 'tap', device: `${DEVI}/event256` });
   const forPlaced = await placed;
