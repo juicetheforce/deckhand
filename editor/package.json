@@ -31,6 +31,7 @@
     "check:virtual": "npm run build && node scripts/check-virtual.mjs",
     "check:repair": "npm run build && node scripts/check-repair.mjs",
     "check:placing": "npm run build && node scripts/check-placing.mjs",
+    "check:placed-touch": "npm run build && node scripts/check-placed-touch.mjs",
     "check:add-deck": "npm run build && node scripts/check-add-deck.mjs",
     "check:frame": "npm run build && node scripts/check-frame.mjs",
     "check:layout": "npm run build && node scripts/check-layout.mjs",

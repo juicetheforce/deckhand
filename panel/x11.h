@@ -1,9 +1,9 @@
 /*
- * A deck's window through X11, for a desktop whose compositor has no
- * layer-shell (GNOME). wayland.c uses it in place of a surface of its own, and
- * goes on following the screens and keeping the canvas; x11.c is the window
- * alone. Where there is a layer-shell nothing here is reached and no X11
- * library is loaded.
+ * A deck's window through X11, or the placing overlay's two, for a desktop whose
+ * compositor has no layer-shell (GNOME). wayland.c uses it in place of a surface
+ * of its own, and goes on following the screens and keeping the canvas; x11.c is
+ * the window alone. Where there is a layer-shell nothing here is reached and no
+ * X11 library is loaded.
  */
 #ifndef DECKHAND_PANEL_X11_H
 #define DECKHAND_PANEL_X11_H
@@ -17,11 +17,13 @@ struct x11_screen {
   int units_x, units_y, units_w, units_h, pixels_w, pixels_h;
 };
 
-/* What a placed deck is told of the mouse and the fingers (platform_on_contact, platform_on_wheel, platform_on_menu). */
+/* What a placed deck, or the placing overlay, is told of the mouse and the fingers (platform_on_contact, platform_on_wheel,
+ * platform_on_menu). Any but contact may be NULL. entered, told once: the pointer is on it, at x, y in the screen's units. */
 struct x11_input {
   void (*contact)(int contact, int what, double x, double y);
   void (*wheel)(double x, double y, int notches);
   void (*menu)(double x, double y);
+  void (*entered)(double x, double y);
 };
 
 /* Load the X11 libraries and connect: 0 where that cannot be done. input NULL:
@@ -41,9 +43,10 @@ int x11_dispatch(void);
 void x11_locked(int on);
 
 /*
- * Put the window where the deck goes on a screen — over all of it, or at a
- * place (place->on) — and fill in what is drawn: the size of the deck's whole
- * picture, which is the canvas, and its scale.
+ * Put the window where the deck goes on a screen — over all of it, as the placing
+ * overlay goes too (place->overlay), or at a place (place->on) — and fill in what
+ * is drawn: the size of the whole picture, which is the canvas, its scale, and
+ * where an overlay's room starts in it.
  * X11_NOWHERE: X11 does not have that screen, or not yet as Wayland does, or has
  *   no window manager yet; the window is down, and is to be put again once
  *   something changes.
@@ -53,6 +56,9 @@ void x11_locked(int on);
  */
 enum x11_fit { X11_NOWHERE, X11_THERE, X11_NEW };
 enum x11_fit x11_fit(const struct x11_screen *screen, const struct panel_place *place, struct panel_output *info);
+
+/* The room other panels leave on the screen a placed deck or an overlay was last put on: where it starts, and its size, in the screen's units. */
+void x11_room(int *x, int *y, int *w, int *h);
 
 /* Take the window down; the next x11_present() shows it again, above the others. */
 void x11_hide(void);

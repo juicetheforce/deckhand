@@ -141,6 +141,14 @@ export interface PairReply {
   name?: string;
 }
 
+/** `virtual.touchAstray`: the screens "Set up touch" is offered for, by connector (services/gnome-touch-map.ts). None of either but on GNOME. */
+export interface TouchAstrayReply {
+  /** Those touches may miss: a touchscreen is connected whose screen nobody has said, and whose touches GNOME sends elsewhere. */
+  screens: string[];
+  /** Those a tap was made for another screen than, and may have been meant for: how one made for the wrong screen is put right. */
+  again: string[];
+}
+
 /**
  * `virtual.place`: where each deck that was moved or resized was put, as its
  * config has it (`decks[deck].virtual`), in the order they were put down. A
@@ -211,6 +219,11 @@ export interface StateSnapshot {
   decks: DeckStatus[];
   /** The clip `sound.preview` is playing, as it was given; absent when none is. */
   previewingSound?: string;
+  /**
+   * Another number, and `virtual.touchAstray` may answer otherwise: the screens connected are others, or the touchscreens no deck is
+   * paired with. Absent where there is nothing to ask: no such touchscreen, or no deck placed on a screen.
+   */
+  touchVersion?: number;
 }
 
 /** The "status" result. */

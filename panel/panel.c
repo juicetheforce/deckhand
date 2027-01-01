@@ -34,7 +34,8 @@
  *
  * With --overlay, the surface a deck is placed with, over a screen: everything
  * behind it dimmed ('D'), and pictures the daemon moves about on it ('S', 'A').
- * --keyboard: it has the keyboard while it is there, for Esc. Positions are the
+ * --keyboard: it has the keyboard while it is there, for Esc; through X11 (GNOME)
+ * it never does, and the app that asked for it hears Esc. Positions are the
  * pixels of the room other panels leave, which is what a deck's offset is
  * measured in. Every press is followed. It exits 6 as --place does.
  *
@@ -78,7 +79,7 @@
  *                same device, such as a touchscreen's mouse twin), grabbed only
  *                so the desktop does not see it. Mode 2, pairing: every 't'
  *                read without a grab, and the first to be touched is named.
- *                Mode 0: none.
+ *                Mode 3: as 2, and grabbed, each 's' with them. Mode 0: none.
  *   'M' follow   u32 contact: report this contact's movement ("move") until it
  *                lifts — a slider's or dial's, which the daemon hit-tested on
  *                its way down. Ignored for a contact not down. Movement of any
@@ -96,6 +97,7 @@
  *                pictures, bottom first, each where and as large as it says (a
  *                picture of another size is stretched); any other is not shown.
  *                Seen at once. One picture may be shown in several places.
+ *                Of several read at once only the last is drawn.
  *   'P' place    a PLACE as above: moves or resizes the deck. "ready" follows
  *                when its picture has a new size, or must be drawn again.
  *   'L' lock     u8 1 while the session is locked, 0 once it is not: a placed
@@ -129,9 +131,11 @@
  *   --overlay: "ready" also has "screen":[x,y,w,h], the screen on the desktop,
  *        "room":[w,h], the size of what other panels leave of it, and
  *        "start":[x,y], where that is on the screen, or 0, 0 where the desktop
- *        does not say; all in the screen's own units
+ *        does not say; all in the screen's own units. Again when any of it changes
  *   {"ev":"enter","dimmed":true|false,"x":…,"y":…}  the pointer came onto the
- *        dimming (the whole screen) or the overlay (the room), in those units
+ *        dimming (the whole screen) or the overlay (the room), in those units.
+ *        Through X11 once, as onto the dimming, up to about 0.3 s after "ready",
+ *        or only as the mouse moves where the desktop hides it, a finger having been last
  *   {"ev":"esc"}
  *   {"ev":"tap","device":…}   pairing: the first touchscreen touched
  *   {"ev":"unplaceable"}  before exit 6: --place on a desktop that cannot
@@ -278,20 +282,18 @@ static void emit_device(const char *ev, const char *path, const char *message) {
 
 static void emit_ready(void) {
   char line[500];
+  size_t n = (size_t)snprintf(line, sizeof line, "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%.10g,\"transform\":%d,\"surface\":\"%s\"",
+                              out.name, place.on ? out.picture_w : out.width, place.on ? out.picture_h : out.height, out.scale, out.transform, out.surface_kind);
   if (place.overlay) {
     int x, y, w, h, room_w, room_h, start_x, start_y;
     platform_layout(&x, &y, &w, &h, &room_w, &room_h);
     platform_room_start(&start_x, &start_y);
-    snprintf(line, sizeof line, "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%.10g,\"transform\":%d,\"surface\":\"%s\",\"screen\":[%d,%d,%d,%d],\"room\":[%d,%d],\"start\":[%d,%d]}",
-             out.name, out.width, out.height, out.scale, out.transform, out.surface_kind, x, y, w, h, room_w, room_h, start_x, start_y);
-    emit(line);
-    return;
+    n += (size_t)snprintf(line + n, sizeof line - n, ",\"screen\":[%d,%d,%d,%d],\"room\":[%d,%d],\"start\":[%d,%d]", x, y, w, h, room_w, room_h, start_x, start_y);
+  } else if (out.pixels_w > 0) {
+    n += (size_t)snprintf(line + n, sizeof line - n, ",\"pixels\":[%d,%d]", out.pixels_w, out.pixels_h);
   }
-  int n = snprintf(line, sizeof line, "{\"ev\":\"ready\",\"output\":\"%s\",\"width\":%d,\"height\":%d,\"scale\":%.10g,\"transform\":%d,\"surface\":\"%s\"",
-                   out.name, place.on ? out.picture_w : out.width, place.on ? out.picture_h : out.height, out.scale, out.transform, out.surface_kind);
-  if (out.pixels_w > 0) n += snprintf(line + n, sizeof line - (size_t)n, ",\"pixels\":[%d,%d]", out.pixels_w, out.pixels_h);
-  if (place.on && out.screen_scale > 0) n += snprintf(line + n, sizeof line - (size_t)n, ",\"screenScale\":%.10g", out.screen_scale);
-  snprintf(line + n, sizeof line - (size_t)n, "}");
+  if ((place.on || place.overlay) && out.screen_scale > 0) n += (size_t)snprintf(line + n, sizeof line - n, ",\"screenScale\":%.10g", out.screen_scale);
+  snprintf(line + n, sizeof line - n, "}");
   emit(line);
 }
 
@@ -307,7 +309,7 @@ static uint32_t u32_at(const unsigned char *p) {
 static void place_canvas(void) {
   int w, h, stride;
   platform_canvas(&w, &h, &stride);
-  if (place.on) {
+  if (place.on || place.overlay) {
     scale = canvas_w > 0 ? (double)out.picture_w / canvas_w : 1.0;
     origin_x = -out.cut_x;
     origin_y = -out.cut_y;
@@ -610,7 +612,7 @@ static int parse_place(const char *text, struct panel_place *p) {
 
 /* ---- touch ---- */
 
-/* 0 none, 1 a deck (grabbed, contacts reported), 2 pairing (not grabbed, the first touched named). */
+/* 0 none, 1 a deck (grabbed, contacts reported), 2 pairing (not grabbed, the first touched named), 3 as 2 and grabbed. */
 static int touch_mode;
 /* Per source: whether its contacts are reported ('t'), or it is a sibling only grabbed ('s'). */
 static char touch_role[MAX_TOUCH_SOURCES];
@@ -702,12 +704,13 @@ static void draw_sprites(int x0, int y0, int x1, int y1) {
   for (int i = 0; i < shown_n; i++) {
     const struct shown *at = &shown[i];
     const struct sprite *s = &sprites[at->id];
-    int left = at->x > x0 ? at->x : x0, right = at->x + (int)at->w < x1 ? at->x + (int)at->w : x1;
-    int top = at->y > y0 ? at->y : y0, bottom = at->y + (int)at->h < y1 ? at->y + (int)at->h : y1;
+    int from_x = at->x + origin_x, from_y = at->y + origin_y;
+    int left = from_x > x0 ? from_x : x0, right = from_x + (int)at->w < x1 ? from_x + (int)at->w : x1;
+    int top = from_y > y0 ? from_y : y0, bottom = from_y + (int)at->h < y1 ? from_y + (int)at->h : y1;
     for (int y = top; y < bottom; y++) {
-      const uint32_t *row = s->px + (size_t)((uint64_t)(y - at->y) * s->h / at->h) * s->w;
+      const uint32_t *row = s->px + (size_t)((uint64_t)(y - from_y) * s->h / at->h) * s->w;
       for (int x = left; x < right; x++) {
-        uint32_t p = row[at->w == s->w ? (unsigned)(x - at->x) : (unsigned)((uint64_t)(x - at->x) * s->w / at->w)];
+        uint32_t p = row[at->w == s->w ? (unsigned)(x - from_x) : (unsigned)((uint64_t)(x - from_x) * s->w / at->w)];
         uint32_t *d = &px[(size_t)y * stride + x];
         unsigned a = p >> 24, rest = 255 - a;
         if (a == 0) continue;
@@ -742,8 +745,26 @@ static int take_sprite(const unsigned char *body, size_t len) {
   return 0;
 }
 
-/* An 'A' frame: which pictures are shown, where, in what order. Only what changed is drawn. */
-static int arrange(const unsigned char *body, size_t len) {
+static void draw_where(const struct shown *at) {
+  int x = at->x + origin_x, y = at->y + origin_y;
+  draw_sprites(x, y, x + (int)at->w, y + (int)at->h);
+}
+
+/* Whether another arrangement waits, whole, in the input from `at` on. */
+static int arranged_again(size_t at) {
+  while (in_len - at >= 5) {
+    uint32_t len = u32_at(inbuf + at);
+    if (len < 1 || len > MAX_FRAME || in_len - at - 4 < len) return 0;
+    if (inbuf[at + 4] == 'A') return 1;
+    at += 4 + len;
+  }
+  return 0;
+}
+
+/* An 'A' frame: which pictures are shown, where, in what order. Only what changed is drawn. `passed`, another waits:
+ * nothing is shown until all that waits is handled, so this one is not drawn. A mouse that began its drag on another
+ * screen sends one for every movement, faster than a large deck is drawn: drawn each, they left it seconds behind. */
+static int arrange(const unsigned char *body, size_t len, int passed) {
   if (!place.overlay || len % 17 || len / 17 > MAX_SHOWN) { emit_error("bad arrange frame"); return 5; }
   struct shown next[MAX_SHOWN], was[MAX_SHOWN];
   int n = (int)(len / 17), was_n = shown_n;
@@ -757,14 +778,15 @@ static int arrange(const unsigned char *body, size_t len) {
       return 5;
     }
   }
+  if (passed) return 0;
   memcpy(was, shown, sizeof was);
   memcpy(shown, next, (size_t)n * sizeof *next);
   shown_n = n;
   for (int i = 0; i < (n > was_n ? n : was_n); i++) {
     const struct shown *a = i < was_n ? &was[i] : NULL, *b = i < n ? &next[i] : NULL;
     if (a && b && a->id == b->id && a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h && !sprites[b->id].fresh) continue;
-    if (a) draw_sprites(a->x, a->y, a->x + (int)a->w, a->y + (int)a->h);
-    if (b) draw_sprites(b->x, b->y, b->x + (int)b->w, b->y + (int)b->h);
+    if (a) draw_where(a);
+    if (b) draw_where(b);
   }
   for (int i = 0; i < n; i++) sprites[next[i].id].fresh = 0;
   return 0;
@@ -773,7 +795,7 @@ static int arrange(const unsigned char *body, size_t len) {
 /* A touchscreen Deckhand reads itself. */
 static void on_contact(int source, int contact, int down, double u, double v) {
   if (touch_role[source] != 't') return;
-  if (touch_mode == 2) {
+  if (touch_mode >= 2) {
     if (down && !tapped) {
       tapped = 1;
       emit_device("tap", touch_path(source), NULL);
@@ -790,7 +812,7 @@ static void on_contact(int source, int contact, int down, double u, double v) {
 
 /* A 'T' frame: close what was read, open what it names. */
 static int set_touch(const unsigned char *body, size_t len) {
-  if (len < 1 || body[0] > 2) { emit_error("bad touch frame"); return 5; }
+  if (len < 1 || body[0] > 3) { emit_error("bad touch frame"); return 5; }
   touch_close_all();
   contacts_down_n = 0;
   touch_mode = body[0];
@@ -804,7 +826,7 @@ static int set_touch(const unsigned char *body, size_t len) {
     at = (size_t)(end - body) + 1;
     if (touch_mode == 0 || (touch_mode == 2 && role != 't')) continue;
     char err[400];
-    int source = touch_open(path, touch_mode == 1, touch_test_max, err, sizeof err);
+    int source = touch_open(path, touch_mode == 1 || touch_mode == 3, touch_test_max, err, sizeof err);
     if (source < 0) {
       emit_device("touch-failed", path, err);
       continue;
@@ -907,7 +929,7 @@ static int handle_frames(void) {
         break;
       }
       case 'A': {
-        int c = arrange(body, body_len);
+        int c = arrange(body, body_len, arranged_again(at + 4 + len));
         if (c) return c;
         break;
       }

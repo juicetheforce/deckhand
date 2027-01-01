@@ -42,6 +42,8 @@ export interface InputNode {
   serial?: string;
   /** udev's ID_PATH: the port it hangs from. */
   idPath?: string;
+  /** It is on USB, as one that is plugged in is; a computer's own is most often not. */
+  usb: boolean;
   /** The physical device it belongs to (a USB device, else its own parent): siblings share it. */
   physical: string;
 }
@@ -118,6 +120,7 @@ export function listInputNodes(inputDir = INPUT_DIR, udevDir = UDEV_DATA_DIR): I
       product: product.toLowerCase(),
       serial,
       idPath: props?.get('ID_PATH') || undefined,
+      usb: usb !== null,
       physical: usb ?? path.dirname(input),
     });
   }

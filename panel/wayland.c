@@ -556,16 +556,18 @@ static void registry_global(void *data, struct wl_registry *r, uint32_t name, co
   }
 }
 
+static void drop_seat(void) {
+  drop_pointer();
+  drop_touch();
+  if (keyboard) wl_keyboard_release(keyboard);
+  keyboard = NULL;
+  wl_seat_destroy(seat);
+  seat = NULL;
+}
+
 static void registry_global_remove(void *data, struct wl_registry *r, uint32_t name) {
   (void)data; (void)r;
-  if (seat && name == seat_global) {
-    drop_pointer();
-    drop_touch();
-    if (keyboard) wl_keyboard_release(keyboard);
-    keyboard = NULL;
-    wl_seat_destroy(seat);
-    seat = NULL;
-  }
+  if (seat && name == seat_global) drop_seat();
   for (int i = 0; i < MAX_OUTPUTS; i++) {
     struct output *o = &outputs[i];
     if (!o->wl || o->global != name) continue;
@@ -757,6 +759,7 @@ static void make_surface(struct panel_output *info);
 static void start_surface(struct panel_output *info);
 static void end_measure(void);
 static int open_x11(struct panel_output *info, char *err, size_t errlen);
+static void x11_entered(double x, double y);
 
 int platform_open(const char *name, const struct panel_place *at, struct panel_output *info, char *err, size_t errlen) {
   place = *at;
@@ -777,11 +780,11 @@ int platform_open(const char *name, const struct panel_place *at, struct panel_o
   target = find_output(name);
   if (!target) { snprintf(err, errlen, "no output named %s", name); return 2; }
 
-  if (!layer_shell && !place.overlay) {
-    const struct x11_input pressed = { contact_fn, wheel_fn, menu_fn };
-    if (x11_open(place.on ? &pressed : NULL)) {
+  if (!layer_shell) {
+    const struct x11_input pressed = { contact_fn, place.on ? wheel_fn : NULL, place.on ? menu_fn : NULL, place.overlay ? x11_entered : NULL };
+    if (x11_open(on_desktop() ? &pressed : NULL)) {
       int code = open_x11(info, err, errlen);
-      if (code != 3 || place.on) return code;
+      if (code != 3 || on_desktop()) return code;
       /* X11 is there and cannot show it. A deck that fills its output has another way, if that has not gone meanwhile. */
       x11_close();
       on_x11 = 0;
@@ -960,7 +963,7 @@ static void drop_dim(void) {
   dim_shown = 0;
 }
 int platform_dim(uint32_t colour) {
-  if (!viewporter) return 0;
+  if (!viewporter || on_x11) return 0;
   dim_colour = colour;
   if (!dim_pixel || *dim_pixel == colour) return 1;
   *dim_pixel = colour;
@@ -1145,7 +1148,7 @@ static int put_x11(void) {
   if (!x11_there) return 0;
   int w = current->width, h = current->height;
   current->transform = target->transform;
-  if (!place.on) {
+  if (!on_desktop()) {
     /* The size a deck here is laid out for stays what the full-screen window gives it; what it is drawn at is the screen's own. */
     int scale = target->scale > 0 ? target->scale : 1;
     current->pixels_w = w;
@@ -1159,11 +1162,24 @@ static int put_x11(void) {
     /* From 133% to 167% the picture is the same size, and what the daemon is told of the screen is not. */
     x11_owed |= current->screen_scale != was;
   }
+  if (place.overlay) {
+    /* Where things are put on it is measured in the room, and between screens by where each is, so either another is another overlay. */
+    static int was[6];
+    int is[6] = { target->logical_x, target->logical_y };
+    x11_room(&is[2], &is[3], &is[4], &is[5]);
+    x11_owed |= memcmp(was, is, sizeof was) != 0;
+    memcpy(was, is, sizeof was);
+  }
   if (fit != X11_NEW && !x11_owed) return 0;
   x11_owed = 0;
   char err[128];
   int code = make_buffers(w, h, err, sizeof err);
   return code ? -code : 1;
+}
+
+/* The pointer came onto the overlay, which through X11 is the dimming too: a place on the whole screen. */
+static void x11_entered(double x, double y) {
+  if (entered_fn) entered_fn(1, x, y);
 }
 
 /* What Wayland has, without waiting for any: the outputs alone, here. */
@@ -1212,13 +1228,8 @@ static int open_x11(struct panel_output *info, char *err, size_t errlen) {
   current = info;
   snprintf(info->name, sizeof info->name, "%s", target_name);
   info->surface_kind = "x11-window";
-  /* The mouse and the fingers come through X11 too. */
-  if (seat) {
-    drop_pointer();
-    drop_touch();
-    wl_seat_destroy(seat);
-    seat = NULL;
-  }
+  /* The mouse and the fingers come through X11 too, and no keys come at all. */
+  if (seat) drop_seat();
   struct timespec from, at;
   clock_gettime(CLOCK_MONOTONIC, &from);
   for (;;) {
@@ -1333,8 +1344,10 @@ void platform_show(const char *output) {
 }
 
 void platform_room_start(int *x, int *y) {
+  int w, h;
   *x = start_x;
   *y = start_y;
+  if (on_x11) x11_room(x, y, &w, &h);
 }
 
 void platform_layout(int *x, int *y, int *w, int *h, int *surface_w, int *surface_h) {
@@ -1344,6 +1357,8 @@ void platform_layout(int *x, int *y, int *w, int *h, int *surface_w, int *surfac
   *h = target ? target->logical_h : 0;
   *surface_w = logical_w;
   *surface_h = logical_h;
+  int left, top;
+  if (on_x11) x11_room(&left, &top, surface_w, surface_h);
 }
 
 int platform_can_place(void) {

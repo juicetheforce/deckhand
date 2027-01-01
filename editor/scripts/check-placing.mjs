@@ -11,7 +11,13 @@
 //   size of both; every grid page of the resized one made again for that size
 //   with its keys kept, in every profile; a custom page untouched; nothing of
 //   any other deck changed; and the rows follow.
-// - Esc changes nothing and says nothing.
+// - Esc changes nothing and says nothing: on the screens, whose overlay has the
+//   keyboard on KDE, and in Settings, which keeps it on GNOME. The key is heard
+//   there only while decks are being placed.
+// - Nothing can be saved — config.json not in the editor's format, or its
+//   folder not writable: Reposition… says which at once, with nothing brought
+//   up to drag, and works once that is put right. Come true while decks are
+//   being placed: Done says so, and the place is saved once it can be.
 // - Its screen unplugged: the row says only that it is not connected, with no
 //   Turn off; Reposition… brings it up on the main screen, and Done without
 //   moving it leaves its config as it was.
@@ -248,6 +254,106 @@ await sleep(600);
 r.afterEsc = JSON.stringify(await onDisk()) === JSON.stringify(r.after);
 r.escNotice = await noticeText();
 
+// ESC as on GNOME, where nothing on the screens has the keyboard: pressed in Settings, the button clicked greyed out meanwhile.
+await inPage(editor, 'settings', "(window.__keys = [], window.addEventListener('keydown', (e) => window.__keys.push(e.key)), true)");
+editor.send('settings-key Escape');
+await sleep(300);
+r.escAtRest = await inPage(editor, 'settings', 'window.__keys.splice(0)');
+run = await begin();
+await tell('eDP-1', at('eDP-1', 'down', 60 + 89, 60 + 89), at('eDP-1', 'move', 60 + 189, 60 + 189), at('eDP-1', 'up'));
+r.escKeyBefore = await inPage(editor, 'settings', `document.querySelector('${REPOSITION}').disabled`);
+// Any other key is nobody's: Settings is behind the dimming, and a Tab and an Enter would press what cannot be seen.
+for (const key of ['Tab', 'Enter', 'a']) editor.send(`settings-key ${key}`);
+await sleep(300);
+r.otherKeys = [await inPage(editor, 'settings', 'window.__keys.splice(0)'), await inPage(editor, 'settings', `document.querySelector('${REPOSITION}').disabled`)];
+editor.send('settings-key Escape');
+r.escKey = await until(async () => inPage(editor, 'settings', `!document.querySelector('${REPOSITION}').disabled`), 3000);
+await sleep(600);
+r.escKeySaved = JSON.stringify(await onDisk()) === JSON.stringify(r.after);
+r.escKeyNotice = await noticeText();
+r.escKeyHeard = await inPage(editor, 'settings', 'window.__keys.splice(0)');
+r.escKeyOverlays = (await frames()).slice(run.from).filter((f) => f.type === 'Q' && f.of).length;
+// Whatever became of it: the run goes on from a screen with nothing on it.
+if (!r.escKey) await tell('eDP-1', { ev: 'esc' });
+await ready();
+await sleep(300);
+
+// NOTHING CAN BE SAVED: said at once, with nothing brought up to be dragged.
+const writeText = async (text) => {
+  await fs.writeFile(`${configFile}.new`, text);
+  await fs.rename(`${configFile}.new`, configFile);
+};
+const write = (config) => writeText(JSON.stringify(config, null, 2) + '\n');
+const ALLOW = "[...document.querySelectorAll('.notices button')].find((b) => b.textContent === 'Allow reformatting')";
+const asksToReformat = () => until(() => inPage(editor, 'editor', `${ALLOW} !== undefined`), 3000);
+const allow = () => inPage(editor, 'editor', `(${ALLOW}?.click(), true)`);
+/** What Reposition… says, and how many overlays it brought up. Any there are given up, so that the run goes on. */
+const refusal = async () => {
+  await ready();
+  const from = (await frames()).length;
+  await inPage(editor, 'settings', clickIn(REPOSITION));
+  await until(async () => (await noticeText()) !== null, 2500);
+  const up = (await frames()).slice(from).filter((f) => f.type === 'start' && f.overlay).length;
+  const said = await noticeText();
+  if (up > 0) await tell('eDP-1', { ev: 'esc' });
+  await ready();
+  return [said, up];
+};
+/** Up, and the small deck carried to the right by 50: then Done, with whatever `meanwhile` did in between. Answers with what is said. */
+const moveThen = async (meanwhile) => {
+  run = await begin();
+  await tell('eDP-1', at('eDP-1', 'down', 260 + 89, 200 + 89), at('eDP-1', 'move', 260 + 139, 200 + 89), at('eDP-1', 'up'));
+  await sleep(300);
+  await meanwhile();
+  await done(run.from);
+  await until(async () => (await noticeText()) !== null, 2500);
+  return noticeText();
+};
+const padsAt = async () => (await onDisk()).decks[PADS].virtual.place.offset.x;
+await writeText(JSON.stringify(r.after, null, 2));
+await asksToReformat();
+r.format = await refusal();
+await allow();
+run = await begin();
+r.formatAllowed = run.up;
+/** Where the small deck's picture is, across, in its screen's units. */
+const padsDrawn = async () => (await entries(run.from, 'eDP-1')).find((e) => e.id === 11)?.x / 1.25;
+const drawnBefore = await padsDrawn();
+await tell('eDP-1', { ev: 'esc' });
+await ready();
+await fs.chmod(configDir, 0o555);
+r.folder = await refusal();
+await fs.chmod(configDir, 0o755);
+// Moved in the editor alone, which could not save it: Reposition… saves it, and brings the deck up there, not where the daemon had it.
+await fs.chmod(configDir, 0o555);
+const pads = r.after.decks[PADS].virtual;
+await inPage(editor, 'editor', `window.deckhand.apply(${JSON.stringify({ kind: 'placeVirtualDecks', decks: [{ deck: PADS, output: pads.output, place: { ...pads.place, offset: { x: 360, y: 200 } } }] })}).then((x) => x.ok)`);
+await sleep(600);
+await fs.chmod(configDir, 0o755);
+run = await begin();
+r.savedFirst = [await padsAt(), Math.round((await padsDrawn()) - drawnBefore)];
+await tell('eDP-1', { ev: 'esc' });
+await ready();
+await write(r.after);
+await until(() => daemon.state.config.decks[PADS].virtual.place.offset.x === 260);
+await sleep(300);
+r.folderMeanwhile = await moveThen(() => fs.chmod(configDir, 0o555));
+r.folderMeanwhileAt = await padsAt();
+await fs.chmod(configDir, 0o755);
+// Asked again once it can be written: what was not saved is, first, and nothing is refused.
+run = await begin();
+r.folderMended = [run.up, await padsAt(), await noticeText()];
+await tell('eDP-1', { ev: 'esc' });
+await ready();
+await write(r.after);
+await sleep(600);
+r.formatMeanwhile = await moveThen(async () => (await writeText(JSON.stringify(r.after, null, 2)), asksToReformat()));
+r.formatMeanwhileAt = await padsAt();
+await allow();
+r.formatMended = await until(async () => (await padsAt()) === 310, 3000);
+await write(r.after);
+await sleep(600);
+
 // UNPLUGGED.
 await sysfs.plug('DP-1', 'disconnected');
 await scan();
@@ -268,10 +374,6 @@ await until(async () => (await rowDetail()) !== null && !/not connected/.test(aw
 await sysfs.plug('DP-2', 'connected', monitor('0001', 'Touch'), ['1920x720']);
 const onTouch = structuredClone(r.after);
 onTouch.decks[PADS].virtual = { ...onTouch.decks[PADS].virtual, output: 'DP-2', place: { ...onTouch.decks[PADS].virtual.place, screen: TOUCH, screenName: 'Touch' } };
-const write = async (config) => {
-  await fs.writeFile(`${configFile}.new`, JSON.stringify(config, null, 2) + '\n');
-  await fs.rename(`${configFile}.new`, configFile);
-};
 await write(onTouch);
 const padsDetail = async () => (await row(PADS))?.[1];
 await until(async () => !daemon.sessions.has(PADS));
@@ -333,6 +435,19 @@ check('…no other deck touched, the deck on that screen, its row saying so', ()
   assert.equal(r.rowAfter, `Side · ${place.size.width + 24} × ${place.size.height + 24}`);
 });
 check('Esc: nothing saved, nothing said', () => assert.deepEqual([r.afterEsc, r.escNotice], [true, null]));
+check('Esc in Settings, which keeps the keyboard on GNOME: given up, nothing saved, nothing said, and it goes no further', () => {
+  assert.equal(r.escKeyBefore, true);
+  assert.deepEqual([r.escKey, r.escKeySaved, r.escKeyNotice, r.escKeyHeard, r.escKeyOverlays], [true, true, null, [], 2]);
+});
+check('…and any other key there meanwhile does nothing, in what the dimming hides', () => assert.deepEqual(r.otherKeys, [[], true]));
+check('…and with nothing being placed it is the page\'s, as any key', () => assert.deepEqual(r.escAtRest, ['Escape']));
+const FORMAT = "config.json is not in the editor's format. Allow reformatting in the editor's main window first.";
+const FOLDER = `the folder config.json is in, ${configDir}, cannot be written to. Change its permissions first.`;
+check("config.json not in the editor's format: Reposition… says so at once and brings nothing up, and works once that is allowed", () => assert.deepEqual([r.format, r.formatAllowed], [[`Nothing can be saved yet: ${FORMAT}`, 0], true]));
+check('its folder not writable: the same, naming the folder', () => assert.deepEqual(r.folder, [`Nothing can be saved yet: ${FOLDER}`, 0]));
+check('…a place the editor had kept until now is saved first, and the deck comes up there', () => assert.deepEqual(r.savedFirst, [360, 100]));
+check('…not writable by the time of Done: said, and saved the next time anything is', () => assert.deepEqual([r.folderMeanwhile, r.folderMeanwhileAt, r.folderMended], [`Not saved yet: ${FOLDER}`, 260, [true, 310, null]]));
+check('…in another format by then: said, and saved as soon as that is allowed', () => assert.deepEqual([r.formatMeanwhile, r.formatMeanwhileAt, r.formatMended], [`Not saved yet: ${FORMAT}`, 260, true]));
 check('its screen unplugged: only "not connected", with no Turn off; Reposition… brings it up on the built-in screen', () => {
   assert.deepEqual(r.missing, ['Media bar', 'not connected', 'Remove…']);
   assert.equal(r.missingUp, true);

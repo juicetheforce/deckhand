@@ -1644,6 +1644,180 @@ await check('a symlinked config.json is refused — and the daemon really does n
   assert.equal(reloads, 0, 'the daemon saw a write through the symlink, so the refusal is unnecessary');
 });
 
+console.log('why an edit would not be saved, said before something is done by hand');
+
+const runningAsRoot = process.getuid?.() === 0;
+
+/** Waits for what the store's watcher tells it, 5 s at most. */
+async function until(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 100 && !done(); i++) await sleep(50);
+  assert.ok(done(), `never came true: ${done}`);
+}
+/** What is in the folder but config.json: the trial write must leave nothing. */
+const strays = async (file: string) => (await fs.readdir(path.dirname(file))).filter((name) => name !== 'config.json');
+
+await check('nothing in the way: no reason, config.json not written, and nothing left beside it', async () => {
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  const before = await fs.stat(file);
+  assert.equal(await store.whyNotSaved(), null);
+  assert.equal((await fs.stat(file)).ino, before.ino, 'config.json was written for nothing');
+  assert.deepEqual(await strays(file), []);
+  store.close();
+});
+
+await check("a file not in the editor's format: that, until the reformat is acknowledged", async () => {
+  const store = await openStore(await configFile(EXAMPLE.trimEnd()), 60_000);
+  assert.equal(await store.whyNotSaved(), "config.json is not in the editor's format. Allow reformatting in the editor's main window first.");
+  store.acknowledgeReformat();
+  assert.equal(await store.whyNotSaved(), null);
+  store.close();
+});
+
+await check('a folder that cannot be written to: that, before an edit and after; once it can be, the edit is written', async () => {
+  if (runningAsRoot) return console.log('       (skipped as root)');
+  const file = await configFile(EXAMPLE);
+  const dir = path.dirname(file);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  const why = `the folder config.json is in, ${dir}, cannot be written to. Change its permissions first.`;
+  await fs.chmod(dir, 0o555);
+  try {
+    assert.equal(await store.whyNotSaved(), why);
+    store.apply({ kind: 'setLabel', at: at(3), label: 'kept' });
+    assert.equal(await store.whyNotSaved(), why);
+    assert.equal(store.state().dirty, true);
+  } finally {
+    await fs.chmod(dir, 0o755);
+  }
+  // The save that failed is tried again first, so a reason that is gone is not given.
+  assert.equal(await store.whyNotSaved(), null);
+  assert.equal(store.state().saveError, null);
+  assert.equal(xlMain(JSON.parse(await fs.readFile(file, 'utf8')))['3'].label, 'kept');
+  assert.deepEqual(await strays(file), []);
+  store.close();
+});
+
+await check('that folder and another format at once: the folder, since allowing the reformat would not be enough', async () => {
+  if (runningAsRoot) return console.log('       (skipped as root)');
+  const file = await configFile(EXAMPLE.trimEnd());
+  const store = await openStore(file, 60_000);
+  await fs.chmod(path.dirname(file), 0o555);
+  try {
+    assert.match((await store.whyNotSaved()) ?? '', /cannot be written to/);
+  } finally {
+    await fs.chmod(path.dirname(file), 0o755);
+  }
+  assert.match((await store.whyNotSaved()) ?? '', /not in the editor's format/);
+  store.close();
+});
+
+await check('a config.json that cannot be read: that, before an edit and after, though a file could be written beside it', async () => {
+  if (runningAsRoot) return console.log('       (skipped as root)');
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  const why = /^config\.json cannot be read \(EACCES: permission denied, open '.*config\.json'\)\.$/;
+  await fs.chmod(file, 0o000);
+  try {
+    assert.match((await store.whyNotSaved()) ?? '', why);
+    store.apply({ kind: 'setLabel', at: at(3), label: 'kept' });
+    assert.match((await store.whyNotSaved()) ?? '', why);
+  } finally {
+    await fs.chmod(file, 0o644);
+  }
+  assert.equal(await store.whyNotSaved(), null);
+  assert.equal(xlMain(JSON.parse(await fs.readFile(file, 'utf8')))['3'].label, 'kept');
+  store.close();
+});
+
+await check('a file that cannot be replaced, which only a save finds out: said of an edit it kept from being saved', async () => {
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  const realRename = fs.rename;
+  fs.rename = (async () => {
+    throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+  }) as typeof realRename;
+  try {
+    store.apply({ kind: 'setLabel', at: at(3), label: 'kept' });
+    assert.equal(await store.whyNotSaved(), 'could not save config.json: EPERM: operation not permitted, rename');
+  } finally {
+    fs.rename = realRename;
+  }
+  assert.deepEqual(await strays(file), []);
+  assert.equal(await store.whyNotSaved(), null);
+  store.close();
+});
+
+await check('a save that failed is over once its edits are given up for the file: nothing goes on saying so', async () => {
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  const realRename = fs.rename;
+  fs.rename = (async () => {
+    throw new Error('EPERM: operation not permitted, rename');
+  }) as typeof realRename;
+  try {
+    store.apply({ kind: 'setLabel', at: at(3), label: 'mine' });
+    await store.flush();
+  } finally {
+    fs.rename = realRename;
+  }
+  assert.match(store.state().saveError ?? '', /could not save/);
+  await fs.writeFile(file, outside);
+  await until(() => store.state().conflict !== null);
+  await store.resolveConflict('file');
+  assert.deepEqual([store.state().dirty, store.state().saveError], [false, null]);
+  store.close();
+});
+
+await check('a read-only disk, a full one, and anything else: each by its own name, and nothing left beside the file', async () => {
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  const realOpen = fs.open;
+  const failing = async (code: string, message: string) => {
+    fs.open = (async (...args: Parameters<typeof realOpen>) => {
+      const handle = await realOpen(...args);
+      handle.writeFile = async () => {
+        throw Object.assign(new Error(message), { code });
+      };
+      return handle;
+    }) as typeof realOpen;
+    try {
+      return await store.whyNotSaved();
+    } finally {
+      fs.open = realOpen;
+    }
+  };
+  assert.equal(await failing('EROFS', 'EROFS: read-only file system'), 'the disk config.json is on is read-only.');
+  assert.equal(await failing('ENOSPC', 'ENOSPC: no space left on device, write'), 'the disk config.json is on is full. Make room on it first.');
+  assert.equal(await failing('EIO', 'EIO: i/o error, write'), 'config.json could not be written (EIO: i/o error, write).');
+  assert.deepEqual(await strays(file), []);
+  store.close();
+});
+
+await check('changed outside the editor under unsaved edits, and broken on disk: each said, and the choice or the fix ends it', async () => {
+  const file = await configFile(EXAMPLE);
+  const store = await openStore(file, 60_000);
+  await store.flush();
+  store.apply({ kind: 'setLabel', at: at(3), label: 'mine' });
+  await fs.writeFile(file, outside);
+  await until(() => store.state().conflict !== null);
+  assert.equal(await store.whyNotSaved(), "config.json was changed outside the editor. Choose which version to keep in the editor's main window first.");
+  await store.resolveConflict('file');
+  assert.equal(await store.whyNotSaved(), null);
+  await fs.writeFile(file, '{');
+  await until(() => store.state().fileError !== null);
+  assert.match((await store.whyNotSaved()) ?? '', /^config\.json on disk is not usable: config\.json is not valid JSON/);
+  await fs.writeFile(file, outside);
+  await until(() => store.state().fileError === null);
+  assert.equal(await store.whyNotSaved(), null);
+  store.close();
+});
+
 console.log('putButtons — every bulk operation');
 
 await check('putButtons writes and empties exactly the slots it names, and the diff shows only those', async () => {

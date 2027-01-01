@@ -22,10 +22,13 @@
  *   leaves it off; turned on, attached again on the page it was on;
  * - stopping the daemon quits the helper;
  * - a virtual deck turned off stays off when the daemon starts again (its
- *   state directory's virtual-off.json), until it is turned on.
+ *   state directory's virtual-off.json), until it is turned on;
+ * - with a deck placed on a screen, and a touchscreen no deck is paired with, the editor is told
+ *   as that goes and comes, a graphics card heard of right after it included, and another screen.
  *
  * The child gets scripts/test/fake-decks.mjs with no Stream Decks plugged in
- * (SIGUSR2 forces its scan), scripts/test/fake-panel.mjs as the helper, a
+ * (SIGUSR2 forces its scan; the last one has its own udev watch instead, on
+ * scripts/test/fake-udevadm.mjs), scripts/test/fake-panel.mjs as the helper, a
  * scratch /sys/class/drm, /sys/class/input and udev database, the fake input
  * helper, and a private D-Bus that is its session bus and its system bus,
  * where scripts/test/fake-logind.mjs answers. Every path it writes is inside
@@ -134,9 +137,10 @@ await fs.mkdir(SOCKS);
 const logind = await startFakeLogind(process.env.DBUS_SESSION_BUS_ADDRESS);
 
 /** The real daemon, on the scratch config, state, sysfs and buses: started again later, for a restart. */
-const spawnDaemon = () => spawn(process.execPath, ['--import', path.join(REPO, 'scripts/test/fake-decks.mjs'), path.join(REPO, 'dist/index.js')], {
+const spawnDaemon = (hooks = 'fake-decks.mjs', more = {}) => spawn(process.execPath, ['--import', path.join(REPO, 'scripts/test', hooks), path.join(REPO, 'dist/index.js')], {
   env: {
     ...process.env,
+    ...more,
     DECKHAND_CONFIG_DIR: CONFIG_DIR,
     DECKHAND_STATE_DIR: path.join(TMP, 'state'),
     DECKHAND_SOCKET: SOCKET,
@@ -343,6 +347,58 @@ try {
   client2.close();
   second.kill('SIGTERM');
   await secondExited;
+
+  console.log('what the tap for a placed deck is offered by');
+  const cell = { size: { width: 480, height: 240 }, preset: 'custom', controls: [{ id: 'k1', x: 0, y: 0, w: 240, h: 240 }] };
+  await writeConfig({
+    version: 2,
+    decks: { 'deck-1': { name: 'Placed', virtual: { output: 'DP-4', panel: cell, place: { screen: KEY, corner: 'top-left', offset: { x: 10, y: 10 }, size: cell.size } } } },
+    profiles: { default: { name: 'Default', layouts: { 'deck-1': { startPage: 'one', pages: { one: { name: 'One', panel: cell, buttons: {} } } } } } },
+    startProfile: 'default',
+  });
+  const SAYS = path.join(TMP, 'udev-says');
+  const third = spawnDaemon('no-decks.mjs', { FAKE_UDEVADM_SAYS: SAYS });
+  try {
+    const thirdOutput = [];
+    for (const from of [third.stdout, third.stderr]) from.setEncoding('utf8').on('data', (c) => thirdOutput.push(c));
+    await until(() => /attached Placed/.test(thirdOutput.join('')) && /\[control\] listening on/.test(thirdOutput.join('')));
+    const client3 = await connect(SOCKET);
+    await client3.request('subscribe', { events: ['state'] });
+    /** By another number is it asked again (touchVersion). */
+    const versions = [(await client3.request('status')).result.touchVersion];
+    check('a deck placed on a screen, a touchscreen nobody paired: status has a number for it', versions[0] > 0, thirdOutput.join('').slice(-600));
+    /** What is told once udev has said that, and the graphics card something of its own right after, as it may at any time: all of it. */
+    const told = async (...said) => {
+      const from = client3.events.length;
+      for (const line of [...said, 'change /devices/pci0/0000:00:02.0/drm/card1 (drm)']) {
+        await fs.appendFile(SAYS, `${line}\n`);
+        await sleep(100);
+      }
+      const events = () => client3.events.slice(from).filter((e) => e.event === 'state').map((e) => e.data.touchVersion ?? 0);
+      await until(() => events().length > 0);
+      await sleep(900);
+      return events();
+    };
+    const isNew = (heard) => heard.length === 1 && heard[0] > 0 && !versions.includes(heard[0]) && versions.push(heard[0]) > 0;
+    const touchscreen = '/devices/pci0/usb3/3-2.3/input/input68/event15 (input)';
+    await sysfs.unplugNode('event15');
+    let heard = await told(`remove ${touchscreen}`);
+    check('it is unplugged, a graphics card heard of right after: the editor is told there is nothing to ask, once', heard.join() === '0', heard.join());
+    await sysfs.inputNode(ILITEK_NODES[0]);
+    heard = await told(`add ${touchscreen}`);
+    check('…plugged in: another number than before', isNew(heard), `${versions} ${heard}`);
+    await sysfs.plug('DP-6', 'connected', edid({ maker: 'TST', product: '0006', name: 'Another' }));
+    heard = await told();
+    check('another screen connected: another number', isNew(heard), `${versions} ${heard}`);
+    await sysfs.plug('DP-6', 'disconnected');
+    heard = await told();
+    check('…and gone: another', isNew(heard), `${versions} ${heard}`);
+    client3.close();
+  } finally {
+    const thirdExited = new Promise((resolve) => third.on('exit', resolve));
+    third.kill('SIGTERM');
+    await thirdExited;
+  }
 } finally {
   child.kill('SIGKILL');
   await logind.stop().catch(() => undefined);

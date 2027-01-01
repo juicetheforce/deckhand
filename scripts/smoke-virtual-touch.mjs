@@ -25,11 +25,13 @@
  * - the touchscreen unplugged and back; one that cannot be opened; none paired;
  * - **pairing**: "Tap this screen" on the whole screen, every touchscreen read
  *   without a grab, the one tapped named as the config keeps it; a deck on that
- *   screen closed meanwhile; cancelled; every touchscreen refused.
+ *   screen closed meanwhile; cancelled; every touchscreen refused; and for the
+ *   decks placed there, on GNOME.
  *
  *   npm run build:ts && node scripts/smoke-virtual-touch.mjs
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -46,7 +48,7 @@ const LOG = path.join(TMP, 'panel.log');
 const SOCKS = path.join(TMP, 'socks');
 await fs.mkdir(SOCKS);
 
-// A bus nothing can be started on, standing in for the system bus.
+// A bus nothing can be started on, standing in for the system bus and for the session's.
 await fs.writeFile(
   path.join(TMP, 'bus.conf'),
   `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
@@ -64,11 +66,17 @@ Object.assign(process.env, {
   FAKE_PANEL_LOG: LOG,
   FAKE_PANEL_INPUT_DIR: SOCKS,
   DBUS_SYSTEM_BUS_ADDRESS: busAddress,
+  DBUS_SESSION_BUS_ADDRESS: busAddress,
+  DECKHAND_DCONF: path.join(REPO, 'scripts/test/fake-dconf.mjs'),
+  FAKE_DCONF_DB: path.join(TMP, 'dconf.json'),
+  FAKE_DCONF_LOG: path.join(TMP, 'dconf.log'),
+  FAKE_UDEVADM_SAYS: path.join(TMP, 'udev-says'),
 });
 
 const { parseEdid, screenKey, listScreens, findScreen, isScreenOff } = await import(path.join(REPO, 'dist/screens.js'));
 const { listInputNodes, touchIdentity, findTouch, pairedElsewhere } = await import(path.join(REPO, 'dist/touchscreens.js'));
 const { controlAt } = await import(path.join(REPO, 'dist/hit-test.js'));
+const { renderMessage } = await import(path.join(REPO, 'dist/render.js'));
 const { createVirtualDriver } = await import(path.join(REPO, 'dist/drivers/virtual.js'));
 const { validateConfig } = await import(path.join(REPO, 'dist/config.js'));
 const { DeckSession } = await import(path.join(REPO, 'dist/deck.js'));
@@ -76,6 +84,7 @@ const { KeyFailures } = await import(path.join(REPO, 'dist/key-failures.js'));
 const { sleep: decksAsleep } = await import(path.join(REPO, 'dist/sleep.js'));
 const lock = await import(path.join(REPO, 'dist/services/session-lock.js'));
 const { startFakeLogind } = await import('./test/fake-logind.mjs');
+const { startFakeMutter } = await import('./test/fake-mutter.mjs');
 
 let failures = 0;
 const check = (name, ok, detail = '') => {
@@ -239,8 +248,11 @@ const logind = { current: await startFakeLogind(busAddress) };
 const asked = [];
 const driver = createVirtualDriver(() => config);
 let session = null;
+/** The driver's touchVersion as it asked for each scan, before that scan. */
+const versionAsAsked = [];
 driver.watch(async (why) => {
   asked.push(why);
+  versionAsAsked.push(driver.touchVersion());
   // As the daemon's scan does: a deck no longer listed is closed.
   if (session && !(await driver.list()).some((f) => f.id === 'GRA-6e4e')) {
     await session.close();
@@ -546,9 +558,50 @@ await settle('pairing', async () => {
   check('every touchscreen read without a grab (pairing mode), nothing else', t?.mode === 2 && t.entries.map((e) => e.join(':')).join() === `t:${DEVI}/event7,t:${DEVI}/event15,t:${DEVI}/event20,t:${DEVI}/event256`, JSON.stringify(t));
   check('the helper is quit after', shown.some((f) => f.type === 'Q'));
 
+  // The same tap for the decks placed on it, on GNOME, which make no deck of it: the screen says what it is for, and only a touchscreen whose
+  // screen nobody has said is read, held so that the desktop does not send the tap to another screen, and with it the "mouse" of the same
+  // device, where that may be read. Not the laptop's own, nor one that is a deck's; and here one is mapped.
+  const refusedThere = await driver.pair('DP-6', undefined, true).then(() => 'paired', (err) => `${err.code}: ${err.message}`);
+  check('for the decks placed there, with no GNOME: nothing to tap', refusedThere === 'not_found: no touchscreen is connected that needs it', refusedThere);
+  const mutter = await startFakeMutter(busAddress, [['eDP-1', 'SHP', '0x1517', '0x00000000', { builtIn: true }], ['DP-4', 'GRA', 'HD Display', '0x00000000'], ['DP-6', 'MSI', 'MSI G241V E2', '0x00000546']]);
+  // With none mapped, another like the paired one being there.
+  const missed = await driver.touchAstray();
+  check('…on GNOME: a touch may miss the screens but the laptop\'s own, and not one that is a touchscreen deck\'s', JSON.stringify(missed) === '{"screens":["DP-6"],"again":[]}', JSON.stringify(missed));
+  await fs.writeFile(process.env.FAKE_DCONF_DB, JSON.stringify({ '/org/gnome/desktop/peripherals/touchscreens/222a:0001/output': "['GRA', 'HD Display', '0x00000000']" }));
+  const placed = driver.pair('DP-6', undefined, true);
+  await helperSays('DP-6', { ev: 'tap', device: `${DEVI}/event256` });
+  const forPlaced = await placed;
+  const said2 = (await frames()).slice(all.length);
+  const t2 = said2.find((f) => f.type === 'T');
+  check('…and the same tap, in other words, on the one touchscreen it can be about, held from the desktop', forPlaced.touch.serial === '9LQ0172005164' && t2?.mode === 3 && t2.entries.map((e) => e.join(':')).join() === `t:${DEVI}/event256,s:${DEVI}/event257` && said2.some((f) => f.type === 'Q'), JSON.stringify(said2.map((f) => [f.type, f.entries])));
+  const sumOf = async (...words) => createHash('sha1').update(await renderMessage(words, 1920, 720)).digest('hex');
+  check('…each saying what it is for', shown.find((f) => f.type === 'I').sum === (await sumOf('Tap this screen', 'to use it as a deck')) && said2.find((f) => f.type === 'I').sum === (await sumOf('Tap this screen', 'to set up its touch')));
+  // Made while the wrong screen asked: nothing tells but the person, who can make it again for the right one.
+  const { mapPairing, screenOwner, releasePairing } = await import(path.join(REPO, 'dist/services/gnome-touch-map.js'));
+  await plug('DP-3', 'connected', edid({ maker: 'TST', product: '0003', name: 'Third' }));
+  mutter.monitors = [...mutter.monitors, ['DP-3', 'TST', 'Third', '0x00000001']];
+  await mapPairing(screenOwner(forPlaced.screen), 'DP-6', forPlaced.touch);
+  const toTap = await driver.touchAstray();
+  check('tapped for one screen: nobody is asked about the other, and the tap can be made for that one', JSON.stringify(toTap) === '{"screens":[],"again":["DP-3"]}', JSON.stringify(toTap));
+  const since3 = (await frames()).length;
+  const right = driver.pair('DP-3', undefined, true).catch((err) => err.message);
+  await helperSays('DP-3', { ev: 'touch-failed', device: `${DEVI}/event257`, message: 'grabbed by another program' }, { ev: 'tap', device: `${DEVI}/event256` });
+  const t3 = (await right.then(frames)).slice(since3).find((f) => f.type === 'T');
+  check('…on the same touchscreen, held as before; its mouse refused does not end it', t3?.mode === 3 && t3.entries.map((e) => e.join(':')).join() === `t:${DEVI}/event256,s:${DEVI}/event257` && (await right).touch?.serial === '9LQ0172005164', JSON.stringify([t3, await right]));
+  await fs.chmod(path.join(DEVI, 'event257'), 0o000);
+  const since4 = (await frames()).length;
+  const alone = driver.pair('DP-3', undefined, true).catch((err) => err.message);
+  await helperSays('DP-3', { ev: 'tap', device: `${DEVI}/event256` });
+  const t4 = (await alone.then(frames)).slice(since4).find((f) => f.type === 'T');
+  check('…a mouse Deckhand may not read, as access is given to touchscreens alone: not tried', t4?.entries.map((e) => e.join(':')).join() === `t:${DEVI}/event256`, JSON.stringify(t4));
+  await fs.chmod(path.join(DEVI, 'event257'), 0o600);
+  await releasePairing(screenOwner(forPlaced.screen));
+  await plug('DP-3', 'disconnected');
+  await mutter.stop();
+
   const abort = new AbortController();
   const cancelled = driver.pair('DP-6', abort.signal).then(() => 'paired', (err) => err.message);
-  await until(async () => (await frames()).filter((f) => f.type === 'start' && f.output === 'DP-6').length === 2);
+  await until(async () => (await frames()).filter((f) => f.type === 'start' && f.output === 'DP-6').length === 3);
   abort.abort();
   check('cancelled (the client went away): rejected, helper quit', /cancelled/.test(await cancelled));
 
@@ -654,6 +707,44 @@ await settle('states', async () => {
   check('…never "touches work"', !said.slice(saidBefore).some((l) => /touches work/.test(l)), JSON.stringify(said.slice(saidBefore)));
   await session.close();
   session = null;
+});
+
+console.log('when to ask again whose touchscreen it is');
+await settle('asked again', async () => {
+  const cell = { size: { width: 480, height: 240 }, preset: 'custom', controls: [{ id: 'k1', x: 0, y: 0, w: 240, h: 240 }] };
+  const place = { screen: 'GRA-6e4e', corner: 'top-left', offset: { x: 10, y: 10 }, size: cell.size };
+  const versions = [];
+  /** Whether a scan now finds it another than all before. */
+  const isNew = async () => {
+    await driver.list();
+    const now = driver.touchVersion();
+    return now > 0 && !versions.includes(now) && versions.push(now) > 0;
+  };
+  config = validateConfig({ decks: { 'GRA-6e4e': { virtual: { output: 'DP-4', touch: ILITEK } } }, profiles: config.profiles });
+  await driver.list();
+  check('no deck is placed on a screen: nothing to ask', driver.touchVersion() === 0, String(driver.touchVersion()));
+  config = validateConfig({ ...config, decks: { ...config.decks, 'deck-1': { virtual: { output: 'DP-4', panel: cell, place } } } });
+  check('one is, and touchscreens there are that no deck is paired with: a number', await isNew(), String(driver.touchVersion()));
+  check('…the same the next time', !(await isNew()) && driver.touchVersion() === versions[0], String(driver.touchVersion()));
+  const n = asked.length;
+  await fs.writeFile(process.env.FAKE_UDEVADM_SAYS, 'add /devices/pci0/usb3/3-9/input/input90/event90 (input)\n');
+  check('any input device plugged in: a scan asked for, and until then the number is what it was', (await until(() => asked.length > n)) && asked.at(-1) === 'add event90' && versionAsAsked.at(-1) === versions[0], JSON.stringify([asked.slice(n), versionAsAsked.slice(n)]));
+  check('…and after it, that being no touchscreen', !(await isNew()) && driver.touchVersion() === versions[0], String(driver.touchVersion()));
+  await plug('DP-3', 'connected', edid({ maker: 'TST', product: '0003', name: 'Third' }));
+  check('another screen connected: another', await isNew(), JSON.stringify([versions, driver.touchVersion()]));
+  await plug('DP-3', 'connected', edid({ maker: 'TST', product: '0004', name: 'Fourth' }));
+  check('…and one in its place', await isNew(), JSON.stringify([versions, driver.touchVersion()]));
+  // As the 60 s scan is for: udev's word missed, or no udevadm to hear it from.
+  await unplugNode('event20');
+  check('a touchscreen gone, and udev not heard: another, by the next scan', await isNew(), JSON.stringify([versions, driver.touchVersion()]));
+  // All the rest paired: the screens may change as they will.
+  const paired = listInputNodes().filter((t) => t.touchscreen).map((t, i) => [`TST-${i}`, { virtual: { output: `DP-${20 + i}`, touch: touchIdentity(t) } }]);
+  config = validateConfig({ ...config, decks: { ...Object.fromEntries(paired), 'deck-1': config.decks['deck-1'] } });
+  await driver.list();
+  check('every touchscreen paired with a deck: nothing to ask', driver.touchVersion() === 0, String(driver.touchVersion()));
+  await plug('DP-3', 'disconnected');
+  await driver.list();
+  check('…whatever the screens do', driver.touchVersion() === 0, String(driver.touchVersion()));
 });
 
 check('a touch config needs vendor and product, four hex digits each', (() => {

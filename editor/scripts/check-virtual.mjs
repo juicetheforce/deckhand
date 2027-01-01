@@ -15,6 +15,8 @@
 //   the active profile only.
 // - The list: the deck, and no sizes — every page has its own layout,
 //   changed on the page (2026-11-17).
+// - Nothing can be saved (its folder not writable): Add says so before it asks
+//   for a password or a tap, and Remove before it takes the access away.
 // - Remove takes the pairing only; the layouts stay, each page with its grid.
 // - The main window, with the deck connected through the real virtual driver
 //   and the fake helper: Change layout… on a page names the keys it drops and
@@ -154,7 +156,9 @@ await fs.writeFile(path.join(ht, 'bin/setfacl'), script(`f="${ht}/acl/$(basename
 await fs.writeFile(path.join(ht, 'bin/getfacl'), script(`cat "${ht}/acl/$(basename "\${@: -1}")" 2>/dev/null; exit 0`), { mode: 0o755 });
 const pkexecLog = path.join(ht, 'pkexec.log');
 const refuse = path.join(ht, 'refuse');
-await fs.writeFile(path.join(ht, 'pkexec'), script(`echo "\${@:2}" >> "${pkexecLog}"; [ -e "${refuse}" ] && exit 126; exec env PKEXEC_UID="$(id -u)" DECKHAND_TOUCH_ACCESS_TEST="${ht}" bash "$@"`), { mode: 0o755 });
+/** While this is there, config.json's folder is no longer writable by the time the password is given. */
+const closes = path.join(ht, 'closes');
+await fs.writeFile(path.join(ht, 'pkexec'), script(`echo "\${@:2}" >> "${pkexecLog}"; [ -e "${refuse}" ] && exit 126; [ -e "${closes}" ] && chmod 0555 "${configDir}"; exec env PKEXEC_UID="$(id -u)" DECKHAND_TOUCH_ACCESS_TEST="${ht}" bash "$@"`), { mode: 0o755 });
 env.DECKHAND_TOUCH_ACCESS = path.join(repoRoot, 'udev/deckhand-touch-access');
 env.DECKHAND_PKEXEC = path.join(ht, 'pkexec');
 const rules = path.join(ht, `rules/61-deckhand-touchscreens-${process.getuid()}.rules`);
@@ -211,6 +215,28 @@ r.refused = await until(async () => /needs your password/.test(await bannerText(
 r.refusedNoPanel = (await frames()).filter((f) => f.type === 'start').length === startsRefused;
 await fs.rm(refuse);
 
+// Nothing can be saved: said before the password is asked for, and nothing is shown on the screen.
+const askedBefore = [(await pkexecRuns()).length, startsRefused];
+await fs.chmod(configDir, 0o555);
+await goOn('DP-4');
+await until(async () => /saved/.test(await bannerText()), 2500);
+r.unsaveable = [await bannerText(), (await pkexecRuns()).length - askedBefore[0], (await frames()).filter((f) => f.type === 'start').length - askedBefore[1]];
+await fs.chmod(configDir, 0o755);
+if (!(await exists(editor, '[data-vd-step=where]'))) {
+  // Not refused: given up, so that the run goes on.
+  await inPage(editor, 'settings', clickIn('[data-vd=cancel-tap]'));
+  await until(async () => !(await exists(editor, 'dialog')));
+  await inPage(editor, 'settings', clickIn('[data-vd=add]'));
+}
+// Cancelled while whether it can be saved is still being looked at: the password is not asked for either.
+// That look takes a millisecond or two, which a busy machine's cancel can miss: once is enough, and without the fix there is none.
+r.cancelledEarly = [];
+for (let tries = 0; tries < 5 && !r.cancelledEarly.includes('cancelled, asked 0'); tries++) {
+  const ran = (await pkexecRuns()).length;
+  const code = await inPage(editor, 'settings', "(() => { const asked = window.deckhand.pairScreen('DP-4'); void window.deckhand.cancelPairing(); return asked.then((x) => x.code); })()");
+  r.cancelledEarly.push(`${code}, asked ${(await pkexecRuns()).length - ran}`);
+}
+
 // Cancelled: the helper is quit, and the flow closes.
 await goOn('DP-4');
 await until(() => exists(editor, '[data-vd-step=tap]'));
@@ -250,14 +276,35 @@ await sleep(100);
 r.customSays = await inPage(editor, 'settings', "document.querySelector('[data-vd-step=size]').textContent");
 await inPage(editor, 'settings', clickIn('[data-vd-step=size] [data-vd-size=medium] input'));
 await sleep(100);
+// Its folder not writable by now: said on this step, and the touchscreen's access kept for a second Add.
+const ranBeforeAdd = (await pkexecRuns()).length;
+await fs.chmod(configDir, 0o555);
 await inPage(editor, 'settings', clickIn('[data-vd=finish-add]'));
+await until(() => exists(editor, '[data-vd-step=size] [data-vd-error]'), 2500);
+r.addUnsaveable = [await inPage(editor, 'settings', "document.querySelector('[data-vd-step=size] [data-vd-error]')?.textContent ?? null"), (await pkexecRuns()).length - ranBeforeAdd, (await panelAcl()) !== ''];
+await fs.chmod(configDir, 0o755);
+if (await exists(editor, '[data-vd=finish-add]')) await inPage(editor, 'settings', clickIn('[data-vd=finish-add]'));
 r.written = await until(async () => (await onDisk()).decks?.[KEY]?.virtual !== undefined);
+if (!r.written && (await exists(editor, 'dialog'))) {
+  // Its access gone, so tapped for again, and the run goes on.
+  await inPage(editor, 'settings', clickIn('[data-vd=cancel-size]'));
+  await until(async () => !(await exists(editor, 'dialog')));
+  await inPage(editor, 'settings', clickIn('[data-vd=add]'));
+  await goOn('DP-4');
+  await until(() => exists(editor, '[data-vd-step=tap]'));
+  await tapOn('DP-4', `${sysfs.dev}/event15`);
+  await until(() => exists(editor, '[data-vd-step=size]'));
+  await inPage(editor, 'settings', clickIn('[data-vd=finish-add]'));
+  await until(async () => (await onDisk()).decks?.[KEY]?.virtual !== undefined);
+}
 r.config = await onDisk();
 r.notice = await inPage(editor, 'settings', "document.querySelector('[data-vd-notice]')?.textContent ?? null");
 r.rulesAfterAdd = await fs.readFile(rules, 'utf8').catch(() => '');
 r.accessAfterAdd = await panelAcl();
 r.mappedAtAdd = await until(async () => (await dconfDb())[MAPPING] === "['GRA', 'HD Display', '0x00000001']");
 r.mappingAfterAdd = (await dconfDb())[MAPPING];
+const { MAP_PATH } = await import(pathToFileURL(path.join(repoRoot, 'dist/services/gnome-touch-map.js')).href);
+r.mappedOf = JSON.parse(await fs.readFile(MAP_PATH, 'utf8').catch(() => '{}')).touchscreens?.['222a:0001']?.tapped;
 
 // A PROFILE MADE AFTER THE DECK (found on both machines, 2026-10-17: the deck
 // got no panel there, "0 keys", and Settings could not size it). The call the
@@ -300,8 +347,18 @@ socketClient.close();
 
 // REMOVE.
 await until(() => exists(editor, `[data-vd-deck="${KEY}"] [data-vd=remove]`));
-await inPage(editor, 'settings', clickIn(`[data-vd-deck="${KEY}"] [data-vd=remove]`));
-await inPage(editor, 'settings', clickIn('[data-vd=confirm-remove]'));
+const removeSays = async () => {
+  await inPage(editor, 'settings', clickIn(`[data-vd-deck="${KEY}"] [data-vd=remove]`));
+  await inPage(editor, 'settings', clickIn('[data-vd=confirm-remove]'));
+};
+const runsBefore = (await pkexecRuns()).length;
+await fs.chmod(configDir, 0o555);
+await removeSays();
+await until(async () => /saved/.test((await inPage(editor, 'settings', "document.querySelector('[data-vd-notice]')?.textContent ?? ''")) ?? ''), 2500);
+r.removeUnsaveable = [await inPage(editor, 'settings', "document.querySelector('[data-vd-notice]')?.textContent ?? null"), (await pkexecRuns()).length - runsBefore, await exists(editor, `[data-vd-deck="${KEY}"]`)];
+await fs.chmod(configDir, 0o755);
+// Gone already only if it was removed when it was to be refused.
+if (await exists(editor, `[data-vd-deck="${KEY}"]`)) await removeSays();
 r.removed = await until(async () => (await onDisk()).decks?.[KEY]?.virtual === undefined);
 r.afterRemove = await onDisk();
 r.removeRun = (await pkexecRuns()).at(-1);
@@ -313,7 +370,23 @@ r.rowGone = await until(async () => !(await exists(editor, `[data-vd-deck="${KEY
 
 // ADD AGAIN: its layout was kept, so no size is asked, and it says so.
 await inPage(editor, 'settings', clickIn('[data-vd=add]'));
-const startsAgain = (await frames()).filter((f) => f.type === 'start').length;
+let startsAgain = (await frames()).filter((f) => f.type === 'start').length;
+// First with its folder not writable by the time the password is given: said, with no size asked, and tapped for again.
+await fs.writeFile(closes, '');
+await goOn('DP-4');
+await until(async () => (await frames()).filter((f) => f.type === 'start').length > startsAgain);
+await fs.rm(closes);
+await tapOn('DP-4', `${sysfs.dev}/event15`);
+await until(async () => (await bannerText()) !== '', 5000);
+r.readdRefused = [await bannerText(), await exists(editor, '[data-vd-step=size]'), await until(async () => (await panelAcl()) === '', 3000)];
+await fs.chmod(configDir, 0o755);
+if (!(await exists(editor, '[data-vd-step=where]'))) {
+  // On its size all the same: closed and opened again, so that the run goes on.
+  await inPage(editor, 'settings', "(document.querySelector('[data-vd=cancel-size]')?.click(), true)");
+  await until(async () => !(await exists(editor, 'dialog')));
+  await inPage(editor, 'settings', clickIn('[data-vd=add]'));
+}
+startsAgain = (await frames()).filter((f) => f.type === 'start').length;
 await goOn('DP-4');
 await until(async () => (await frames()).filter((f) => f.type === 'start').length > startsAgain);
 await tapOn('DP-4', `${sysfs.dev}/event15`);
@@ -335,6 +408,13 @@ check('the password refused: said, and nothing shown on the screen or paired', (
   assert.equal(r.refused, true);
   assert.equal(r.refusedNoPanel, true);
 });
+check('nothing can be saved: Add says why before the password and the tap, and Remove before it takes the access away', () => {
+  const why = `Nothing can be saved yet: the folder config.json is in, ${configDir}, cannot be written to. Change its permissions first.`;
+  assert.deepEqual([r.unsaveable, r.removeUnsaveable], [[why, 0, 0], [why, 0, true]]);
+  assert.deepEqual(r.addUnsaveable, [why, 0, true], 'and Add, once it is tapped, keeping the access for a second Add');
+  assert.deepEqual(r.readdRefused, [why, false, true], 'and of one set up before, which has no size to go back to, giving it back');
+});
+check('…and a cancel while that is looked at is a cancel: no password asked for', () => assert.ok(r.cancelledEarly.includes('cancelled, asked 0'), r.cancelledEarly.join('; ')));
 check('during the tap the touchscreens are readable; a cancel drops it and writes no rule', () => {
   assert.match(r.accessDuringTap, /^user:\d+:r/);
   assert.equal(r.accessAfterCancel, true);
@@ -563,16 +643,17 @@ await clickEditor('.add-menu-wrap .tab-menu-item');
 await until(() => inEditorExists('.add-page input'));
 r.xlPicker = await inEditorExists('[data-add-page=virtual], .add-page [data-vd-size]');
 
-// A REMOVE THAT NEVER REACHES config.json (Codex, PR #27): its folder read-only, so the save fails.
+// A REMOVE THAT NEVER REACHES config.json (Codex, PR #27): its folder read-only by the time the password is given, so the save fails.
 // GNOME's mapping changes only once the edit is on disk, so it stays as the pairing wrote it.
 r.mappedBeforeUnsaved = await until(async () => (await dconfDb())[MAPPING] === "['GRA', 'HD Display', '0x00000001']");
-await fs.chmod(configDir, 0o555);
+await fs.writeFile(closes, '');
 try {
   r.settingsThere = await until(() => exists(editor, `[data-vd-deck="${KEY}"] [data-vd=remove]`), 5000);
   if (r.settingsThere) {
     await inPage(editor, 'settings', clickIn(`[data-vd-deck="${KEY}"] [data-vd=remove]`));
     await inPage(editor, 'settings', clickIn('[data-vd=confirm-remove]'));
     await sleep(2500);
+    r.unsavedSays = await inPage(editor, 'settings', "document.querySelector('[data-vd-notice]')?.textContent ?? null");
   }
   r.unsavedOnDisk = (await onDisk()).decks?.[KEY]?.virtual !== undefined;
   r.mappingAfterUnsaved = (await dconfDb())[MAPPING];
@@ -615,10 +696,12 @@ check('…the new page is selected, drawn at its own grid in the editor, and sho
 });
 check('on GNOME, Add writes the touchscreen\'s mapping: mutter\'s own strings for the screen tapped', () => {
   assert.ok(r.mappedAtAdd, `the mapping after Add: ${r.mappingAfterAdd}`);
+  assert.deepEqual(r.mappedOf, { [KEY]: ILITEK.path }, 'which touchscreen it was said of');
 });
 check('a Remove whose save fails leaves the mapping as the pairing wrote it', () => {
   assert.ok(r.mappedBeforeUnsaved && r.settingsThere, `mapped ${r.mappedBeforeUnsaved}, Settings there ${r.settingsThere}`);
   assert.equal(r.unsavedOnDisk, true, 'the removal reached config.json after all');
+  assert.equal(r.unsavedSays, `Not saved yet: the folder config.json is in, ${configDir}, cannot be written to. Change its permissions first.`, 'and Settings says so');
   assert.equal(r.mappingAfterUnsaved, "['GRA', 'HD Display', '0x00000001']");
 });
 check('…and Remove puts back the mapping that was there before the pairing', () => {

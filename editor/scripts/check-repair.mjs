@@ -21,6 +21,8 @@
 // - Tap again pairs on the screen the deck is on now, and repairs the deck in
 //   place: the connector and the touchscreen stored afresh, the layouts and
 //   everything else untouched; touch works, with no Remove and Add.
+// - Not savable by the time it is tapped (its folder not writable): said, the
+//   deck as it was, and the touchscreens' access given back at once.
 // - A restore on the same computer, its pairing fitting: touch works as
 //   before, with nothing asked — no password, no pairing.
 // - The touchscreen unplugged: "its touchscreen is not connected", as before.
@@ -226,6 +228,21 @@ await until(async () => /needs pairing/.test((await rowDetail()) ?? ''), 3000);
 r.elsewhereRow = await rowDetail();
 r.elsewhereButton = await tapAgainButton();
 
+// TAP AGAIN, and its folder not writable by the time the screen is tapped.
+const panelAcl = () => fs.readFile(path.join(ht, 'acl/event15'), 'utf8').catch(() => '');
+const unsavedFrom = (await frames()).filter((f) => f.type === 'start').length;
+await inPage(editor, 'settings', clickIn(`[data-vd-deck="${KEY}"] [data-vd=tap-again]`));
+await until(async () => (await frames()).filter((f) => f.type === 'start').length > unsavedFrom, 10_000);
+await sleep(300);
+r.accessForTap = (await panelAcl()) !== '';
+const unsavedBefore = await fs.readFile(configFile, 'utf8');
+await fs.chmod(configDir, 0o555);
+await tapOn(HERE, `${sysfs.dev}/event15`);
+await until(async () => (await noticeText()) !== null, 8000);
+r.unsavedTap = [await noticeText(), (await fs.readFile(configFile, 'utf8')) === unsavedBefore, await until(async () => (await panelAcl()) === '', 3000)];
+await fs.chmod(configDir, 0o755);
+await sleep(300);
+
 // TAP AGAIN.
 const layoutsBefore = (await onDisk()).profiles;
 const startsBefore = (await frames()).filter((f) => f.type === 'start').length;
@@ -285,6 +302,10 @@ check('…touch says it needs pairing on this computer, never not connected or b
 check('…Settings says it needs pairing on this computer, and offers Tap again', () => {
   assert.equal(r.elsewhereRow, `Touchscreen · needs pairing with its touchscreen on this computer: Tap again`);
   assert.deepEqual(r.elsewhereButton, { disabled: false });
+});
+check('Tap again with its folder not writable by the time of the tap: said, nothing changed, and the access given back', () => {
+  assert.equal(r.accessForTap, true);
+  assert.deepEqual(r.unsavedTap, [`Nothing can be saved yet: the folder config.json is in, ${configDir}, cannot be written to. Change its permissions first.`, true, true]);
 });
 check('Tap again pairs on the screen the deck is on now, after the password', () => {
   assert.equal(r.tapNoticeEarly, null, `a notice instead: ${r.tapNoticeEarly}`);

@@ -1098,9 +1098,9 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
     const SHOT = path.join(TMP, 'shot.ppm');
     const PID = path.join(TMP, 'helper.pid');
     const SAID = path.join(TMP, 'said.log');
-    /** What a helper by itself says first; one that dies without a word, or says none, is not waited for. */
-    const firstWord = (proc) => Promise.race([
-      new Promise((resolve) => proc.stdout.once('data', (chunk) => resolve(chunk.toString()))),
+    /** What a helper by itself says first, or first of a kind; one that dies without a word, or says none, is not waited for. */
+    const firstWord = (proc, kind = '') => Promise.race([
+      new Promise((resolve) => proc.stdout.on('data', (chunk) => chunk.toString().split('\n').forEach((line) => line !== '' && line.includes(kind) && resolve(line)))),
       new Promise((resolve) => proc.once('exit', (code, signal) => setTimeout(() => resolve(`it ended, ${signal ?? code}, saying nothing`), 200))),
       sleep(8000).then(() => 'nothing said'),
     ]);
@@ -1112,9 +1112,9 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
       const display = 90 + (process.pid % 100);
       const server = spawn('Xwayland', [`:${display}`, '-rootless', '-noreset', '-ac'], { env: desk, stdio: 'ignore' });
       check('an X server on it', await until(() => existsSync(`/tmp/.X11-unix/X${display}`)));
-      for (const [what, args] of [['placed', ['--place', 'top-left,3,0,333,98,0,0,0,0,0,1']], ['over its whole screen', []]]) {
+      for (const [what, args] of [['placed', ['--place', 'top-left,3,0,333,98,0,0,0,0,0,1']], ['over its whole screen', []], ['decks are placed on', ['--overlay', '--keyboard']]]) {
         const alone = spawn(HELPER, ['--output', 'Virtual-0', ...args], { env: { ...desk, DISPLAY: `:${display}` }, stdio: ['pipe', 'pipe', 'inherit'] });
-        const line = await firstWord(alone);
+        const line = await firstWord(alone, '"ready"');
         const loaded = alone.exitCode === null && alone.signalCode === null ? readFileSync(`/proc/${alone.pid}/maps`, 'utf8') : '';
         check(`with X11 there, one ${what} is a layer surface all the same, and no X11 library is loaded`, /"surface":"layer-shell"/.test(line) && !/"pixels"/.test(line) && !/libX|libxcb/.test(loaded), line);
         alone.stdin.on('error', () => undefined);
@@ -1137,6 +1137,26 @@ if (!which('kwin_wayland') || !which('kscreen-doctor') || !existsSync(HELPER)) {
       check('every size of deck is shown on a surface of whole pixels', sizes.flat().every((n) => n % 5 === 0) && sizes[1][0] >= 333 * 1.25, sizes);
       const bad = spawnSync(HELPER, ['--output', 'Virtual-0', '--place', 'bottom-right,24,24,505'], { env: desk });
       check('a place that is not one is refused', bad.status === 2 && /bad place/.test(bad.stderr.toString()), bad.status);
+    }
+    {
+      // What decks are placed on (src/drivers/placing.ts), by itself: it has the keyboard while it is up, and its pictures are where they are put, at the screen's own pixels.
+      const { arrangeFrame, dimFrame, quitFrame, spriteFrameParts } = await load('drivers/panel-frames.js');
+      const over = spawn(HELPER, ['--output', 'Virtual-0', '--overlay', '--keyboard', '--dump', SHOT], { env: desk, stdio: ['pipe', 'pipe', 'inherit'] });
+      const words = [];
+      over.stdout.on('data', (chunk) => words.push(...chunk.toString().split('\n').filter(Boolean)));
+      await until(() => words.some((w) => w.includes('"ready"')));
+      over.stdin.write(dimFrame([6, 8, 18], 140));
+      for (const part of spriteFrameParts(1, 40, 30, Buffer.alloc(40 * 30 * 4, Buffer.from([255, 0, 0, 255])))) over.stdin.write(part);
+      over.stdin.write(arrangeFrame([{ id: 1, x: 101, y: 53, w: 40, h: 30 }]));
+      await sleep(400);
+      for (const pressed of [true, false]) await pointer.key(1, pressed);
+      check('the overlay decks are placed on hears Esc', await until(() => words.some((w) => w.includes('"esc"')), 3000), words);
+      over.stdin.write(quitFrame());
+      await new Promise((resolve) => (over.exitCode !== null ? resolve() : over.once('exit', resolve)));
+      const ppm = await fs.readFile(SHOT);
+      const [head, width] = ppm.subarray(0, 40).toString('latin1').match(/^P6\n(\d+) \d+\n\d+\n/);
+      const red = (x, y) => ppm.subarray(head.length + (y * width + x) * 3).subarray(0, 3).equals(Buffer.from([255, 0, 0]));
+      check('…with a picture just where it is put', red(101, 53) && red(140, 82) && !red(100, 53) && !red(101, 52) && !red(141, 82) && !red(140, 83), [red(101, 53), red(140, 82), red(100, 53), red(101, 52), red(141, 82), red(140, 83)]);
     }
     config = validateConfig(configOf({}, {}));
     const red = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`k${i + 1}`, { background: '#ff0000' }]));

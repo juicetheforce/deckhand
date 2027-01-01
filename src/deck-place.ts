@@ -98,6 +98,8 @@ export interface Picture {
   /** The screen's own scaling, where that is another (GNOME at 133%, which makes the picture smaller itself). */
   screenScale?: number;
 }
+/** What a picture is drawn for. */
+export type Scaling = Pick<Picture, 'scale' | 'screenScale'>;
 
 /** A length in the screen's own units as its pixels, rounded exactly as the display helper rounds it (panel/wayland.c pixels(), panel/x11.c to_pixels()). */
 export function pixels(units: number, scale: number): number {

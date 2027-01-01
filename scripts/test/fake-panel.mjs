@@ -37,12 +37,16 @@
  *                        turned off in the desktop's settings;
  *                        `before` said ahead of "ready", `dimmed` as soon as
  *                        it is dimmed; it listens on
- *                        <dir>/overlay-<output>.sock
+ *                        <dir>/overlay-<output>.sock. With surface:
+ *                        "x11-window", as on GNOME: `after`, { ms, events },
+ *                        is said that long after "ready", which is when the
+ *                        pointer's place is known there
  *
  * SIGUSR1: report a resize (ready again). SIGUSR2: the output goes away
  * ("output-lost"), as KWin does when a screen wakes; SIGHUP: it is back
  * (ready again). The real helper waits for its output rather than exiting.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -97,11 +101,24 @@ const sizeIn = (file) => {
 };
 const size = () => sizeIn(process.env.FAKE_PANEL_SIZE_FILE) ?? [width, height];
 /** The placing overlay's screen: FAKE_PANEL_DESKS, as JSON, gives each output's { screen, room, scale }. */
+const desk = () => JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output] ?? { screen: [0, 0, 1920, 1080], room: [1920, 1080], scale: 1 };
+/** What an overlay is made to say. Through X11 none hears Esc, says a place in the room for the pointer, or says anything of it before it is ready: a test that has it do so tests nothing. */
+const saying = (event, early = false) => {
+  const never = overlay && desk().surface === 'x11-window' && (early || event.ev === 'esc' || (event.ev === 'enter' && !event.dimmed));
+  if (never) record({ type: 'never', said: event });
+  else say(event);
+};
 const ready = () => {
   if (overlay) {
-    const desk = JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output] ?? { screen: [0, 0, 1920, 1080], room: [1920, 1080], scale: 1 };
-    for (const event of desk.before ?? []) say(event);
-    say({ ev: 'ready', output, width: Math.round(desk.room[0] * desk.scale), height: Math.round(desk.room[1] * desk.scale), scale: desk.scale, transform: 0, surface: 'layer-shell', screen: desk.screen, room: desk.room, start: desk.start ?? [0, 0] });
+    const d = desk();
+    // Through X11 its picture is the whole screen's.
+    const [w, h] = d.surface === 'x11-window' ? d.screen.slice(2) : d.room;
+    for (const event of d.before ?? []) saying(event, true);
+    say({ ev: 'ready', output, width: Math.round(w * d.scale), height: Math.round(h * d.scale), scale: d.scale, transform: 0, surface: d.surface ?? 'layer-shell', screen: d.screen, room: d.room, start: d.start ?? [0, 0] });
+    if (d.after) setTimeout(() => {
+      record({ type: 'after', ms: Date.now() });
+      d.after.events.forEach((event) => saying(event));
+    }, d.after.ms);
     return;
   }
   const [w, h] = place ? pictureOf(place) : size();
@@ -123,7 +140,7 @@ if (process.env.FAKE_PANEL_INPUT_DIR) {
       text += chunk;
       let nl;
       while ((nl = text.indexOf('\n')) >= 0) {
-        process.stdout.write(text.slice(0, nl + 1));
+        saying(JSON.parse(text.slice(0, nl)));
         text = text.slice(nl + 1);
       }
     });
@@ -162,8 +179,8 @@ process.stdin.on('data', (chunk) => {
       const h = body.readUInt32LE(12);
       const px = body.subarray(16);
       // The first pixel, for checking what was drawn without logging megabytes.
-      // A small image whole (base64), so a test can read any of its pixels.
-      record({ type, x: body.readInt32LE(0), y: body.readInt32LE(4), w, h, bytes: px.length, first: [...px.subarray(0, 4)], ...(px.length <= Number(process.env.FAKE_PANEL_RGBA_MAX ?? 64 * 64 * 4) ? { rgba: px.toString('base64') } : {}) });
+      // A small image whole (base64), so a test can read any of its pixels; `sum` tells any two apart.
+      record({ type, sum: createHash('sha1').update(px).digest('hex'), x: body.readInt32LE(0), y: body.readInt32LE(4), w, h, bytes: px.length, first: [...px.subarray(0, 4)], ...(px.length <= Number(process.env.FAKE_PANEL_RGBA_MAX ?? 64 * 64 * 4) ? { rgba: px.toString('base64') } : {}) });
       acks = acks.then(() => new Promise((resolve) => setTimeout(resolve, ackMs))).then(() => say({ ev: 'drawn' }));
     } else if (type === 'B') {
       record({ type, percent: body[0] });
@@ -186,7 +203,7 @@ process.stdin.on('data', (chunk) => {
       // Follow a contact: the real helper reports its moves from then on; a test says them itself.
       record({ type, contact: body.readUInt32LE(0) });
     } else if (type === 'H') {
-      record({ type, on: body[0] === 1, by: process.pid });
+      record({ type, on: body[0] === 1, by: process.pid, ms: Date.now() });
     } else if (type === 'L') {
       record({ type, on: body[0] === 1 });
     } else if (type === 'W') {
@@ -198,8 +215,8 @@ process.stdin.on('data', (chunk) => {
         ready();
       }
     } else if (type === 'D') {
-      record({ type, color: [body[0], body[1], body[2]], alpha: body[3] });
-      if (body[3] > 0) for (const event of JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output]?.dimmed ?? []) say(event);
+      record({ type, color: [body[0], body[1], body[2]], alpha: body[3], ms: Date.now() });
+      if (body[3] > 0) for (const event of JSON.parse(process.env.FAKE_PANEL_DESKS ?? '{}')[output]?.dimmed ?? []) saying(event);
     } else if (type === 'S') {
       record({ type, id: body[0], w: body.readUInt32LE(1), h: body.readUInt32LE(5), bytes: body.length - 9, middle: [...body.subarray(9 + (Math.floor(body.readUInt32LE(5) / 2) * body.readUInt32LE(1) + Math.floor(body.readUInt32LE(1) / 2)) * 4).subarray(0, 4)] });
       say({ ev: 'drawn' });
@@ -216,7 +233,7 @@ process.stdin.on('data', (chunk) => {
     } else if (type === 'C') {
       record({ type });
     } else if (type === 'Q') {
-      record({ type });
+      record({ type, ms: Date.now() });
       acks.then(() => process.exit(0));
     }
   }

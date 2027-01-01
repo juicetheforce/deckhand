@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { TouchState } from '../../../src/control/protocol.js';
 import type { VirtualDeckRow, VirtualDecksView } from '../shared/bridge.js';
-import { AddVirtualDeck, pairingError, RemoveDeck } from './AddVirtualDeck.js';
+import { AddVirtualDeck, pairingError, RemoveDeck, touchError } from './AddVirtualDeck.js';
 import { Banner, Divider, Group, Row, StatusDot } from './settings-ui.js';
 
 /**
@@ -12,6 +12,9 @@ import { Banner, Divider, Group, Row, StatusDot } from './settings-ui.js';
  * a deck has Tap again, after its USB cable moves, and its Remove… takes the
  * pairing only: its layouts stay, for the same screen set up again. A placed
  * deck's Remove… takes its pages too, once a copy of the configuration is kept.
+ * On GNOME one on a screen touches may miss has Set up touch, the tap that says
+ * which touchscreen it is; and once that is known, one on any other screen, where a
+ * tap made for the wrong one is put right.
  * Sizes are not listed here: every page has its own layout, changed on the page
  * with Change layout… (2026-11-17).
  */
@@ -28,6 +31,11 @@ const TOUCH_WORDS: Record<TouchState, string> = {
   unknown: 'touch is off: the lock state cannot be read',
 };
 
+type Notice = { kind: 'ok' | 'error'; text: string };
+/** What to say of an edit: that it is done, why it was refused, or why it is not in config.json yet. */
+const came = (result: { ok: true; notSaved?: string } | { ok: false; error: string }, done: string): Notice =>
+  !result.ok ? { kind: 'error', text: result.error } : result.notSaved ? { kind: 'error', text: result.notSaved } : { kind: 'ok', text: done };
+
 /** A deck's second line: what it is on and how large, or what keeps it from being there or being touched. */
 function whereIs(deck: VirtualDeckRow): string {
   const size = deck.size ? `${deck.size.width} × ${deck.size.height}` : null;
@@ -39,16 +47,26 @@ function whereIs(deck: VirtualDeckRow): string {
 }
 
 export function VirtualDecks() {
-  const [view, setView] = useState<VirtualDecksView>({ decks: [], textures: [], templates: [], keptLayouts: [], activeProfile: null });
+  const [view, setView] = useState<VirtualDecksView>({ decks: [], textures: [], templates: [], keptLayouts: [], activeProfile: null, touchVersion: 0 });
   const [adding, setAdding] = useState(false);
-  const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [tapping, setTapping] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
+  /** The screens Set up touch is offered for (GNOME). */
+  const [toTap, setToTap] = useState<string[]>([]);
   useEffect(() => {
     void window.deckhand.virtualDecks().then(setView);
     return window.deckhand.onVirtualDecks(setView);
   }, []);
+  // Asked as the page opens and as what it hangs on may have changed: the decks' screens, one added, a tap, a screen or a touchscreen that comes or goes, or is a deck's no more.
+  const placedOn = view.decks.flatMap((d) => (d.placed && d.connected ? [d.output] : [])).sort().join(' ');
+  useEffect(() => {
+    let current = true;
+    if (placedOn === '') setToTap([]);
+    else if (!adding && tapping === null) void window.deckhand.touchAstray().then(({ screens, again }) => current && setToTap([...screens, ...again]));
+    return () => void (current = false);
+  }, [placedOn, adding, tapping, view.touchVersion]);
 
   const tapAgain = async (deck: VirtualDeckRow) => {
     setNotice(null);
@@ -65,7 +83,17 @@ export function VirtualDecks() {
       return;
     }
     const result = await window.deckhand.virtualDeckEdit({ kind: 'repairVirtualDeck', key: deck.key, output: reply.result.connector, touch: reply.result.touch });
-    setNotice(result.ok ? { kind: 'ok', text: `${deck.label} is paired with ${reply.result.touchName}.` } : { kind: 'error', text: result.error });
+    // Refused before it used the touchscreens' access, which nothing else here gives back.
+    if (!result.ok) void window.deckhand.cancelPairing();
+    setNotice(came(result, `${deck.label} is paired with ${reply.result.touchName}.`));
+  };
+
+  const setUpTouch = async (deck: VirtualDeckRow) => {
+    setNotice(null);
+    setTapping(deck.key);
+    const reply = await window.deckhand.setUpTouch(deck.key);
+    setTapping(null);
+    if (!reply.ok && reply.code !== 'cancelled') setNotice({ kind: 'error', text: touchError(reply.error, deck.screen ?? deck.output) });
   };
 
   const remove = async (deck: VirtualDeckRow) => {
@@ -73,11 +101,18 @@ export function VirtualDecks() {
     setNotice(null);
     if (deck.placed) {
       const result = await window.deckhand.removePlacedDeck(deck.key);
-      if (!result.ok) setNotice({ kind: 'error', text: result.error });
+      if (!result.ok || result.notSaved) setNotice(came(result, ''));
       return;
     }
     const result = await window.deckhand.virtualDeckEdit({ kind: 'removeVirtualDeck', key: deck.key });
-    setNotice(result.ok ? { kind: 'ok', text: `${deck.label} is no longer a virtual deck. Its layouts are kept: set the same screen up again and they are used.` } : { kind: 'error', text: result.error });
+    setNotice(came(result, `${deck.label} is no longer a virtual deck. Its layouts are kept: set the same screen up again and they are used.`));
+  };
+
+  const add = async () => {
+    setNotice(null);
+    const why = await window.deckhand.whyNotSaved();
+    if (why === null) setAdding(true);
+    else setNotice({ kind: 'error', text: why });
   };
 
   const reposition = async () => {
@@ -108,10 +143,7 @@ export function VirtualDecks() {
           <button
             className="sp-button"
             disabled={placing || tapping !== null}
-            onClick={() => {
-              setNotice(null);
-              setAdding(true);
-            }}
+            onClick={() => void add()}
             data-vd="add"
           >
             Add a virtual deck…
@@ -157,6 +189,11 @@ export function VirtualDecks() {
                 {!deck.placed && <button className="sp-button" disabled={!deck.connected || tapping !== null || placing} title={deck.connected ? 'Pair it with its touchscreen again: after its USB cable moves to another port, say' : 'Its screen is not connected'} onClick={() => void tapAgain(deck)} data-vd="tap-again">
                   Tap again
                 </button>}
+                {deck.placed && deck.connected && toTap.includes(deck.output) && (
+                  <button className="sp-button" disabled={tapping !== null || placing} onClick={() => void setUpTouch(deck)} data-vd="set-up-touch">
+                    Set up touch
+                  </button>
+                )}
                 {(deck.connected || deck.off || !deck.placed) && (
                   <button
                     className="sp-button"
@@ -179,9 +216,10 @@ export function VirtualDecks() {
       {adding && (
         <AddVirtualDeck
           view={view}
-          onClose={(added) => {
+          onClose={(added, notSaved) => {
             setAdding(false);
-            if (added) setNotice({ kind: 'ok', text: added });
+            if (notSaved) setNotice({ kind: 'error', text: notSaved });
+            else if (added) setNotice({ kind: 'ok', text: added });
           }}
         />
       )}

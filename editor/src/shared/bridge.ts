@@ -13,7 +13,7 @@ import type { SleepSettingsPatch } from './edits.js';
 import type { Defaults } from '../../../src/types.js';
 import type { ImageRefusal } from '../../../src/image-limits.js';
 import type { InstalledOver, UpdateState } from './updates.js';
-import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, PlaceNewReply, ScreensReply, StatusResult, TouchState, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
+import type { AppListing, AudioList, DecksResult, DiscordList, DiscordStatus, ObsAttempt, ObsList, ObsStatus, PairReply, PlaceNewReply, ScreensReply, StatusResult, TouchAstrayReply, TouchState, TwitchList, TwitchStatus, VtsList, VtsStatus } from '../../../src/control/protocol.js';
 import type { ActionDef, ButtonDef, Config, PanelDef, TemplateDef } from '../../../src/types.js';
 import type { ScreenSize } from '../../../src/panel-presets.js';
 import type { ApplyResult, ButtonLocation, Edit, IconChoice } from './edits.js';
@@ -391,6 +391,16 @@ export interface DeckhandBridge {
   /** "Tap this screen" on a connector, waiting for the tap (`virtual.pair`); cancelPairing ends it. One at a time. */
   pairScreen(output: string): Promise<{ ok: true; result: PairReply } | { ok: false; code: string; error: string }>;
   cancelPairing(): Promise<void>;
+  /**
+   * On GNOME, the screens the tap is offered for, by connector. `screens`: one of them may be a touchscreen that GNOME cannot tell which
+   * screen it is, so that a deck placed there is not touched. `again`: another screen was tapped for, and it may have been
+   * meant for one of these. Both empty anywhere else.
+   */
+  touchAstray(): Promise<TouchAstrayReply>;
+  /** The tap for a placed deck's screen, which then gets that touchscreen's touches; cancelPairing ends it. Nothing is paired. */
+  setUpTouch(key: string): Promise<{ ok: true } | { ok: false; code: string; error: string }>;
+  /** Why nothing done now could be saved, as a sentence to show; null if it could (settings window only). What adds, places or removes a virtual deck asks it itself, too. */
+  whyNotSaved(): Promise<string | null>;
   /** Reposition…: every placed deck that is on can be put somewhere by hand, on the screens themselves, and is saved there. Answers when that is over; code `cancelled` on Esc. */
   placeDecks(): Promise<{ ok: true } | { ok: false; code: string; error: string }>;
   /**
@@ -400,16 +410,19 @@ export interface DeckhandBridge {
    */
   placeNewDeck(ask: { output: string; name: string; grid?: { columns: number; rows: number; key: number }; texture?: string; showName?: boolean }): Promise<{ ok: true; result: PlaceNewReply } | { ok: false; code: string; error: string }>;
   cancelPlacing(): Promise<void>;
-  /** Make the deck placed, and show it in the editor: in Edit layout, empty, with `blank`, and Settings closes. */
-  addPlacedDeck(edit: Extract<Edit, { kind: 'addPlacedDeck' }>, blank: boolean): Promise<{ ok: true } | { ok: false; error: string }>;
-  /** Remove… on a deck placed on a screen: it and its pages go, once a copy of the configuration is kept. */
-  removePlacedDeck(key: string): Promise<{ ok: true } | { ok: false; error: string }>;
+  /**
+   * Make the deck placed, and show it in the editor: in Edit layout, empty, with `blank`, and Settings closes, unless the
+   * dialog has `more` to ask first. Answers with its key, and with what to say if it is made but not in config.json yet.
+   */
+  addPlacedDeck(edit: Extract<Edit, { kind: 'addPlacedDeck' }>, blank: boolean, more: boolean): Promise<{ ok: true; deck: string | null; notSaved?: string } | { ok: false; error: string }>;
+  /** Remove… on a deck placed on a screen: it and its pages go, once a copy of the configuration is kept. `notSaved`: as addPlacedDeck's. */
+  removePlacedDeck(key: string): Promise<{ ok: true; notSaved?: string } | { ok: false; error: string }>;
   /** A deck just added from Settings, to be shown in the editor (main window only). */
   onShowDeck(callback: (at: NewDeckAt) => void): () => void;
   /** Turn a virtual deck on or off, as a Virtual deck on/off key does (settings window only). */
   virtualPower(key: string, on: boolean): Promise<{ ok: true; on: boolean } | { ok: false; error: string }>;
-  /** One of the virtual-deck edits (add, tap again, remove, a new size), from Settings › Decks. Any other edit is refused. */
-  virtualDeckEdit(edit: Edit): Promise<{ ok: true } | { ok: false; error: string }>;
+  /** One of the virtual-deck edits (add, tap again, remove, a new size), from Settings › Decks. Any other edit is refused. `notSaved`: as addPlacedDeck's. */
+  virtualDeckEdit(edit: Edit): Promise<{ ok: true; notSaved?: string } | { ok: false; error: string }>;
   /** A virtual deck's screen, to size a panel for it; null when it has no panel yet. Both windows. */
   virtualScreenSize(key: string): Promise<ScreenSize | null>;
   /**
@@ -564,6 +577,8 @@ export interface VirtualDecksView {
   keptLayouts: string[];
   /** Where a new virtual deck gets its layout: the profile the decks show now. */
   activeProfile: { id: string; name: string } | null;
+  /** The daemon's: another number, and touchAstray is asked again. */
+  touchVersion: number;
 }
 
 /** Settings › General › Appearance as saved in config.json: each the stored value, or null for the default. */

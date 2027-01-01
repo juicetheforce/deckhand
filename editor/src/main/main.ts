@@ -10,7 +10,7 @@ import { BACKUP_DIR, STATE_DIR } from '../../../src/backups.js';
 import { CONFIG_PATH, DEFAULTS, expandPath, loadConfig } from '../../../src/config.js';
 import { socketPath } from '../../../src/control/server.js';
 import { parseCombo } from '../../../src/keymap.js';
-import type { DiscordList, ObsList, TwitchList, VtsList } from '../../../src/control/protocol.js';
+import type { DiscordList, ObsList, PairReply, TwitchList, VtsList } from '../../../src/control/protocol.js';
 import type { ActionDef, ButtonDef } from '../../../src/types.js';
 import type { Appearance, DaemonResult, DeleteProfileResult, EditorSnapshot, IconFolderResult, IconSearchResult, ObsForm, ObsSaveResult, SleepSettings, SettingsSection, StoreView, WindowState } from '../shared/bridge.js';
 import { MAX_SHOWN_DECKS, type NewDeckAt, type VirtualDeckRow, VirtualDecksView } from '../shared/bridge.js';
@@ -26,7 +26,7 @@ import { BUILTIN_FOLDER, BUILTIN_PREFIX, iconUrl, isPairIconField, type PairIcon
 import { LAYERS, type LayerName } from '../../../src/value-controls.js';
 import { cleanSettingsPatch, deckOptions, DEFAULT_SETTINGS, readSettings, type AppSettings, type DeckOption } from '../shared/settings.js';
 import { ConfigStore } from './config-store.js';
-import { DaemonClient, DaemonError, mapTouchscreen, pairScreen, placeDecks, placeNewDeck, turnOffVirtualDecks, unmapTouchscreen, type NewDeckAsk } from './daemon-client.js';
+import { DaemonClient, DaemonError, mapScreenTouch, mapTouchscreen, pairScreen, placeDecks, placeNewDeck, turnOffVirtualDecks, unmapTouchscreen, type NewDeckAsk } from './daemon-client.js';
 import type { ScreenSize } from '../../../src/panel-presets.js';
 import type { Config, DeckDef, LayoutDef } from '../../../src/types.js';
 import { deckBox, frameOf } from '../../../src/deck-place.js';
@@ -291,7 +291,7 @@ function virtualDecksView(): VirtualDecksView {
   // A layout with a panel anywhere — the layout's, before pages had their own, or a page's — for a screen no longer a virtual deck.
   const kept = (layout: LayoutDef) => layout.panel !== undefined || Object.values(layout.pages).some((page) => page.panel !== undefined);
   const keptLayouts = Object.entries(activeLayouts).flatMap(([key, layout]) => (kept(layout) && !config?.decks?.[key]?.virtual ? [key] : []));
-  return { decks, textures: config?.textures ?? [], templates: config?.templates ?? [], keptLayouts, activeProfile: active ? { id: active.id, name: active.name ?? active.id } : null };
+  return { decks, textures: config?.textures ?? [], templates: config?.templates ?? [], keptLayouts, activeProfile: active ? { id: active.id, name: active.name ?? active.id } : null, touchVersion: view.status?.touchVersion ?? 0 };
 }
 
 /** How many pages a deck has, and keys with something on them, in every profile. */
@@ -332,10 +332,10 @@ function followTouchMapping(kind: string, edit: { key?: unknown; output?: unknow
   const path = socketPath();
   if (typeof edit.key !== 'string' || path === null) return;
   const deck = edit.key;
-  const touch = edit.touch as { vendor?: unknown; product?: unknown } | undefined;
+  const touch = edit.touch as Partial<PairReply['touch']> | undefined;
   let work: Promise<unknown> | null = null;
   if ((kind === 'addVirtualDeck' || kind === 'repairVirtualDeck') && typeof edit.output === 'string' && typeof touch?.vendor === 'string' && typeof touch.product === 'string') {
-    work = mapTouchscreen(path, deck, edit.output, { vendor: touch.vendor, product: touch.product }, savedAt);
+    work = mapTouchscreen(path, deck, edit.output, { ...touch, vendor: touch.vendor, product: touch.product }, savedAt);
   } else if (kind === 'removeVirtualDeck') {
     work = unmapTouchscreen(path, deck);
   }
@@ -1042,7 +1042,7 @@ function registerIpc(): void {
   });
   // --- Virtual decks (Settings › Decks) ---
   ipcMain.handle('virtualDecks', (event) => {
-    if (!fromSettingsWindow(event)) return { decks: [], textures: [], templates: [], keptLayouts: [], activeProfile: null };
+    if (!fromSettingsWindow(event)) return { decks: [], textures: [], templates: [], keptLayouts: [], activeProfile: null, touchVersion: 0 };
     const view = virtualDecksView();
     sentVirtual = JSON.stringify(view);
     return view;
@@ -1063,8 +1063,20 @@ function registerIpc(): void {
       return { ok: false, error: (err as Error).message };
     }
   });
-  ipcMain.handle('pairScreen', async (event, output: unknown) => {
-    if (!fromSettingsWindow(event) || typeof output !== 'string' || output === '') return { ok: false, code: 'not_allowed', error: 'not allowed' };
+  /** Before a deck is added, put somewhere, tapped for or taken away: the answer that says why that would not be saved, if it would not. */
+  const unsaveable = async (): Promise<{ ok: false; code: string; error: string } | null> => {
+    const why = await store!.whyNotSaved();
+    return why === null ? null : { ok: false, code: 'not_saved', error: `Nothing can be saved yet: ${why}` };
+  };
+  /** After an edit and its flush: what to say if it is not in config.json all the same. The editor keeps it, and saves it with the next thing it saves. */
+  const unsaved = async (): Promise<string | undefined> => {
+    const why = store!.state().dirty ? await store!.whyNotSaved() : null;
+    return why === null ? undefined : `Not saved yet: ${why}`;
+  };
+  // Asked as Add is clicked: its dialog is gone once the person is in the main window, where some of this is put right.
+  ipcMain.handle('whyNotSaved', async (event) => (fromSettingsWindow(event) && store ? ((await unsaveable())?.error ?? null) : null));
+  /** "Tap this screen" on a connector, and which touchscreen was tapped: with the touchscreens' temporary access held in `access` when it was. */
+  const tapOn = async (output: string, forPlaced: boolean): Promise<{ ok: true; result: PairReply } | { ok: false; code: string; error: string }> => {
     const path = socketPath();
     if (path === null) return { ok: false, code: 'not_connected', error: 'XDG_RUNTIME_DIR is not set, so the daemon cannot be reached.' };
     pairing?.abort();
@@ -1073,6 +1085,10 @@ function registerIpc(): void {
     const mine = new AbortController();
     pairing = mine;
     try {
+      // A pairing is saved once it is tapped for; for a deck that is there already (setUpTouch) nothing is.
+      const refused = forPlaced ? null : await unsaveable();
+      if (refused) return refused;
+      if (mine.signal.aborted) return { ok: false, code: 'cancelled', error: 'cancelled' };
       // The password first: until it is given, no touchscreen can be read.
       const granted = await grantForPairing();
       if (mine.signal.aborted) {
@@ -1080,7 +1096,7 @@ function registerIpc(): void {
         return { ok: false, code: 'cancelled', error: 'cancelled' };
       }
       access = granted;
-      return { ok: true, result: await pairScreen(path, output, mine.signal) };
+      return { ok: true, result: await pairScreen(path, output, mine.signal, forPlaced) };
     } catch (err) {
       access?.cancel();
       access = null;
@@ -1089,8 +1105,46 @@ function registerIpc(): void {
     } finally {
       if (pairing === mine) pairing = null;
     }
+  };
+  ipcMain.handle('pairScreen', async (event, output: unknown) =>
+    fromSettingsWindow(event) && store && typeof output === 'string' && output !== '' ? tapOn(output, false) : { ok: false, code: 'not_allowed', error: 'not allowed' },
+  );
+  // The screens the tap is offered for, on GNOME: asked only while Settings › Decks shows a deck placed on one, or adds one.
+  ipcMain.handle('touchAstray', async (event) => {
+    const none = { screens: [], again: [] };
+    return fromSettingsWindow(event) ? daemon.touchAstray().catch(() => none) : none;
   });
-  /** Something placed by hand, on the screens themselves: one at a time, and given up with Settings. */
+  // The tap for a deck placed on a touchscreen GNOME has no mapping for. No deck reads that touchscreen, so the
+  // access is only for the tap: dropped once it is made, and never a rule.
+  ipcMain.handle('setUpTouch', async (event, key: unknown) => {
+    const path = socketPath();
+    if (!fromSettingsWindow(event) || !store || typeof key !== 'string' || path === null) return { ok: false, code: 'not_allowed', error: 'not allowed' };
+    // Only for a deck config.json has, as a pairing's mapping is (virtualDeckEdit), and as old as the file that has it: one
+    // written since, as the tap is waited for, with none on that screen, wins (services/gnome-touch-map.ts).
+    await store.flush();
+    const { config, dirty, conflict, saveError } = store.state();
+    const virtual = config.decks?.[key]?.virtual;
+    if (!virtual?.place) return { ok: false, code: 'not_allowed', error: 'not allowed' };
+    if (dirty || conflict || saveError) return { ok: false, code: 'not_saved', error: 'Not set up: there are changes that are not saved yet.' };
+    const savedAt = await fs.stat(CONFIG_PATH).then((st) => st.mtimeMs, () => Date.now());
+    const output = daemon.view().status?.decks.find((d) => d.serial === key)?.output ?? virtual.output;
+    const tapped = await tapOn(output, true);
+    access?.cancel();
+    access = null;
+    if (!tapped.ok) return tapped.code === 'not_authorized' ? { ...tapped, error: 'Not set up: it needs your password.' } : tapped;
+    try {
+      const { mapped, says } = await mapScreenTouch(path, virtual.place.screen, output, tapped.result.touch, savedAt);
+      return mapped ? { ok: true } : { ok: false, code: 'not_mapped', error: `Not set up: ${says}.` };
+    } catch (err) {
+      return { ok: false, code: 'internal', error: `Not set up: ${(err as Error).message}` };
+    }
+  });
+  /**
+   * Something placed by hand, on the screens themselves: one at a time, and given up with Settings, or by Esc.
+   * On KDE the screens have the keyboard meanwhile, and hear Esc. On GNOME nothing there can, and Settings, where it
+   * was started, keeps it: so Esc is heard here too, before the page, whatever in it has the focus, and no other key gets
+   * to the page, which is behind the dimming, or waits for what is done on another screen.
+   */
   const byHand = async <T>(event: IpcMainInvokeEvent, run: (path: string, signal: AbortSignal) => Promise<T>): Promise<T | { ok: false; code: string; error: string }> => {
     if (!fromSettingsWindow(event) || !store) return { ok: false, code: 'not_allowed', error: 'not allowed' };
     const path = socketPath();
@@ -1098,18 +1152,32 @@ function registerIpc(): void {
     if (placing) return { ok: false, code: 'busy', error: 'The decks are being placed already.' };
     const mine = new AbortController();
     placing = mine;
+    const settings = event.sender;
+    const giveUp = () => mine.abort();
     // Closing Settings gives it up, as quitting does: the connection closes.
-    event.sender.once('destroyed', () => mine.abort());
+    settings.once('destroyed', giveUp);
+    const onKey = (e: Electron.Event, input: Electron.Input) => {
+      e.preventDefault();
+      if (input.type === 'keyDown' && input.key === 'Escape') giveUp();
+    };
+    settings.on('before-input-event', onKey);
     try {
       return await run(path, mine.signal);
     } catch (err) {
       return { ok: false, code: err instanceof DaemonError ? err.code : 'internal', error: (err as Error).message };
     } finally {
+      if (!settings.isDestroyed()) settings.off('before-input-event', onKey).off('destroyed', giveUp);
       placing = null;
     }
   };
   ipcMain.handle('placeDecks', (event) =>
     byHand(event, async (path, signal) => {
+      const before = daemon.lastReloadAt();
+      const wrote = await store!.flush();
+      const refused = await unsaveable();
+      if (refused) return refused;
+      // The decks come up where the daemon has them: what was saved only now may have moved one.
+      if (wrote && daemon.view().connected) await daemon.waitForReloadAfter(before, 5000);
       const { decks } = await placeDecks(path, signal);
       // Done with none moved: nothing to save.
       if (decks.length === 0) return { ok: true };
@@ -1117,31 +1185,42 @@ function registerIpc(): void {
       if (!result.ok) return { ok: false, code: 'not_saved', error: `Not saved: ${result.error}` };
       // At once: the daemon has them there already, and holds them only until the config says so.
       await store!.flush();
-      return { ok: true };
+      const notSaved = await unsaved();
+      return notSaved === undefined ? { ok: true } : { ok: false, code: 'not_saved', error: notSaved };
     }),
   );
   ipcMain.handle('placeNewDeck', (event, ask: NewDeckAsk) =>
     // What it is asked for is the daemon's to check.
-    byHand(event, async (path, signal) => ({ ok: true, result: await placeNewDeck(path, ask, signal) })),
+    byHand(event, async (path, signal) => (await unsaveable()) ?? { ok: true, result: await placeNewDeck(path, ask, signal) }),
   );
   ipcMain.handle('cancelPlacing', (event) => {
     if (fromSettingsWindow(event)) placing?.abort();
   });
-  ipcMain.handle('addPlacedDeck', async (event, edit: Extract<Edit, { kind: 'addPlacedDeck' }>, blank: unknown) => {
+  ipcMain.handle('addPlacedDeck', async (event, edit: Extract<Edit, { kind: 'addPlacedDeck' }>, blank: unknown, more: unknown) => {
     if (!fromSettingsWindow(event) || !store || edit?.kind !== 'addPlacedDeck') return { ok: false, error: 'not allowed' };
+    // Before it is made: added and then not saved, a second click of Add would make another.
+    const refused = await unsaveable();
+    if (refused) return refused;
     const result = store.apply(edit);
     if (!result.ok) return { ok: false, error: result.error };
     // At once: a grid's picture stays on the screen only until its deck is there.
     await store.flush();
+    const notSaved = await unsaved();
     const { deckKey, pageId } = result.result;
     if (deckKey && pageId) window?.webContents.send('showDeck', { serial: deckKey, profile: edit.profile, page: pageId, blank: blank === true } satisfies NewDeckAt);
-    // An empty layout is made in the editor, which Settings lies over.
-    if (blank === true) settingsWindow?.close();
-    return { ok: true };
+    // An empty layout is made in the editor, which Settings lies over: closed now, unless its dialog has something left to ask, and then closes it itself.
+    if (blank === true && more !== true && notSaved === undefined) settingsWindow?.close();
+    return { ok: true, deck: deckKey ?? null, notSaved };
   });
-  ipcMain.handle('removePlacedDeck', async (event, key: unknown) =>
-    fromSettingsWindow(event) && typeof key === 'string' ? removeDeckKeepingACopy(deleteDeps(), key) : { ok: false, error: 'not allowed' },
-  );
+  ipcMain.handle('removePlacedDeck', async (event, key: unknown) => {
+    if (!fromSettingsWindow(event) || !store || typeof key !== 'string') return { ok: false, error: 'not allowed' };
+    const refused = await unsaveable();
+    if (refused) return refused;
+    const removed = await removeDeckKeepingACopy(deleteDeps(), key);
+    if (!removed.ok) return removed;
+    await store.flush();
+    return { ok: true, notSaved: await unsaved() };
+  });
   ipcMain.handle('cancelPairing', (event) => {
     if (!fromSettingsWindow(event)) return;
     pairing?.abort();
@@ -1170,6 +1249,8 @@ function registerIpc(): void {
   ipcMain.handle('virtualDeckEdit', async (event, edit: unknown) => {
     const kind = (edit as { kind?: unknown } | null)?.kind;
     if (!fromSettingsWindow(event) || !store || typeof kind !== 'string' || !VIRTUAL_DECK_EDITS.has(kind)) return { ok: false, error: 'not allowed' };
+    const refused = await unsaveable();
+    if (refused) return refused;
     // The touchscreen rule changes with the pairings, before the config does:
     // a deck is never saved with a touchscreen it cannot read, and a removed
     // deck's touchscreen is no longer readable once it is gone.
@@ -1196,14 +1277,15 @@ function registerIpc(): void {
     // GNOME's touchscreen mapping changes only once the edit is in config.json (Codex, PR #27): a save that
     // fails, or meets an outside edit, must not leave the mapping for a pairing the file does not have.
     await store.flush();
-    const saved = store.state();
-    if (!saved.dirty && !saved.conflict && !saved.saveError) {
+    // The password can take long, and what was savable when it was asked for may not be now.
+    const notSaved = await unsaved();
+    if (notSaved === undefined) {
       // When the file had it: a later config without the pairing removes it again, however late the mapping runs.
       const savedAt = await fs.stat(CONFIG_PATH).then((st) => st.mtimeMs, () => Date.now());
       followTouchMapping(kind, e as { key?: unknown; output?: unknown; touch?: unknown }, savedAt);
     }
     else console.error(`[touch-map] ${String(e.key)}: config.json does not have the edit yet, so its touchscreen mapping is left as it is`);
-    return { ok: true };
+    return { ok: true, notSaved };
   });
   ipcMain.handle('settingsDecks', async (event): Promise<DeckOption[]> => {
     if (!fromSettingsWindow(event)) return [];
@@ -1851,6 +1933,10 @@ function startTrayCheck(): void {
       if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow !== window) settingsWindow.emit('blur');
       window?.emit('focus');
     } else if (command === 'focus-editor') window?.emit('focus');
+    // A key pressed in the settings window, as the desktop would give it: through the main process, then the page.
+    else if (command === 'settings-key') {
+      for (const type of ['keyDown', 'keyUp'] as const) settingsWindow?.webContents.sendInputEvent({ type, keyCode: rest[0] });
+    }
     // Run script in a window's page, as a person clicking there would, and report what it returns.
     else if (command === 'editor-js' || command === 'settings-js') {
       const target = command === 'editor-js' ? window : settingsWindow;

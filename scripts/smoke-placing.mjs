@@ -27,6 +27,11 @@
  *   grid there at its size to be put on any; the answer says where, and how large
  *   in millimetres; no deck there is touched; a grid's picture stays until its
  *   deck is shown; given up as above, and by Cancel, nothing is left;
+ * - on GNOME, whose overlays are windows through X11: the bar, and a deck whose
+ *   screen is missing, on the screen the pointer is on, which is told of only a
+ *   moment after they are there, and on the first when it is not told of at all;
+ *   where a room starts exactly as said, whatever the pointer says after; GNOME's
+ *   own words for what is past its edges;
  * - one at a time; a deck that cannot be shown holds up no other; with none turned
  *   on, or on a desktop that cannot, it says so.
  *
@@ -165,9 +170,16 @@ const tell = async (output, ...events) => {
     await sleep(25);
   }
 };
+/** Why nothing was placed, each time, as the journal is told. The rest of what it is told is not shown here. */
+const reasons = [];
 for (const stream of ['log', 'error']) {
   const real = console[stream].bind(console);
-  console[stream] = (...args) => (/^\[/.test(args.join(' ')) ? undefined : real(...args));
+  console[stream] = (...args) => {
+    const line = args.join(' ');
+    if (!line.startsWith('[')) return real(...args);
+    const [, why] = /^\[virtual\] nothing was placed: (.*)$/.exec(line) ?? [];
+    if (why) reasons.push(why);
+  };
 }
 
 let config = validateConfig(configOf());
@@ -205,7 +217,7 @@ check('both decks are shown', await until(() => sessions.size === 2));
 await sleep(300);
 
 /** What an overlay shows now: its last arrangement with something in it, by picture. A deck's own pictures by its place in the list. */
-const ID = { edge: 0, handle: 1, was: 2, taskbar: 3, screenEdge: 4, across: 5, down: 6, bar: 7 };
+const ID = { edge: 0, handle: 1, was: 2, taskbar: 3, screenEdge: 4, across: 5, down: 6, bar: 7, topBar: 254 };
 const own = (n) => ({ deck: 8 + 3 * n, ghost: 9 + 3 * n, size: 10 + 3 * n });
 async function last(from, of = null) {
   const all = (await frames()).slice(from).filter((f) => f.type === 'A' && (of === null || f.of === of));
@@ -348,7 +360,13 @@ all = (await frames()).slice(at);
 const made = all.filter((f) => f.type === 'W');
 const firstShown = all.findIndex((f) => f.type === 'H' && f.on === false && f.by === made[0]?.by);
 check('both have surfaces of their own on that screen, the one on top made last, once the other is shown', firstShown >= 0 && firstShown < all.indexOf(made[1]) && made.length === 2 && made.every((f) => f.output === 'Virtual-1') && made[0].by !== made[1].by && all.filter((f) => f.type === 'H' && f.on === false).length === 2 && (await (async () => { const start = (await frames()).find((f) => f.type === 'start' && f.place?.startsWith('top-left,700')); return made[0].by === start.pid; })()), made);
-check('…and only then do the overlays go', all.map((f) => f.type === 'H' && f.on === false).lastIndexOf(true) < all.findIndex((f) => f.type === 'Q') && all.filter((f) => f.type === 'Q').length === 2, all.map((f) => f.type).join(' '));
+/** Whether the overlays went only once every deck's own surface, or that of one helper, had its page: by the clock, since each helper writes what it is told when it comes to it. */
+const wentAfter = (frames, by) => {
+  const shown = frames.filter((f) => f.type === 'H' && f.on === false && (by === undefined || f.by === by)).at(-1);
+  return shown !== undefined && frames.find((f) => f.type === 'Q')?.ms >= shown.ms - 50;
+};
+check('…and only then do the overlays go', wentAfter(all) && all.filter((f) => f.type === 'Q').length === 2, all.map((f) => `${f.type}${f.ms ? f.ms % 100000 : ''}`).join(' '));
+check('…at once: a surface drawn is one that is seen, but through X11', all.find((f) => f.type === 'Q').ms - all.filter((f) => f.type === 'H' && !f.on).at(-1).ms < 100, all.find((f) => f.type === 'Q').ms - all.filter((f) => f.type === 'H' && !f.on).at(-1).ms);
 await scan();
 check('a scan before it is saved leaves it there', shownOn(KEY) === 'Virtual-1' && !(await frames()).slice(at + all.length).some((f) => f.type === 'W' || f.type === 'P'));
 at = (await frames()).length;
@@ -364,7 +382,7 @@ run = await begin(2);
 const here = deckOn(await last(run.from, 'Virtual-1'), 1, 1); // listed second now
 await down('Virtual-1', here.x + 30, here.y + 30);
 await move('Virtual-1', 30 - 1536, 400);
-check('where a room starts, said by the desktop, is used at once: the first drag is exact', deckOn(await last(run.from, 'Virtual-0'), 1.25, 1)?.y === 400 + 30 - 30, deckOn(await last(run.from, 'Virtual-0'), 1.25, 1));
+check('where a room starts, said by the desktop, is used at once: the first drag is exact', await until(async () => deckOn(await last(run.from, 'Virtual-0'), 1.25, 1)?.y === 400 + 30 - 30, 2000), deckOn(await last(run.from, 'Virtual-0'), 1.25, 1));
 await up('Virtual-1');
 await sleep(250);
 await pressDone(run);
@@ -416,7 +434,7 @@ await become({ under: { output: 'Virtual-1', place: run.over.ok[0].place }, [KEY
 console.log('given up');
 await become({ [KEY]: {}, under: {} });
 await sleep(300);
-const back = async (name, how, after = async () => {}) => {
+const back = async (name, how, why, after = async () => {}) => {
   run = await begin(2);
   const on = deckOn(await last(run.from, 'Virtual-0'), 1.25);
   await down('Virtual-0', on.x + 30, on.y + 30);
@@ -435,15 +453,16 @@ const back = async (name, how, after = async () => {}) => {
   const surfaces = since.filter((f) => f.type === 'W').map((f) => f.output).sort();
   const places = since.filter((f) => f.type === 'P').map((f) => f.place.split(',').slice(0, 3).join());
   check(`${name}: cancelled, both decks back where they were, the overlays gone`, ended && run.over.code === 'cancelled' && same(where, [HOME, THERE]) && same(surfaces, ['Virtual-0', 'Virtual-1']) && since.filter((f) => f.type === 'Q').length >= 2 && places.length > 0 && places.every((p) => ['bottom-right,24,24', 'top-left,700,400'].includes(p)), [run.over, where, places, since.map((f) => f.type + (f.output ?? '')).join(' ')]);
+  check('…and the journal says why', reasons.at(-1) === why, reasons.at(-1));
   await after();
 };
-await back('Esc', () => tell('Virtual-0', { ev: 'esc' }));
-await back('the one who asked gone', (r) => r.abort.abort());
-await back('the session locked', () => logind.lock(true), async () => {
+await back('Esc', () => tell('Virtual-0', { ev: 'esc' }), 'Esc');
+await back('the one who asked gone', (r) => r.abort.abort(), 'the one who asked has gone');
+await back('the session locked', () => logind.lock(true), 'the session is locked', async () => {
   logind.lock(false);
   await sleep(200);
 });
-await back('a screen gone, or another size', () => tell('Virtual-0', { ev: 'output-lost' }));
+await back('a screen gone, or another size', () => tell('Virtual-0', { ev: 'output-lost' }), 'the screen on Virtual-0 changed');
 await sessions.get(KEY).goToPage('one');
 check('their keys work again', await (async () => {
   keys = (await typed()).length;
@@ -734,7 +753,7 @@ await overlaysGone(run.from);
 check('its deck there, they go at once, not when they would have anyway', Date.now() - shownAt < 600, Date.now() - shownAt);
 after = (await frames()).slice(at);
 const madeBy = after.find((f) => f.type === 'start' && f.place)?.pid;
-check('…and only then do the overlays go', after.findIndex((f) => f.type === 'H' && f.on === false && f.by === madeBy) >= 0 && after.findIndex((f) => f.type === 'H' && f.on === false) < after.findIndex((f) => f.type === 'Q') && madeBy !== undefined && shownOn('made') === 'Virtual-1', after.map((f) => f.type).join(' '));
+check('…and only then do the overlays go', madeBy !== undefined && wentAfter(after, madeBy) && shownOn('made') === 'Virtual-1', after.map((f) => f.type).join(' '));
 await become({ [KEY]: {}, under: {} });
 run = await beginNew({ grid: GRID });
 at = (await frames()).length;
@@ -771,6 +790,7 @@ await pressNew(run, 'Place');
 check('drawn out: the strip is part of what was drawn', same(run.over.ok?.place.size, { width: 576, height: 300 - 24 - 36 }), run.over);
 
 console.log('…given up');
+reasons.length = 0;
 for (const [name, how, then] of [
   ['Esc', () => tell('Virtual-1', { ev: 'esc' })],
   ['the one who asked gone', (r) => r.abort.abort()],
@@ -788,6 +808,7 @@ for (const [name, how, then] of [
     check(`${name}, ${grid ? 'a grid' : 'one to be drawn out'}: cancelled, nothing left on any screen, no deck touched`, ended && run.over.code === 'cancelled' && gone && from1.filter((f) => f.type === 'A').at(-1).entries.length === 0 && !from1.some((f) => f.type === 'W') && sessions.size === 2, [run.over, from1.filter((f) => f.type === 'A').at(-1)]);
   }
 }
+check('…and the journal says why, each time', same(reasons, ['Esc', 'the one who asked has gone', 'the session is locked', 'the screen on Virtual-1 changed'].flatMap((why) => [why, why])), reasons);
 check('a screen in use, or not there', same(await Promise.all(['Virtual-2', 'DP-7'].map((output) => driver.placeNew({ name: 'x', output }).then(() => 'ok', (err) => err.code))), ['not_found', 'not_found']));
 await onDesks({ ...DESKS, 'Virtual-1': { off: true } });
 {
@@ -796,6 +817,192 @@ await onDesks({ ...DESKS, 'Virtual-1': { off: true } });
   check('a screen turned off in the desktop\'s settings: it says so, and no other is left dimmed', code === 'action_failed' && (await until(async () => (await frames()).slice(from1).filter((f) => f.type === 'Q').length === 1)), [code, (await frames()).slice(from1).map((f) => f.type + (f.output ?? ''))]);
 }
 await onDesks(DESKS);
+
+console.log('on GNOME');
+{
+  // Through X11: where the pointer is comes after "ready", always on the whole screen, and where the room starts is exact: here with a panel at the bottom too.
+  const pointer = { ev: 'enter', dimmed: true, x: 300, y: 300 };
+  const settles = (o, scale, n, want) => until(async () => same(deckOn(await last(run.from, o), scale, n), want), 2000);
+  const GNOME = {
+    'Virtual-0': { ...DESKS['Virtual-0'], before: undefined, surface: 'x11-window' },
+    'Virtual-1': { ...DESKS['Virtual-1'], room: [1853, 1008], start: [67, 32], surface: 'x11-window', after: { ms: 350, events: [pointer] } },
+  };
+  await onDesks(GNOME);
+  await become({ [KEY]: {}, away: AWAY });
+  await sleep(300);
+  run = await begin(2);
+  let on = { 0: await last(run.from, 'Virtual-0'), 1: await last(run.from, 'Virtual-1') };
+  check('the pointer told of a moment after the overlays are there: the bar is on its screen, and so is the deck whose own is missing', shows(on[1], 'bar').length === 1 && shows(on[0], 'bar').length === 0 && deckOn(on[1], 1, 1) !== null && same(deckOn(on[0], 1.25), HOME), on);
+  all = (await frames()).slice(run.from);
+  await tell('Virtual-0', pointer);
+  await sleep(100);
+  check('…and stays there as the pointer goes to another', shows(await last(run.from, 'Virtual-1'), 'bar').length === 1 && shows(await last(run.from, 'Virtual-0'), 'bar').length === 0);
+  const [dims, known] = [all.filter((f) => f.type === 'D').map((f) => f.ms), all.find((f) => f.type === 'after')?.ms];
+  check('…both dimmed at once, before it is known', dims.length === 2 && dims.every((ms) => ms < known), [dims, known]);
+  // From the first screen onto that one's corner by the bar and the dock, and back.
+  await down('Virtual-0', HOME.x + 48, HOME.y + 48);
+  await move('Virtual-0', 1536 + 67 + 48 + 3, 32 + 48 + 4);
+  const cornered = await settles('Virtual-1', 1, 0, { x: 0, y: 0, w: 506, h: 178 });
+  seen = await last(run.from, 'Virtual-1');
+  check('against the top bar and the dock: at the room\'s corner, each edge by its own name there', cornered && shows(seen, 'topBar').length === 1 && shows(seen, 'taskbar').length === 1 && shows(seen, 'screenEdge').length === 0 && shows(seen, 'taskbar')[0].w < shows(seen, 'topBar')[0].w, seen.map((e) => e.id));
+  await move('Virtual-0', 1536 + 67 + 700, 32 + 400);
+  await up('Virtual-0');
+  // That screen's first word of the pointer comes now, a place on the whole of it: nothing to work out where its room starts from.
+  await tell('Virtual-1', { ...pointer, x: 767, y: 432 });
+  await down('Virtual-1', 700, 400);
+  await move('Virtual-1', 700 - 1603, 400);
+  check('let go over that screen, and dragged back: exact, by where its room was said to start', await settles('Virtual-0', 1.25, 0, { ...HOME, x: 700 - 48, y: 400 + 32 - 48 }), deckOn(await last(run.from, 'Virtual-0'), 1.25));
+  await move('Virtual-1', 30, 20);
+  await up('Virtual-1');
+  await sleep(200);
+  await pressDone(run, 'Virtual-1');
+  const done2 = run.over.ok?.find((d) => d.deck === KEY);
+  check('Done, near that corner: placed from the room\'s, not the screen\'s', done2?.output === 'Virtual-1' && done2.place.corner === 'top-left' && same(done2.place.offset, { x: 0, y: 0 }), run.over);
+  await become({ [KEY]: {}, away: AWAY });
+  await sleep(400);
+  run = await begin(2);
+  await down('Virtual-0', HOME.x + 48, HOME.y + 48);
+  await move('Virtual-0', HOME.x - 252, HOME.y - 152);
+  await up('Virtual-0');
+  run.abort.abort();
+  await until(() => run.over !== null);
+  await sleep(400);
+  // Each deck's own window is drawn a little before it is seen, through X11: the overlays with their pictures stay that much longer.
+  const timed = async (since) => {
+    const last = (await frames()).slice(since);
+    return last.find((f) => f.type === 'Q' && f.of)?.ms - last.filter((f) => f.type === 'H' && !f.on).at(-1)?.ms;
+  };
+  const stayed = await timed(run.from);
+  const put = (await frames()).slice(run.from).filter((f) => f.type === 'P').map((f) => f.place.split(',').slice(0, 3).join()).filter((p) => p !== 'top-left,5000,100').join();
+  check('the overlays stay until the decks\' own windows can be seen', stayed >= 120 && stayed < 1000, stayed);
+  check('no overlay says Esc there: the app that asked goes, and all is as it was', run.over.code === 'cancelled' && shownOn(KEY) === 'Virtual-0' && put === 'bottom-right,24,24' && (await until(() => !sessions.has('away'))), [run.over, put]);
+
+  await onDesks({ ...GNOME, 'Virtual-1': { ...GNOME['Virtual-1'], after: undefined } });
+  run = await begin(2);
+  check('no pointer told of at all, as with none but a touchscreen: on the first screen', await until(async () => shows(await last(run.from, 'Virtual-0'), 'bar').length === 1, 2000), await last(run.from, 'Virtual-0'));
+  run.abort.abort();
+  await until(() => run.over !== null);
+  await sleep(400);
+  run = { from: (await frames()).length, over: null, abort: new AbortController() };
+  void driver.place(run.abort.signal).then(() => (run.over = {}), (err) => (run.over = { code: err.code }));
+  await until(async () => (await frames()).slice(run.from).filter((f) => f.type === 'D').length === 2);
+  await sleep(300);
+  const asked = Date.now();
+  run.abort.abort();
+  await until(() => run.over !== null);
+  check('given up while that is waited for: at once', run.over?.code === 'cancelled' && Date.now() - asked < 300, [run.over, Date.now() - asked]);
+  await sleep(400);
+  // The room there is another, as when the dock goes: what was worked out for it is wrong.
+  run = await begin(2);
+  await tell('Virtual-1', { ev: 'ready', output: 'Virtual-1', scale: 1, surface: 'x11-window', screen: GNOME['Virtual-1'].screen, room: [1920, 1048], start: [0, 32] });
+  check('its room another meanwhile: given up', await until(() => run.over?.code === 'cancelled', 2000), run.over);
+  await sleep(400);
+
+  // One plugged in and turned off in the desktop's settings, the first of them: no other is started in its place, since none has the keyboard.
+  await sysfs.plug('DP-0', 'connected', monitor('0000', 'Closed'), ['1920x1080']);
+  await onDesks({ ...GNOME, 'DP-0': { off: true } });
+  await sleep(300);
+  run = await begin(2);
+  const helpers = (await frames()).slice(run.from).filter((f) => f.type === 'Q' || (f.type === 'start' && f.overlay && f.output !== 'DP-0'));
+  check('a screen turned off in its settings: one overlay on each of the others, and the bar where the pointer is', helpers.map((f) => f.type).join() === 'start,start' && shows(await last(run.from, 'Virtual-1'), 'bar').length === 1, helpers);
+  run.abort.abort();
+  await until(() => run.over !== null);
+  await sysfs.unplugConnector('DP-0');
+  await sleep(400);
+
+  // One screen: the bar can be on no other, so nothing is waited for.
+  await sysfs.plug('Virtual-1', 'disconnected');
+  await become({ [KEY]: {} });
+  await sleep(300);
+  await onDesks({ 'Virtual-0': GNOME['Virtual-0'] });
+  const started = (await frames()).length;
+  run = { from: started, over: null, abort: new AbortController() };
+  void driver.place(run.abort.signal).then(() => (run.over = {}), (err) => (run.over = { code: err.code }));
+  await until(async () => (await frames()).slice(started).some((f) => f.type === 'D'));
+  check('one screen: its bar is there at once', await until(async () => shows(await last(started, 'Virtual-0'), 'bar').length === 1, 600), await last(started, 'Virtual-0'));
+  run.abort.abort();
+  await until(() => run.over !== null);
+  await sleep(400);
+  await sysfs.plug('Virtual-1', 'connected', monitor('0002', 'Screen B'), ['1920x1080']);
+  await sleep(300);
+
+  // At 150%, with room that starts between two of the screen's pixels: a deck is where its own window will be, whichever corner it is placed from.
+  const { pixels } = await load('deck-place.js');
+  const half = { screen: [0, 0, 1280, 720], room: [1213, 687], start: [67, 33], scale: 1.5, surface: 'x11-window' };
+  await onDesks({ ...GNOME, 'Virtual-0': half });
+  for (const [corner, x, y] of [['top-left', 11, 14], ['bottom-right', 20, 23]]) {
+    await become({ [KEY]: { place: { ...PLACE, corner, offset: { x, y }, size: { width: 481, height: 153 } } } });
+    await sleep(300);
+    run = await begin(1);
+    const [w, h] = [481 + 24, 153 + 24];
+    const own1 = (start, room, at, size) => (corner === 'top-left' ? pixels(start + at, 1.5) : pixels(start + room - at, 1.5) - pixels(size, 1.5));
+    const want = { x: own1(67, 1213, x, w) - pixels(67, 1.5) - pixels(29, 1.5), y: own1(33, 687, y, h) - pixels(33, 1.5) - pixels(17, 1.5) };
+    const d = shows(await last(run.from, 'Virtual-0'), own(0).deck)[0];
+    check(`at 150% beside a bar and a dock, ${corner}: its picture is at the very pixels of its own window`, d?.x === want.x && d.y === want.y, [d, want]);
+    if (corner === 'bottom-right') {
+      // Dragged to beside the other corner, it is placed from that one, and so drawn from it.
+      const from = { x: 1213 - x - w, y: 687 - y - h };
+      const px = (v) => v * (1.5 / DESKS['Virtual-0'].scale); // down() and move() count in that desk's pixels
+      await down('Virtual-0', px(from.x + 48), px(from.y + 48));
+      await move('Virtual-0', px(100 + 48), px(57 + 48));
+      const there = { x: pixels(67 + 100, 1.5) - pixels(67, 1.5) - pixels(29, 1.5), y: pixels(33 + 57, 1.5) - pixels(33, 1.5) - pixels(17, 1.5) };
+      const put = async () => shows(await last(run.from, 'Virtual-0'), own(0).deck)[0];
+      check('…dragged to beside the other corner: as its window will be placed from that one', await until(async () => ((e) => e?.x === there.x && e.y === there.y)(await put()), 2000), [await put(), there]);
+      await up('Virtual-0');
+    }
+    run.abort.abort();
+    await until(() => run.over !== null);
+    await sleep(400);
+  }
+
+  await become({ [KEY]: {}, away: AWAY });
+  await onDesks({ ...GNOME, 'Virtual-0': { ...GNOME['Virtual-0'], after: { ms: 200, events: [pointer] } }, 'Virtual-1': { ...GNOME['Virtual-1'], after: undefined } });
+  run = await beginNew({});
+  await down('Virtual-1', -40, -20);
+  await move('Virtual-1', 300, 200);
+  await up('Virtual-1');
+  check('drawn out from the bar\'s and the dock\'s own corner: from the room\'s', await until(async () => same(tintOn(await last(run.from, 'Virtual-1')), { x: 0, y: 0, w: 300, h: 200 }), 2000), tintOn(await last(run.from, 'Virtual-1')));
+  await pressNew(run, 'Cancel');
+  run = await beginNew({ grid: GRID });
+  check('a new grid is on the screen chosen for it, wherever the pointer is', deckOn(await last(run.from, 'Virtual-1'), 1) !== null && (await last(run.from, 'Virtual-0')).length === 0, await last(run.from, 'Virtual-1'));
+  await pressNew(run, 'Cancel');
+  check('no stand-in said what GNOME\'s helper never does', !(await frames()).some((f) => f.type === 'never'), (await frames()).filter((f) => f.type === 'never'));
+  await onDesks(DESKS);
+}
+
+console.log('the pointer on the second screen, on KDE');
+{
+  await become({ [KEY]: {}, under: {} });
+  await onDesks({ ...DESKS, 'Virtual-0': { ...DESKS['Virtual-0'], before: undefined }, 'Virtual-1': { ...DESKS['Virtual-1'], before: [{ ev: 'enter', dimmed: true, x: 300, y: 330 }] } });
+  run = await begin(2);
+  check('told of before the overlay there is: the bar is on that screen', shows(await last(run.from, 'Virtual-1'), 'bar').length === 1 && shows(await last(run.from, 'Virtual-0'), 'bar').length === 0);
+  // On a layer surface a deck is drawn where it is in the room, rounded once: its picture's place, in pixels.
+  const plainly = shows(await last(run.from, 'Virtual-0'), own(0).deck)[0];
+  check('…a deck\'s picture is at its place in the room, rounded to a pixel', plainly?.x === Math.round(HOME.x * 1.25) - Math.floor((29 * 150 + 60) / 120) && plainly.y === Math.round(HOME.y * 1.25) - Math.floor((17 * 150 + 60) / 120), plainly);
+  // The same still pointer, told its place in the room: so that starts 30 down, below a taskbar along the top, and a deck dragged off it is that much lower.
+  await tell('Virtual-1', { ev: 'enter', dimmed: false, x: 300, y: 300 });
+  await down('Virtual-1', THERE.x + 48, THERE.y + 48);
+  await move('Virtual-1', 400 + 48 - 1536, 200 + 48);
+  await up('Virtual-1');
+  check('…and where its room starts comes of the two places the pointer is told', await until(async () => same(deckOn(await last(run.from, 'Virtual-0'), 1.25, 1), { ...THERE, x: 400, y: 230 }), 2000), deckOn(await last(run.from, 'Virtual-0'), 1.25, 1));
+  await giveUp(run);
+}
+
+console.log('no pointer told of, on KDE');
+{
+  // A layer surface has been told by the time it is there, or there is none on it: nothing is waited for.
+  await become({ [KEY]: {}, under: {} });
+  await onDesks({ ...DESKS, 'Virtual-0': { ...DESKS['Virtual-0'], before: undefined } });
+  const from = (await frames()).length;
+  run = { from, over: null, abort: new AbortController() };
+  void driver.place(run.abort.signal).then(() => (run.over = {}), (err) => (run.over = { code: err.code }));
+  await until(async () => (await frames()).slice(from).filter((f) => f.type === 'D').length === 2);
+  check('the bar is on the first screen, at once', await until(async () => shows(await last(from, 'Virtual-0'), 'bar').length === 1, 600), await last(from, 'Virtual-0'));
+  run.abort.abort();
+  await until(() => run.over !== null);
+  await sleep(400);
+  await onDesks(DESKS);
+}
 
 console.log('refused');
 await become({ [KEY]: {} });

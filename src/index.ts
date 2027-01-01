@@ -154,6 +154,8 @@ const keyFailures = new KeyFailures();
  * again; memory only, as the off state is.
  */
 const resumeAt = new Map<string, { profile: string; page: string }>();
+/** The touchscreens no deck is paired with, as last told of. */
+let touchVersion = 0;
 
 /** Every driver's devices, as one list. A driver whose listing fails is logged and left out of this scan. */
 async function listDevices(): Promise<FoundDevice[] | null> {
@@ -365,6 +367,12 @@ async function scan(): Promise<void> {
   reevaluateUnattached = false;
   const devices = await listDevices();
   if (devices === null) return;
+  // The editor asks again which screens touches may miss (virtual.touchAstray).
+  const version = virtualDriver.touchVersion();
+  if (version !== touchVersion) {
+    touchVersion = version;
+    notifyState();
+  }
 
   const seen = new Set(devices.map((d) => d.id).filter((id): id is string => id !== undefined));
 

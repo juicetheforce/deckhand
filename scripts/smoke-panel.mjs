@@ -41,6 +41,7 @@ const HELPER = path.join(REPO, 'panel/deckhand-panel');
 const { brightnessFrame, canvasFrame, followFrame, groundFrame, imageFrame, imageFrameParts, quitFrame, touchFrame } = await import(path.join(REPO, 'dist/drivers/panel-frames.js'));
 import { openSync, writeSync, closeSync } from 'node:fs';
 import { fakeTaskbar } from './test/fake-taskbar.mjs';
+import { arrangedInABurst, LAST } from './test/arrangements.mjs';
 
 let failures = 0;
 const check = (name, ok, detail = '') => {
@@ -48,6 +49,20 @@ const check = (name, ok, detail = '') => {
   console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${!ok && detail ? ` — ${detail}` : ''}`);
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Where a colour is in a dump: [left, top, right, bottom), and whether all of that is it. */
+function boxIn(ppm, color) {
+  const [head, w, h] = ppm.subarray(0, 20).toString('latin1').match(/^P6\n(\d+) (\d+)\n255\n/);
+  const box = [Infinity, Infinity, 0, 0];
+  let n = 0;
+  for (let y = 0, i = head.length; y < Number(h); y++)
+    for (let x = 0; x < Number(w); x++, i += 3) {
+      if (ppm[i] !== color[0] || ppm[i + 1] !== color[1] || ppm[i + 2] !== color[2]) continue;
+      n++;
+      box.splice(0, 4, Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x + 1), Math.max(box[3], y + 1));
+    }
+  return { box, whole: n > 0 && n === (box[2] - box[0]) * (box[3] - box[1]) };
+}
 
 const which = (cmd) => {
   try {
@@ -627,18 +642,28 @@ try {
   console.log('pairing');
   const a = fifo('pair-a');
   const b = fifo('pair-b');
-  mark = t.events.length;
-  t.proc.stdin.write(touchFrame(2, [['t', a.path], ['t', b.path]]));
-  await until(() => t.events.slice(mark).filter((e) => e.ev === 'touch-open').length === 2);
-  send(b, ev(EV.KEY, C.BTN_TOUCH, 1), ev(EV.ABS, C.ABS_X, 400), ev(EV.ABS, C.ABS_Y, 400), syn());
-  await until(() => t.events.slice(mark).some((e) => e.ev === 'tap'));
-  send(a, ev(EV.KEY, C.BTN_TOUCH, 1), ev(EV.ABS, C.ABS_X, 400), ev(EV.ABS, C.ABS_Y, 400), syn());
-  await sleep(150);
-  const taps = t.events.slice(mark).filter((e) => e.ev === 'tap');
-  check('the first touchscreen touched is named, once, and no touch is reported', taps.length === 1 && taps[0].device === b.path && touches(t, mark).length === 0, JSON.stringify(t.events.slice(mark)));
+  const mouse = fifo('pair-mouse');
+  // As a deck is paired, and as the touch of a screen with decks placed on it is set up on GNOME, held from the desktop (which a stand-in device cannot show).
+  // The "mouse" of the same device is held with it then, and its clicks are no tap.
+  for (const [mode, what, opened] of [[2, 'to pair it', [a, b]], [3, 'to know its screen', [a, b, mouse]]]) {
+    mark = t.events.length;
+    t.proc.stdin.write(touchFrame(mode, [['t', a.path], ['t', b.path], ['s', mouse.path]]));
+    await until(() => t.events.slice(mark).filter((e) => e.ev === 'touch-open').length === opened.length);
+    await sleep(100);
+    const open = t.events.slice(mark).filter((e) => e.ev === 'touch-open').map((e) => e.device);
+    check(`${what}: ${mode === 2 ? 'both read, and not the mouse of one' : 'both held, and the mouse of one'}`, open.join() === opened.map((f) => f.path).join(), open.join());
+    if (mode === 3) send(mouse, ev(EV.KEY, C.BTN_TOUCH, 1), ev(EV.ABS, C.ABS_X, 400), ev(EV.ABS, C.ABS_Y, 400), syn());
+    await sleep(100);
+    send(b, ev(EV.KEY, C.BTN_TOUCH, 1), ev(EV.ABS, C.ABS_X, 400), ev(EV.ABS, C.ABS_Y, 400), syn());
+    await until(() => t.events.slice(mark).some((e) => e.ev === 'tap'));
+    send(a, ev(EV.KEY, C.BTN_TOUCH, 1), ev(EV.ABS, C.ABS_X, 400), ev(EV.ABS, C.ABS_Y, 400), syn());
+    await sleep(150);
+    const taps = t.events.slice(mark).filter((e) => e.ev === 'tap');
+    check(`${what}: the first touchscreen touched is named, once, and no touch is reported`, taps.length === 1 && taps[0].device === b.path && touches(t, mark).length === 0, JSON.stringify(t.events.slice(mark)));
+  }
   t.proc.stdin.write(quitFrame());
   check('quit: exit 0', (await t.exited) === 0);
-  for (const f of [sibling, a, b]) closeSync(f.fd);
+  for (const f of [sibling, a, b, mouse]) closeSync(f.fd);
 
   console.log('the placing overlay, beside a taskbar');
   // Where the room it leaves starts: Wayland has no word for it, so the helper asks in a roundabout way (ask_start).
@@ -652,6 +677,20 @@ try {
     await o.exited;
     bar.close();
     await sleep(200);
+  }
+
+  console.log('the placing overlay, told of more places than it can draw');
+  {
+    const shot = path.join(TMP, 'overlay.ppm');
+    const o = helper(['--output', 'Virtual-1', '--overlay', '--dump', shot]);
+    await until(() => o.events.some((e) => e.ev === 'ready'));
+    const { one, together, between, says } = await arrangedInABurst(o.proc, [200, 30, 40]);
+    check('a deck dragged from another screen is not behind the hand: of the places waiting only the last is drawn', together < one / 2, says);
+    check('…nor while its size is said too', between < one / 2, says);
+    o.proc.stdin.write(quitFrame());
+    await o.exited;
+    const { box, whole } = boxIn(await fs.readFile(shot), [200, 30, 40]);
+    check('…it is at the last of them, whole, and nowhere else', whole && box.join() === [LAST.x, LAST.y, LAST.x + LAST.w, LAST.y + LAST.h].join(), box);
   }
 
   const strict = helper(['--output', 'Virtual-1']);
