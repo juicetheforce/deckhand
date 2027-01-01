@@ -41,6 +41,7 @@ const HELPER = path.join(REPO, 'panel/deckhand-panel');
 const { brightnessFrame, canvasFrame, followFrame, groundFrame, imageFrame, imageFrameParts, quitFrame, touchFrame } = await import(path.join(REPO, 'dist/drivers/panel-frames.js'));
 import { openSync, writeSync, closeSync } from 'node:fs';
 import { fakeTaskbar } from './test/fake-taskbar.mjs';
+import { arrangedInABurst, LAST } from './test/arrangements.mjs';
 
 let failures = 0;
 const check = (name, ok, detail = '') => {
@@ -48,6 +49,20 @@ const check = (name, ok, detail = '') => {
   console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${!ok && detail ? ` — ${detail}` : ''}`);
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Where a colour is in a dump: [left, top, right, bottom), and whether all of that is it. */
+function boxIn(ppm, color) {
+  const [head, w, h] = ppm.subarray(0, 20).toString('latin1').match(/^P6\n(\d+) (\d+)\n255\n/);
+  const box = [Infinity, Infinity, 0, 0];
+  let n = 0;
+  for (let y = 0, i = head.length; y < Number(h); y++)
+    for (let x = 0; x < Number(w); x++, i += 3) {
+      if (ppm[i] !== color[0] || ppm[i + 1] !== color[1] || ppm[i + 2] !== color[2]) continue;
+      n++;
+      box.splice(0, 4, Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x + 1), Math.max(box[3], y + 1));
+    }
+  return { box, whole: n > 0 && n === (box[2] - box[0]) * (box[3] - box[1]) };
+}
 
 const which = (cmd) => {
   try {
@@ -662,6 +677,20 @@ try {
     await o.exited;
     bar.close();
     await sleep(200);
+  }
+
+  console.log('the placing overlay, told of more places than it can draw');
+  {
+    const shot = path.join(TMP, 'overlay.ppm');
+    const o = helper(['--output', 'Virtual-1', '--overlay', '--dump', shot]);
+    await until(() => o.events.some((e) => e.ev === 'ready'));
+    const { one, together, between, says } = await arrangedInABurst(o.proc, [200, 30, 40]);
+    check('a deck dragged from another screen is not behind the hand: of the places waiting only the last is drawn', together < one / 2, says);
+    check('…nor while its size is said too', between < one / 2, says);
+    o.proc.stdin.write(quitFrame());
+    await o.exited;
+    const { box, whole } = boxIn(await fs.readFile(shot), [200, 30, 40]);
+    check('…it is at the last of them, whole, and nowhere else', whole && box.join() === [LAST.x, LAST.y, LAST.x + LAST.w, LAST.y + LAST.h].join(), box);
   }
 
   const strict = helper(['--output', 'Virtual-1']);

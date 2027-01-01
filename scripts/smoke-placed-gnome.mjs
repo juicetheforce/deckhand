@@ -49,6 +49,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { inside, startGnome } from './test/headless-gnome.mjs';
+import { arrangedInABurst, LAST } from './test/arrangements.mjs';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const HELPER = path.join(REPO, 'panel/deckhand-panel');
@@ -1412,6 +1413,17 @@ async function overlayPart() {
   await sleep(100);
   const lowFinger = b.events.slice(low2).filter((e) => e.ev === 'touch');
   check('…in the last row too', lowFinger.map((e) => e.edge).join() === 'down,up' && wrong(b, lowFinger.slice(0, 1), [[640, 1559.5]]).length === 0, lowFinger);
+
+  console.log('more places than it can draw');
+  {
+    const { one, together, between, says } = await arrangedInABurst(b.proc, RED);
+    check('a deck dragged from another screen is not behind the hand: of the places waiting only the last is drawn', together < one / 2, says);
+    check('…nor while its size is said too', between < one / 2, says);
+    const box = [LAST.x, LAST.y, LAST.x + LAST.w, LAST.y + LAST.h];
+    const frame = await shows(OTHER, (f) => boxOf(f, RED, EDGE)?.join() === box.join());
+    const [left, top, right, bottom] = box;
+    check('…it is at the last of them, whole, and nowhere else', frame !== false && [[left, top], [right - 1, top], [500, 300], [left, bottom - 1], [right - 1, bottom - 1]].every(([x, y]) => near(frame, (y * 1920 + x) * 4, RED, EDGE)), boxOf(await nowOn(OTHER), RED, EDGE));
+  }
 
   console.log('among other windows');
   // The last X11 knew was a finger on this screen, and the mouse is on the other now, over nothing of X11's: that is where the pointer is.

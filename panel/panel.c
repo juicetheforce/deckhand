@@ -97,6 +97,7 @@
  *                pictures, bottom first, each where and as large as it says (a
  *                picture of another size is stretched); any other is not shown.
  *                Seen at once. One picture may be shown in several places.
+ *                Of several read at once only the last is drawn.
  *   'P' place    a PLACE as above: moves or resizes the deck. "ready" follows
  *                when its picture has a new size, or must be drawn again.
  *   'L' lock     u8 1 while the session is locked, 0 once it is not: a placed
@@ -749,8 +750,21 @@ static void draw_where(const struct shown *at) {
   draw_sprites(x, y, x + (int)at->w, y + (int)at->h);
 }
 
-/* An 'A' frame: which pictures are shown, where, in what order. Only what changed is drawn. */
-static int arrange(const unsigned char *body, size_t len) {
+/* Whether another arrangement waits, whole, in the input from `at` on. */
+static int arranged_again(size_t at) {
+  while (in_len - at >= 5) {
+    uint32_t len = u32_at(inbuf + at);
+    if (len < 1 || len > MAX_FRAME || in_len - at - 4 < len) return 0;
+    if (inbuf[at + 4] == 'A') return 1;
+    at += 4 + len;
+  }
+  return 0;
+}
+
+/* An 'A' frame: which pictures are shown, where, in what order. Only what changed is drawn. `passed`, another waits:
+ * nothing is shown until all that waits is handled, so this one is not drawn. A mouse that began its drag on another
+ * screen sends one for every movement, faster than a large deck is drawn: drawn each, they left it seconds behind. */
+static int arrange(const unsigned char *body, size_t len, int passed) {
   if (!place.overlay || len % 17 || len / 17 > MAX_SHOWN) { emit_error("bad arrange frame"); return 5; }
   struct shown next[MAX_SHOWN], was[MAX_SHOWN];
   int n = (int)(len / 17), was_n = shown_n;
@@ -764,6 +778,7 @@ static int arrange(const unsigned char *body, size_t len) {
       return 5;
     }
   }
+  if (passed) return 0;
   memcpy(was, shown, sizeof was);
   memcpy(shown, next, (size_t)n * sizeof *next);
   shown_n = n;
@@ -914,7 +929,7 @@ static int handle_frames(void) {
         break;
       }
       case 'A': {
-        int c = arrange(body, body_len);
+        int c = arrange(body, body_len, arranged_again(at + 4 + len));
         if (c) return c;
         break;
       }
