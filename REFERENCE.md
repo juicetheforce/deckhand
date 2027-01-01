@@ -797,7 +797,10 @@ start). A deck whose screen is not connected comes up on a laptop's own screen, 
 one the pointer is on: moved, it stays where you put it; left alone, it is still its own
 screen's. **A finger works too**, on the touchscreen it is on: it moves and resizes a deck
 there, and Done is at the top of any screen you touch. Taking a deck to another screen needs
-the mouse, and cancelling needs the Esc key.
+the mouse, and cancelling needs the Esc key. **If `config.json` can't be saved**, Reposition…
+and Add a virtual deck… say why instead of starting: it isn't in the editor's format (allow
+reformatting in the editor's main window), its folder can't be written to, its disk is full or
+read-only, or it was changed or broken outside the editor.
 
 **A touchscreen is a screen like any other for these decks.** You tap one through the
 desktop, as you tap any program: Deckhand neither pairs nor takes over that touchscreen, and
