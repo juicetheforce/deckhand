@@ -359,11 +359,13 @@ await writeConfig(withFirst);
 await until(async () => daemon.sessions.has(first));
 await until(() => exists(button(first)));
 
-// TAPPED, the config naming the connector the screen was on once.
+// TAPPED, the config naming the connector the screen was on once — and not in the editor's format, which does not matter: nothing of this is saved there.
 const elsewhere = structuredClone(withFirst);
 elsewhere.decks[first].virtual.output = 'HDMI-A-7';
-await writeConfig(elsewhere);
+await fs.writeFile(`${configFile}.new`, JSON.stringify(elsewhere, null, 2));
+await fs.rename(`${configFile}.new`, configFile);
 await until(() => daemon.state.config.decks[first].virtual.output === 'HDMI-A-7');
+r.otherFormat = await until(() => inPage(editor, 'editor', "[...document.querySelectorAll('.notices button')].some((b) => b.textContent === 'Allow reformatting')"));
 await until(() => exists(`${button(first)}:not([disabled])`));
 since = (await frames()).length;
 const before = daemon.sessions.get(first);
@@ -374,13 +376,18 @@ r.mapped = await until(async () => (await mapping()) === TO_PANEL);
 r.tappedOn = (await frames()).slice(since).filter((f) => f.type === 'start' && !f.place).map((f) => f.output);
 await until(async () => !(await exists(`[data-vd-deck="${first}"] .vd-confirm`)));
 r.gone = await until(async () => !(await exists(button(first))));
-r.record = JSON.parse(await fs.readFile(path.join(scratch, 'daemon-state', 'gnome-touch-map.json'), 'utf8')).touchscreens['222a:0001'].tapped;
+r.record = JSON.parse(await fs.readFile(path.join(scratch, 'daemon-state', 'gnome-touch-map.json'), 'utf8').catch(() => '{}')).touchscreens?.['222a:0001']?.tapped ?? null;
 r.tapped = [await noticeText(), await noAccess(), (await onDisk()).decks[first].virtual.touch ?? null, JSON.stringify((await onDisk()).decks[first]) === JSON.stringify(elsewhere.decks[first])];
 r.stayed = before !== undefined && daemon.sessions.get(first) === before && !(await frames()).slice(since).some((f) => f.type === 'start' && f.place);
+
+await writeConfig(elsewhere);
+await until(() => inPage(editor, 'editor', "document.querySelector('.notices button') === null"));
 
 // Mapped now: another on that screen is not offered it.
 const second = await add('HDMI-A-1');
 r.notAgain = (await closed()) && !(await exists('[data-vd-step=touch]')) && !(await exists(button(second)));
+// Offered all the same, as the tap did not do: closed, so that the run goes on.
+if (await exists('dialog')) { await esc(); await closed(); }
 
 // REMOVED, one and then the other: the mapping goes with the last.
 await remove(first);
@@ -435,7 +442,7 @@ await fs.rename(`${configFile}.new`, configFile);
 r.movedAway = await until(async () => (await mapping()) === null, 5000);
 
 // DRAWN OUT and Blank: the tap, and then Edit layout. And skipped: the same, with nothing asked.
-async function addBlank() {
+async function addBlank(refusedFirst = false) {
   await click('[data-vd=add]');
   await until(() => exists('[data-vd-screen="HDMI-A-1"]:not([disabled])'));
   await click('[data-vd-screen="HDMI-A-1"]');
@@ -448,10 +455,20 @@ async function addBlank() {
   await pressPlace(since, 'HDMI-A-1');
   await until(() => exists('[data-vd-step=page]'));
   await click('[data-vd-size=blank] input');
-  await click('[data-vd=finish-add]');
-  return offered();
+  if (refusedFirst) {
+    // Its folder not writable for a moment: what is said of it goes with the Add that works.
+    await fs.chmod(configDir, 0o555);
+    await click('[data-vd=finish-add]');
+    await until(() => exists('[data-vd-error]'), 2500);
+    r.refusedFirst = [await exists('[data-vd-error]')];
+    await fs.chmod(configDir, 0o755);
+  }
+  if (await exists('[data-vd=finish-add]')) await click('[data-vd=finish-add]');
+  const offers = await offered();
+  if (refusedFirst) r.refusedFirst.push(await exists('[data-vd-error]'));
+  return offers;
 }
-r.blankOffered = await addBlank();
+r.blankOffered = await addBlank(true);
 r.blankStays = (await stateOf(editor)).settingsOpen;
 // Read for a moment, as it is: by then the editor behind has opened the new deck's layout, and the tap is not to end that.
 const layoutOpen = () => inPage(editor, 'editor', "document.querySelector('[data-layout-box]') !== null");
@@ -543,7 +560,8 @@ r.screenWent = await until(async () => !(await exists(button(alone))), 5000);
 await remove(alone);
 await sent('eDP-1');
 
-// NO MUTTER, as on KDE.
+// NO MUTTER, as on KDE, once what Settings asked as that deck went is answered.
+await sleep(700);
 await mutter.stop();
 const runs = (await dconfRuns()).length;
 const last1 = await add('HDMI-A-1');
@@ -572,7 +590,7 @@ check("the tap is waited for on that screen, and only on the touchscreen whose s
 check('Cancel: nothing said, the access dropped, nothing written', () => assert.deepEqual(r.cancelled, [true, null, true, []]));
 check('nobody taps: said, and it can be tried again', () => assert.deepEqual(r.noTap, ['No touch was detected on Panel.', true, true, []]));
 check('tapped: GNOME sends that touchscreen to that screen, the access is dropped and no rule written, and the deck is as it was', () => {
-  assert.equal(r.mapped, true);
+  assert.deepEqual([r.otherFormat, r.mapped], [true, true]);
   assert.deepEqual(r.tapped, [null, true, null, true]);
   assert.deepEqual(r.record, { [`screen:${SCREEN}`]: ILITEK.path });
 });
@@ -592,6 +610,7 @@ check('…not tapped: said there, and tried again; tapped: closed, mapped, nothi
   assert.deepEqual(r.fromDialog, [true, TO_PANEL, null, true]);
 });
 check('the last deck there moved to another screen: the mapping is as it was before', () => assert.equal(r.movedAway, true));
+check('…refused once, as nothing could be saved, and then added: nothing goes on saying so beside the tap', () => assert.deepEqual(r.refusedFirst, [true, false]));
 check('a deck started empty: Settings stays for the tap, and then closes on Edit layout', () => assert.deepEqual([r.blankOffered, r.blankStays, r.blankBehind, ...r.blank], [true, true, true, true, TO_PANEL, undefined, true]));
 check('…and the same with Skip, no password asked', () => assert.deepEqual(r.blankSkipped, [true, true, true, true, 0]));
 check('carried to that screen from another: offered; from it to another: not', () => assert.deepEqual([r.carriedThere, r.carriedBack], [['HDMI-A-1', true], ['eDP-1', false]]));

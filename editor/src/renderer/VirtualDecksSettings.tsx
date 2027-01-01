@@ -31,6 +31,11 @@ const TOUCH_WORDS: Record<TouchState, string> = {
   unknown: 'touch is off: the lock state cannot be read',
 };
 
+type Notice = { kind: 'ok' | 'error'; text: string };
+/** What to say of an edit: that it is done, why it was refused, or why it is not in config.json yet. */
+const came = (result: { ok: true; notSaved?: string } | { ok: false; error: string }, done: string): Notice =>
+  !result.ok ? { kind: 'error', text: result.error } : result.notSaved ? { kind: 'error', text: result.notSaved } : { kind: 'ok', text: done };
+
 /** A deck's second line: what it is on and how large, or what keeps it from being there or being touched. */
 function whereIs(deck: VirtualDeckRow): string {
   const size = deck.size ? `${deck.size.width} × ${deck.size.height}` : null;
@@ -44,7 +49,7 @@ function whereIs(deck: VirtualDeckRow): string {
 export function VirtualDecks() {
   const [view, setView] = useState<VirtualDecksView>({ decks: [], textures: [], templates: [], keptLayouts: [], activeProfile: null, touchVersion: 0 });
   const [adding, setAdding] = useState(false);
-  const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [tapping, setTapping] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
@@ -78,7 +83,9 @@ export function VirtualDecks() {
       return;
     }
     const result = await window.deckhand.virtualDeckEdit({ kind: 'repairVirtualDeck', key: deck.key, output: reply.result.connector, touch: reply.result.touch });
-    setNotice(result.ok ? { kind: 'ok', text: `${deck.label} is paired with ${reply.result.touchName}.` } : { kind: 'error', text: result.error });
+    // Refused before it used the touchscreens' access, which nothing else here gives back.
+    if (!result.ok) void window.deckhand.cancelPairing();
+    setNotice(came(result, `${deck.label} is paired with ${reply.result.touchName}.`));
   };
 
   const setUpTouch = async (deck: VirtualDeckRow) => {
@@ -94,11 +101,18 @@ export function VirtualDecks() {
     setNotice(null);
     if (deck.placed) {
       const result = await window.deckhand.removePlacedDeck(deck.key);
-      if (!result.ok) setNotice({ kind: 'error', text: result.error });
+      if (!result.ok || result.notSaved) setNotice(came(result, ''));
       return;
     }
     const result = await window.deckhand.virtualDeckEdit({ kind: 'removeVirtualDeck', key: deck.key });
-    setNotice(result.ok ? { kind: 'ok', text: `${deck.label} is no longer a virtual deck. Its layouts are kept: set the same screen up again and they are used.` } : { kind: 'error', text: result.error });
+    setNotice(came(result, `${deck.label} is no longer a virtual deck. Its layouts are kept: set the same screen up again and they are used.`));
+  };
+
+  const add = async () => {
+    setNotice(null);
+    const why = await window.deckhand.whyNotSaved();
+    if (why === null) setAdding(true);
+    else setNotice({ kind: 'error', text: why });
   };
 
   const reposition = async () => {
@@ -129,10 +143,7 @@ export function VirtualDecks() {
           <button
             className="sp-button"
             disabled={placing || tapping !== null}
-            onClick={() => {
-              setNotice(null);
-              setAdding(true);
-            }}
+            onClick={() => void add()}
             data-vd="add"
           >
             Add a virtual deck…
@@ -205,9 +216,10 @@ export function VirtualDecks() {
       {adding && (
         <AddVirtualDeck
           view={view}
-          onClose={(added) => {
+          onClose={(added, notSaved) => {
             setAdding(false);
-            if (added) setNotice({ kind: 'ok', text: added });
+            if (notSaved) setNotice({ kind: 'error', text: notSaved });
+            else if (added) setNotice({ kind: 'ok', text: added });
           }}
         />
       )}

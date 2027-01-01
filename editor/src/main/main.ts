@@ -1063,6 +1063,18 @@ function registerIpc(): void {
       return { ok: false, error: (err as Error).message };
     }
   });
+  /** Before a deck is added, put somewhere, tapped for or taken away: the answer that says why that would not be saved, if it would not. */
+  const unsaveable = async (): Promise<{ ok: false; code: string; error: string } | null> => {
+    const why = await store!.whyNotSaved();
+    return why === null ? null : { ok: false, code: 'not_saved', error: `Nothing can be saved yet: ${why}` };
+  };
+  /** After an edit and its flush: what to say if it is not in config.json all the same. The editor keeps it, and saves it with the next thing it saves. */
+  const unsaved = async (): Promise<string | undefined> => {
+    const why = store!.state().dirty ? await store!.whyNotSaved() : null;
+    return why === null ? undefined : `Not saved yet: ${why}`;
+  };
+  // Asked as Add is clicked: its dialog is gone once the person is in the main window, where some of this is put right.
+  ipcMain.handle('whyNotSaved', async (event) => (fromSettingsWindow(event) && store ? ((await unsaveable())?.error ?? null) : null));
   /** "Tap this screen" on a connector, and which touchscreen was tapped: with the touchscreens' temporary access held in `access` when it was. */
   const tapOn = async (output: string, forPlaced: boolean): Promise<{ ok: true; result: PairReply } | { ok: false; code: string; error: string }> => {
     const path = socketPath();
@@ -1073,6 +1085,10 @@ function registerIpc(): void {
     const mine = new AbortController();
     pairing = mine;
     try {
+      // A pairing is saved once it is tapped for; for a deck that is there already (setUpTouch) nothing is.
+      const refused = forPlaced ? null : await unsaveable();
+      if (refused) return refused;
+      if (mine.signal.aborted) return { ok: false, code: 'cancelled', error: 'cancelled' };
       // The password first: until it is given, no touchscreen can be read.
       const granted = await grantForPairing();
       if (mine.signal.aborted) {
@@ -1091,7 +1107,7 @@ function registerIpc(): void {
     }
   };
   ipcMain.handle('pairScreen', async (event, output: unknown) =>
-    fromSettingsWindow(event) && typeof output === 'string' && output !== '' ? tapOn(output, false) : { ok: false, code: 'not_allowed', error: 'not allowed' },
+    fromSettingsWindow(event) && store && typeof output === 'string' && output !== '' ? tapOn(output, false) : { ok: false, code: 'not_allowed', error: 'not allowed' },
   );
   // The screens the tap is offered for, on GNOME: asked only while Settings › Decks shows a deck placed on one, or adds one.
   ipcMain.handle('touchAstray', async (event) => {
@@ -1156,6 +1172,12 @@ function registerIpc(): void {
   };
   ipcMain.handle('placeDecks', (event) =>
     byHand(event, async (path, signal) => {
+      const before = daemon.lastReloadAt();
+      const wrote = await store!.flush();
+      const refused = await unsaveable();
+      if (refused) return refused;
+      // The decks come up where the daemon has them: what was saved only now may have moved one.
+      if (wrote && daemon.view().connected) await daemon.waitForReloadAfter(before, 5000);
       const { decks } = await placeDecks(path, signal);
       // Done with none moved: nothing to save.
       if (decks.length === 0) return { ok: true };
@@ -1163,31 +1185,42 @@ function registerIpc(): void {
       if (!result.ok) return { ok: false, code: 'not_saved', error: `Not saved: ${result.error}` };
       // At once: the daemon has them there already, and holds them only until the config says so.
       await store!.flush();
-      return { ok: true };
+      const notSaved = await unsaved();
+      return notSaved === undefined ? { ok: true } : { ok: false, code: 'not_saved', error: notSaved };
     }),
   );
   ipcMain.handle('placeNewDeck', (event, ask: NewDeckAsk) =>
     // What it is asked for is the daemon's to check.
-    byHand(event, async (path, signal) => ({ ok: true, result: await placeNewDeck(path, ask, signal) })),
+    byHand(event, async (path, signal) => (await unsaveable()) ?? { ok: true, result: await placeNewDeck(path, ask, signal) }),
   );
   ipcMain.handle('cancelPlacing', (event) => {
     if (fromSettingsWindow(event)) placing?.abort();
   });
   ipcMain.handle('addPlacedDeck', async (event, edit: Extract<Edit, { kind: 'addPlacedDeck' }>, blank: unknown, more: unknown) => {
     if (!fromSettingsWindow(event) || !store || edit?.kind !== 'addPlacedDeck') return { ok: false, error: 'not allowed' };
+    // Before it is made: added and then not saved, a second click of Add would make another.
+    const refused = await unsaveable();
+    if (refused) return refused;
     const result = store.apply(edit);
     if (!result.ok) return { ok: false, error: result.error };
     // At once: a grid's picture stays on the screen only until its deck is there.
     await store.flush();
+    const notSaved = await unsaved();
     const { deckKey, pageId } = result.result;
     if (deckKey && pageId) window?.webContents.send('showDeck', { serial: deckKey, profile: edit.profile, page: pageId, blank: blank === true } satisfies NewDeckAt);
     // An empty layout is made in the editor, which Settings lies over: closed now, unless its dialog has something left to ask, and then closes it itself.
-    if (blank === true && more !== true) settingsWindow?.close();
-    return { ok: true, deck: deckKey ?? null };
+    if (blank === true && more !== true && notSaved === undefined) settingsWindow?.close();
+    return { ok: true, deck: deckKey ?? null, notSaved };
   });
-  ipcMain.handle('removePlacedDeck', async (event, key: unknown) =>
-    fromSettingsWindow(event) && typeof key === 'string' ? removeDeckKeepingACopy(deleteDeps(), key) : { ok: false, error: 'not allowed' },
-  );
+  ipcMain.handle('removePlacedDeck', async (event, key: unknown) => {
+    if (!fromSettingsWindow(event) || !store || typeof key !== 'string') return { ok: false, error: 'not allowed' };
+    const refused = await unsaveable();
+    if (refused) return refused;
+    const removed = await removeDeckKeepingACopy(deleteDeps(), key);
+    if (!removed.ok) return removed;
+    await store.flush();
+    return { ok: true, notSaved: await unsaved() };
+  });
   ipcMain.handle('cancelPairing', (event) => {
     if (!fromSettingsWindow(event)) return;
     pairing?.abort();
@@ -1216,6 +1249,8 @@ function registerIpc(): void {
   ipcMain.handle('virtualDeckEdit', async (event, edit: unknown) => {
     const kind = (edit as { kind?: unknown } | null)?.kind;
     if (!fromSettingsWindow(event) || !store || typeof kind !== 'string' || !VIRTUAL_DECK_EDITS.has(kind)) return { ok: false, error: 'not allowed' };
+    const refused = await unsaveable();
+    if (refused) return refused;
     // The touchscreen rule changes with the pairings, before the config does:
     // a deck is never saved with a touchscreen it cannot read, and a removed
     // deck's touchscreen is no longer readable once it is gone.
@@ -1242,14 +1277,15 @@ function registerIpc(): void {
     // GNOME's touchscreen mapping changes only once the edit is in config.json (Codex, PR #27): a save that
     // fails, or meets an outside edit, must not leave the mapping for a pairing the file does not have.
     await store.flush();
-    const saved = store.state();
-    if (!saved.dirty && !saved.conflict && !saved.saveError) {
+    // The password can take long, and what was savable when it was asked for may not be now.
+    const notSaved = await unsaved();
+    if (notSaved === undefined) {
       // When the file had it: a later config without the pairing removes it again, however late the mapping runs.
       const savedAt = await fs.stat(CONFIG_PATH).then((st) => st.mtimeMs, () => Date.now());
       followTouchMapping(kind, e as { key?: unknown; output?: unknown; touch?: unknown }, savedAt);
     }
     else console.error(`[touch-map] ${String(e.key)}: config.json does not have the edit yet, so its touchscreen mapping is left as it is`);
-    return { ok: true };
+    return { ok: true, notSaved };
   });
   ipcMain.handle('settingsDecks', async (event): Promise<DeckOption[]> => {
     if (!fromSettingsWindow(event)) return [];

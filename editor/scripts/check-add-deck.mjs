@@ -9,6 +9,9 @@
 // - Drawn out: Draw, a rectangle, Place, then its first page's starting points for that rectangle — each grid offered once —
 //   a preset edge to edge, a template, or Blank, which closes Settings and opens Edit layout, empty.
 // - Cancel and Esc, in the dialog and on the screen, at every step: nothing saved, no overlay left.
+// - Nothing can be saved: Add a virtual deck… says why instead of opening. Come true in the dialog: Place says it, with
+//   nothing brought up, and so does Add for a deck drawn by then, which adds it once, when it can be. Come true as the deck
+//   is added: the dialog closes, Settings says so, and the deck is saved once it can be, once.
 // - A touchscreen that is a deck of its own: in use for any screen while it is on, and not while it is off.
 // - Remove… says how many pages and keys go, keeps a copy of the configuration first, then takes the deck and its pages in
 //   every profile; refused, with nothing changed, when the copy can't be written.
@@ -310,6 +313,43 @@ await quiet('escKeyWhilePlacing', async () => {
 r.settingsStay = (await stateOf(editor)).settingsOpen;
 await quiet('escPage', async () => { await toWhat('DP-1'); const from0 = await draw('DP-1', 200, 200, 800, 500); await press(from0, 'DP-1', 'Place'); await until(() => exists('[data-vd-step=page]')); await esc(); });
 
+// NOTHING CAN BE SAVED: said at once, and the dialog not opened; open by then, it stays as it was.
+const errorText = () => inSettings("document.querySelector('[data-vd-error]')?.textContent ?? null");
+const ALLOW = "[...document.querySelectorAll('.notices button')].find((b) => b.textContent === 'Allow reformatting')";
+const refusal = async () => {
+  const from0 = (await frames()).length;
+  await click('[data-vd=place]');
+  await until(async () => (await errorText()) !== null, 2500);
+  const said = [await errorText(), (await overlaysUp(from0)).length, await exists('[data-vd-step=what]')];
+  // Brought up all the same: given up on the screen, so that the run goes on.
+  if (said[1] > 0) { await tell('DP-1', { ev: 'esc' }); await closed(); }
+  return said;
+};
+const writeText = async (text) => {
+  await fs.writeFile(`${configFile}.new`, text);
+  await fs.rename(`${configFile}.new`, configFile);
+};
+const unchanged = await onDisk();
+await writeText(JSON.stringify(unchanged, null, 2));
+await until(() => inPage(editor, 'editor', `${ALLOW} !== undefined`));
+await click('[data-vd=add]');
+await until(async () => (await noticeText()) !== null, 2500);
+r.formatRefused = [await noticeText(), await exists('dialog')];
+if (r.formatRefused[1]) { await esc(); await closed(); }
+await inPage(editor, 'editor', `(${ALLOW}.click(), true)`);
+await toWhat('DP-1');
+r.openedAfter = await noticeText();
+await fs.chmod(configDir, 0o555);
+r.folderRefused = await refusal();
+await fs.chmod(configDir, 0o755);
+if (!(await exists('dialog'))) await toWhat('DP-1');
+since = (await frames()).length;
+await click('[data-vd=place]');
+r.placedOnce = [await until(async () => (await last(since, 'DP-1')).some((e) => e.id === 7), 8000), await errorText()];
+await esc();
+await closed();
+r.refusedNothing = JSON.stringify(await onDisk()) === JSON.stringify(unchanged);
+
 // DRAWN OUT, 600 × 300 with its padding on a screen of 3.6 units to the millimetre: the starting points for it.
 const drawn = async (name, choose, showName = false) => {
   await toWhat('DP-1');
@@ -320,7 +360,8 @@ const drawn = async (name, choose, showName = false) => {
   await until(() => exists('[data-vd-step=page]'));
   await choose();
   const n = newDecks(await onDisk()).length;
-  await click('[data-vd=finish-add]');
+  // Gone already only if it was added when it was to be refused.
+  if (await exists('[data-vd=finish-add]')) await click('[data-vd=finish-add]');
   await until(async () => newDecks(await onDisk()).length === n + 1);
   const config = await onDisk();
   const [key, deck] = newDecks(config).at(-1);
@@ -333,7 +374,16 @@ r.preset = await drawn('Drawn', async () => {
   await shotAt('page');
 });
 await closed();
-r.template = await drawn('From a template', () => click('[data-template="Big one"] input'));
+r.template = await drawn('From a template', async () => {
+  await click('[data-template="Big one"] input');
+  // By now its folder is not writable: said on this step, which stays, with nothing made; and once it is, one deck.
+  await fs.chmod(configDir, 0o555);
+  await click('[data-vd=finish-add]');
+  await until(async () => (await errorText()) !== null, 2500);
+  r.addRefused = [await errorText(), await exists('[data-vd-step=page]'), await inSettings("document.querySelectorAll('[data-vd-deck]').length")];
+  await fs.chmod(configDir, 0o755);
+});
+r.addedOnce = (await closed()) && (await inSettings("document.querySelectorAll('[data-vd-deck]').length"));
 await closed();
 await toWhat('DP-1');
 await draw('DP-1', 300, 300, 330, 310).then((from0) => press(from0, 'DP-1', 'Place'));
@@ -343,6 +393,31 @@ await click('[data-vd=back]');
 r.backTo = await until(() => exists('[data-vd-step=what]'));
 await esc();
 await closed();
+// Changed by another program as it is added, over and over, so that the editor meets it in its own save and not before.
+const beforeRace = await onDisk();
+const outside = JSON.stringify({ ...beforeRace, decks: { ...beforeRace.decks, [TOUCH]: { ...beforeRace.decks[TOUCH], name: 'Renamed outside' } } }, null, 2) + '\n';
+await toWhat('DP-1');
+await type('[data-vd-field=name]', 'Raced');
+await draw('DP-1', 200, 200, 824, 524).then((from0) => press(from0, 'DP-1', 'Place'));
+await until(() => exists('[data-vd-step=page]'));
+/** While `act` is done, config.json written by another program over and over. */
+const against = async (text, act) => {
+  let racing = true;
+  const race = (async () => { while (racing) { await writeText(text); await sleep(15); } })();
+  await sleep(30);
+  const came = await act();
+  racing = false;
+  await race;
+  return came;
+};
+r.raced = await against(outside, async () => (await click('[data-vd=finish-add]'), [await closed(), await noticeText()]));
+const KEEP = "[...document.querySelectorAll('.notices button')].find((b) => b.textContent === 'Keep my edits')";
+await until(() => inPage(editor, 'editor', `${KEEP} !== undefined`));
+await inPage(editor, 'editor', `(${KEEP}?.click(), true)`);
+await until(async () => newDecks(await onDisk()).length > newDecks(beforeRace).length);
+r.racedKept = newDecks(await onDisk()).slice(newDecks(beforeRace).length).map(([, d]) => d.name);
+await writeText(JSON.stringify(beforeRace, null, 2) + '\n');
+await until(async () => (await inSettings("document.querySelectorAll('[data-vd-deck]').length")) === 1 + newDecks(beforeRace).length);
 r.blank = await drawn('Blank one', () => click('[data-vd-size=blank] input'), true);
 r.blankShut = await until(async () => !(await stateOf(editor)).settingsOpen);
 r.blankMode = await until(() => inPage(editor, 'editor', `document.querySelector('[data-layout-box="${r.blank.key}"]') !== null && document.querySelectorAll('[data-layout-box] [data-layout-control], [data-layout-box] [data-control]').length === 0`));
@@ -385,8 +460,39 @@ await shotAt('remove');
 await click('[data-vd=cancel-remove]');
 await closed();
 r.removeCancelled = JSON.stringify(await onDisk()) === JSON.stringify(more);
-// The copy can't be written: a file where its folder should be.
+// Nothing can be saved: refused before a copy is kept.
 const backups = path.join(stateDir, 'backups');
+const copies = async () => (await fs.readdir(backups).catch(() => [])).filter((f) => f.startsWith('before-remove-')).length;
+await fs.chmod(configDir, 0o555);
+await click(removeOf(gridKey));
+await click('[data-vd=confirm-remove]');
+await until(async () => (await noticeText()) !== null, 2500);
+r.removeUnsaveable = [await noticeText(), await exists(removeOf(gridKey)), await copies()];
+await fs.chmod(configDir, 0o755);
+// Gone all the same: there again, and its copy gone, so that the run goes on.
+const putBack = async () => {
+  for (const f of await fs.readdir(backups).catch(() => [])) if (f.startsWith('before-remove-')) await fs.rm(path.join(backups, f));
+  if (await exists(removeOf(gridKey))) return;
+  await inSettings('window.deckhand.whyNotSaved()');
+  await writeText(JSON.stringify(more, null, 2) + '\n');
+  await until(() => exists(removeOf(gridKey)));
+};
+await putBack();
+// Changed by another program as it is removed: said, and the file's version kept.
+r.removeRaced = await against(JSON.stringify({ ...more, decks: { ...more.decks, [TOUCH]: { ...more.decks[TOUCH], name: 'Renamed outside' } } }, null, 2) + '\n', async () => {
+  await click(removeOf(gridKey));
+  await click('[data-vd=confirm-remove]');
+  await until(async () => (await noticeText()) !== null && !(await exists(removeOf(gridKey))), 2500);
+  return noticeText();
+});
+const FILES = "[...document.querySelectorAll('.notices button')].find((b) => b.textContent === \"Keep the file's version\")";
+await until(() => inPage(editor, 'editor', `${FILES} !== undefined`));
+await inPage(editor, 'editor', `(${FILES}?.click(), true)`);
+r.removeRacedBack = await until(() => exists(removeOf(gridKey)));
+await putBack();
+await writeText(JSON.stringify(more, null, 2) + '\n');
+await sleep(800);
+// The copy can't be written: a file where its folder should be.
 await fs.rename(backups, `${backups}.away`).catch(() => undefined);
 await fs.writeFile(backups, '');
 await click(removeOf(gridKey));
@@ -477,6 +583,18 @@ check('Esc on the first step closes it', () => assert.equal(r.escWhere, true));
 for (const [key, what] of [['cancelWhere', 'Cancel on the first step'], ['escWhat', 'Esc on the second'], ['escOnScreen', 'Esc on the screen'], ['cancelOnScreen', 'Cancel beside the rectangle'], ['cancelWhileDrawing', "the dialog's Cancel while the screen is dimmed"], ['escKeyWhilePlacing', 'Esc in Settings while the screens are dimmed'], ['escPage', 'Esc at the starting points']])
   check(`${what}: closed, no overlay left, nothing saved, nothing said`, () => assert.deepEqual(r[key], [true, true, true, null]));
 check('…and Settings is still open', () => assert.equal(r.settingsStay, true));
+const FOLDER = `Nothing can be saved yet: the folder config.json is in, ${configDir}, cannot be written to. Change its permissions first.`;
+check("config.json not in the editor's format: Add a virtual deck… says so instead of opening, and opens once that is allowed", () => {
+  assert.deepEqual([r.formatRefused, r.openedAfter], [["Nothing can be saved yet: config.json is not in the editor's format. Allow reformatting in the editor's main window first.", false], null]);
+});
+check('its folder not writable by the time of Place: said there, nothing comes up and the dialog stays', () => {
+  assert.deepEqual(r.folderRefused, [FOLDER, 0, true]);
+  assert.deepEqual([r.placedOnce, r.refusedNothing], [[true, null], true]);
+});
+check('…its folder not writable by the time of Add: the same, with nothing made, and one deck made once it is', () => assert.deepEqual([r.addRefused, r.addedOnce], [[FOLDER, true, 3], 4]));
+check('…config.json changed by another program as it is added: the dialog closes, Settings says it is not saved, and it is saved once, when it can be', () => {
+  assert.deepEqual([r.raced, r.racedKept], [[true, "Not saved yet: config.json was changed outside the editor. Choose which version to keep in the editor's main window first."], ['Raced']]);
+});
 check('Draw dims the chosen screen alone', () => assert.deepEqual(r.drawOn, ['DP-1']));
 check('the starting points, worked out for the rectangle, Medium chosen; the templates to choose from, not to change', () => {
   assert.deepEqual(r.starting.map((s) => s.split(':')[0]), ['small', 'medium', 'large', 'custom', 'blank']);
@@ -522,6 +640,8 @@ check('Remove… names the pages and keys in every profile, and Cancel changes n
   assert.equal(r.removeCancelled, true);
   assert.equal(r.removeOne, 'Removes its 1 page. A backup is kept.');
 });
+check('…refused when nothing can be saved, its row there and no copy kept', () => assert.deepEqual(r.removeUnsaveable, [FOLDER, true, 0]));
+check('…config.json changed by another program as it is removed: said, and there again once the file\'s version is kept', () => assert.deepEqual([r.removeRaced, r.removeRacedBack], ["Not saved yet: config.json was changed outside the editor. Choose which version to keep in the editor's main window first.", true]));
 check('…refused, with nothing changed, when the copy can\'t be written', () => {
   assert.match(r.refused[0], /^nothing was removed: your configuration could not be kept first/);
   assert.equal(r.refused[1], true);

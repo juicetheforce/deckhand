@@ -87,6 +87,7 @@ const bridge: DeckhandBridge = {
   onVirtualDecks: (callback) => subscribe<VirtualDecksView>('virtualDecks', callback),
   virtualScreens: () => ipcRenderer.invoke('virtualScreens'),
   pairScreen: (output) => ipcRenderer.invoke('pairScreen', output),
+  whyNotSaved: () => ipcRenderer.invoke('whyNotSaved'),
   placeDecks: () => ipcRenderer.invoke('placeDecks'),
   placeNewDeck: (ask) => ipcRenderer.invoke('placeNewDeck', ask),
   cancelPlacing: () => ipcRenderer.invoke('cancelPlacing'),

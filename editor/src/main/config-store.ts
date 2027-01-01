@@ -181,6 +181,8 @@ export class ConfigStore {
       this.conflict = null;
       if (choice === 'file') {
         this.dirty = false;
+        // With the edits goes the save of them that failed.
+        this.saveError = null;
         await this.adoptFileText(conflict.fileText);
       } else {
         // Overwrite whatever is on disk now, even if it changed again.
@@ -201,6 +203,30 @@ export class ConfigStore {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;
     return this.enqueue(() => this.writeNow());
+  }
+
+  /**
+   * Why an edit is not saved, or one made now would not be, with what to do about it, to be shown after "Nothing can be
+   * saved yet: "; null if nothing is in the way. Asked before something is done by hand that could not be kept. What is
+   * unsaved is tried again first, and then all of a save but the rename, so that the reason given is today's, and the one
+   * that applies. The folder comes before the format: with both, allowing the reformat would not be enough.
+   */
+  async whyNotSaved(): Promise<string | null> {
+    await this.flush();
+    if (this.conflict) return "config.json was changed outside the editor. Choose which version to keep in the editor's main window first.";
+    if (this.fileError) return `config.json on disk is not usable: ${this.fileError}`;
+    try {
+      await this.readFileText();
+    } catch (err) {
+      return `config.json cannot be read (${(err as Error).message}).`;
+    }
+    try {
+      await this.writeBeside(serializeConfig(this.config), (temp) => fs.rm(temp));
+    } catch (err) {
+      return whyUnwritable(err as NodeJS.ErrnoException, path.dirname(this.configPath));
+    }
+    if (this.reformatPending) return "config.json is not in the editor's format. Allow reformatting in the editor's main window first.";
+    return this.dirty ? this.saveError : null;
   }
 
   /**
@@ -310,20 +336,9 @@ export class ConfigStore {
     }
 
     const text = serializeConfig(this.config);
-    const dir = path.dirname(this.configPath);
-    const temp = path.join(dir, `.${path.basename(this.configPath)}.editor-${process.pid}-${++this.tempCounter}.tmp`);
     try {
-      const { mode } = await fs.stat(this.configPath);
-      const handle = await fs.open(temp, 'wx', mode & 0o777);
-      try {
-        await handle.writeFile(text, 'utf8');
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      await fs.rename(temp, this.configPath);
+      await this.writeBeside(text, (temp) => fs.rename(temp, this.configPath));
     } catch (err) {
-      await fs.rm(temp, { force: true });
       this.saveError = `could not save config.json: ${(err as Error).message}`;
       this.emit();
       return false;
@@ -334,6 +349,25 @@ export class ConfigStore {
     this.saveError = null;
     this.emit();
     return true;
+  }
+
+  /** The text, written out whole to a file of its own beside config.json, for `then` to rename or remove. Nothing is left of it if either fails. */
+  private async writeBeside(text: string, then: (temp: string) => Promise<void>): Promise<void> {
+    const temp = path.join(path.dirname(this.configPath), `.${path.basename(this.configPath)}.editor-${process.pid}-${++this.tempCounter}.tmp`);
+    try {
+      const { mode } = await fs.stat(this.configPath);
+      const handle = await fs.open(temp, 'wx', mode & 0o777);
+      try {
+        await handle.writeFile(text, 'utf8');
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await then(temp);
+    } catch (err) {
+      await fs.rm(temp, { force: true });
+      throw err;
+    }
   }
 
   private startWatching(): void {
@@ -447,6 +481,14 @@ export async function iconSizesOf(config: Config, homeDir: string): Promise<Icon
     }),
   );
   return sizes;
+}
+
+/** Why a file could not be written in `dir`, and what to do about it where that is known. */
+function whyUnwritable(err: NodeJS.ErrnoException, dir: string): string {
+  if (err.code === 'EACCES') return `the folder config.json is in, ${dir}, cannot be written to. Change its permissions first.`;
+  if (err.code === 'EROFS') return 'the disk config.json is on is read-only.';
+  if (err.code === 'ENOSPC') return 'the disk config.json is on is full. Make room on it first.';
+  return `config.json could not be written (${err.message}).`;
 }
 
 function parseAndValidate(text: string): Config {

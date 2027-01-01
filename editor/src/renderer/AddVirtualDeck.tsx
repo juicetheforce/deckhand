@@ -59,7 +59,7 @@ const SHORT: Record<string, string> = { 'brushed-aluminium': 'Aluminium', 'brush
 
 const noActiveProfile = 'The daemon is not reporting which profile is active, so there is nowhere to put the new layout. Is it running?';
 
-export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onClose: (added?: string) => void }) {
+export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onClose: (added?: string, notSaved?: string) => void }) {
   const [screens, setScreens] = useState<ScreensReply | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [step, setStep] = useState<Step>({ at: 'where' });
@@ -132,7 +132,9 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
     const result = await window.deckhand.virtualDeckEdit({ kind: 'addVirtualDeck', key: p.screen, output: p.connector, touch: p.touch, profile: profile.id, panel: panelOf(sizeOf(p), size), pageName: 'Main' });
     setBusy(false);
     if (!result.ok) {
-      setStep({ at: 'size', pairing: p, grid: size });
+      // Its access is kept for a second Add; but a kept layout has no size to choose, so that is tapped for again.
+      if (kept) void window.deckhand.cancelPairing();
+      setStep(kept ? { at: 'where' } : { at: 'size', pairing: p, grid: size });
       return setError(result.error);
     }
     closed.current = true;
@@ -140,6 +142,7 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
       kept
         ? `${p.name ?? p.screen} is a virtual deck again, paired with ${p.touchName}. Its pages are kept, each with its own layout, and new pages start from the default grid it had.`
         : `${p.name ?? p.screen} is a virtual deck, paired with ${p.touchName}. Its keys are in the editor, in “${profile.name}”.`,
+      result.notSaved,
     );
   };
 
@@ -166,6 +169,7 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
       setBusy(false);
       return setError(noActiveProfile);
     }
+    setError(null);
     setBusy(true);
     const offer = astray.includes(placed.output);
     const result = await window.deckhand.addPlacedDeck(
@@ -175,9 +179,10 @@ export function AddVirtualDeck({ view, onClose }: { view: VirtualDecksView; onCl
     );
     setBusy(false);
     if (!result.ok) return setError(result.error);
-    if (offer && result.deck !== null) return setStep({ at: 'touch', deck: result.deck, screen: placed.place.screenName ?? placed.output, blank, tapping: false });
+    // It is made, in the editor: closed, or a second click would make another.
+    if (offer && result.deck !== null && result.notSaved === undefined) return setStep({ at: 'touch', deck: result.deck, screen: placed.place.screenName ?? placed.output, blank, tapping: false });
     closed.current = true;
-    onClose();
+    onClose(undefined, result.notSaved);
   };
 
   const setUpTouch = async (at: Extract<Step, { at: 'touch' }>) => {
