@@ -476,7 +476,9 @@ another screen.
   dragging it. The compositor leaves a press with the overlay it began on and goes
   on telling it positions past its edge, so that overlay says where the pointer is
   on any screen (checked between four real monitors at two scalings, every way; and X11
-  does the same, on a headless GNOME between two, at 100% and 150%).
+  does the same, on a headless GNOME between two, at 100% and 150%). The overlay a deck
+  was dragged onto is then told of a place for every movement, more than it can draw, and
+  draws only the last of those waiting.
 - **With a layer-shell the overlay covers the room other panels leave, not the screen.** A
   position
   on it is already what a deck's offset is measured in, so a taskbar needs no
@@ -1077,6 +1079,7 @@ is here so the test is not "fixed" instead.
 | the helper's `"screenScale"`, `PanelDevice.pixelScale()` | **what the app is told of a placed deck's scaling is its screen's own, never what it is drawn at**, which through X11 is another at 133% and 167%: the app sizes keys in millimetres by it. Held by `smoke-placed-gnome` |
 | `panel/x11.c`'s `x11_dispatch`, `send_event`; `x11_hide`, `give_up`, `from_before` | **a press another program sends is not one**, since any program with X11 can send it and a press here runs a key; **a finger is given up before its window goes**, and one that came down as it went, read of only after, then; **and a press read of after its window went is not told of**, since no lift would come for it. Held by `smoke-placed-gnome`, with another X11 program on its desktop, and with Xwayland held up while a press and a window's going cross |
 | `panel/x11.c`'s `strip`, `make_windows` | **what decks are placed on is two windows that tile the screen, never one as large as it**, which mutter takes for a fullscreen app's, GNOME then hiding its top bar and dock. A finger is let go through the window it began on, and a place in the second is the screen's, not its own. Held by `smoke-placed-gnome`'s `overlay` |
+| `panel/panel.c`'s `arranged_again` | **of the arrangements an overlay has waiting, only the last is drawn**: a mouse that began its drag on another screen sends one for every movement, up to a thousand a second, and a large deck takes several milliseconds to draw, so drawn each they left it 2 s behind the hand. None but the last was ever shown. Held by `smoke-panel` and `smoke-placed-gnome`'s `overlay` |
 | `panel/x11.c`'s `entered`, `src/drivers/placing.ts`'s `pointedAt` | **where the pointer is is said by its first movement, once, and never by X11's "enter"**, which at first gives the middle of the desktop. The daemon waits for it a second at most, only through X11 and only where it decides which screen is the main one. Held by `smoke-placed-gnome`'s `overlay` and `smoke-placing` |
 | `src/drivers/placing.ts`'s `asItsWindow`, `SEEN_MS` | **a deck on a screen it is being placed on is at the pixel its own X11 window will have**, worked out from the corner it is placed from over the whole screen, as `panel/x11.c`'s `fit_axis` does, for beside a dock at 150% the room starts between two pixels; **looks as it will there**, an overlay saying its screen's own scaling (`screenScale`) as a deck's window does; **and is seen in every frame till that window is**. Held by `smoke-placing`, and `smoke-placed-gnome`'s `placing`, frame by frame |
 | `editor/src/main/main.ts`'s `byHand` | **while something is being placed every key in Settings is the main process's, before the page, and Esc ends it**, since on GNOME the screens cannot have the keyboard, and a Tab and an Enter pressed what the dimming hid; on every desktop, and whatever ends it, the page has its keys again. Held by `check:placing` and `check:add-deck` |
